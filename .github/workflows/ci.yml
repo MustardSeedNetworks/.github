@@ -78,12 +78,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/test-ui-shared.py
+          python3 scripts/ui_shared.py manifest --check
 
       # The report-only error-handling scan: each rule must fire on its
       # positive fixture and stay quiet on the negative ones.
       - name: Run the actionable-errors scan tests
         run: python3 scripts/test-check-actionable-errors.py
-          python3 scripts/ui_shared.py manifest --check
 
       # The pin policy this repo hands the fleet was never pointed back here:
       # `license-check.yml` installed go-licenses@latest into four repos' CI
