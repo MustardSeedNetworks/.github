@@ -21,8 +21,10 @@ skipped):
                    prints `[object Object]` or a stack, never a message. A line
                    that narrows with `instanceof Error` is the fallback for a
                    non-Error throw and is not reported.
-  toast-only       a catch body that does nothing but raise a toast: it goes
-                   away before it is read and is not next to the action.
+  toast-only       a catch body, `.catch(...)` callback or `onError` handler
+                   (inline, or a named arrow function it points at) that does
+                   nothing but raise a toast: it goes away before it is read
+                   and is not next to the action.
 
 Rules (Go under --go-dir; _test.go and vendor are skipped):
 
@@ -270,6 +272,53 @@ def only_toasts(body: str) -> bool:
     return seen
 
 
+ARROW = re.compile(r"(?:async\s*)?(?:\((?P<params>[^()]*)\)|(?P<param>[A-Za-z_$][\w$]*))\s*=>\s*")
+
+
+def arrow_only_toasts(masked: str, start: int) -> bool:
+    """Whether the arrow function at `start` does nothing but raise a toast,
+    with a block body or an expression body."""
+    m = ARROW.match(masked, start)
+    if not m:
+        return False
+    body_at = m.end()
+    if body_at < len(masked) and masked[body_at] == "{":
+        close = match_close(masked, body_at)
+        # A literal state reset beside the toast (closing a confirm dialog)
+        # does not put the failure anywhere the operator can read it.
+        return close >= 0 and only_toasts(strip_benign(masked[body_at + 1 : close])[0])
+    call = TOAST_CALL.match(masked, body_at)
+    if not call:
+        return False
+    close = match_close(masked, call.end() - 1)
+    return close >= 0 and re.match(r"\s*(?:[,;)}]|$)", masked[close + 1 :]) is not None
+
+
+ERROR_CALLBACK = re.compile(r"\bonError\s*:\s*|\.catch\(\s*")
+NAMED_HANDLER = re.compile(r"\bonError\s*:\s*(?P<name>[A-Za-z_$][\w$]*)\s*[,}\n]")
+
+
+def toast_only_callbacks(masked: str) -> list[int]:
+    """Offsets of `onError` handlers and expression-bodied `.catch` callbacks
+    that only raise a toast. A named handler is reported once, where it is
+    defined. Block-bodied `.catch` callbacks are covered by catch_bodies."""
+    offsets: set[int] = set()
+    for m in ERROR_CALLBACK.finditer(masked):
+        at = m.end()
+        if m.group(0).startswith(".catch"):
+            arrow = ARROW.match(masked, at)
+            if not arrow or masked[arrow.end() : arrow.end() + 1] == "{":
+                continue
+        if arrow_only_toasts(masked, at):
+            offsets.add(m.start())
+    for m in NAMED_HANDLER.finditer(masked):
+        name = re.escape(m.group("name"))
+        definition = re.search(rf"\b(?:const|let)\s+{name}\s*=\s*", masked)
+        if definition and arrow_only_toasts(masked, definition.end()):
+            offsets.add(definition.start())
+    return sorted(offsets)
+
+
 def scan_ts(path: str, src: str) -> list[Finding]:
     masked, interpolations = mask_ts(src)
     starts = line_starts(src)
@@ -285,6 +334,9 @@ def scan_ts(path: str, src: str) -> list[Finding]:
             rest, removed = strip_benign(body)
             if removed and rest.strip() == "":
                 findings.append(Finding(path, line, "opaque-catch"))
+
+    for offset in toast_only_callbacks(masked):
+        findings.append(Finding(path, line_of(starts, offset), "toast-only"))
 
     for m in re.finditer(r"\.catch\(\s*(?:async\s*)?\(\s*[\w$]*\s*\)\s*=>\s*(?:undefined|null|void 0)\s*\)", masked):
         findings.append(Finding(path, line_of(starts, m.start()), "empty-catch"))

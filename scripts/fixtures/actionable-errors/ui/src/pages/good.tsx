@@ -33,3 +33,18 @@ export async function handled() {
   const nested = `outer ${`inner ${count}`} ${items.map((i) => `${i}`).join(',')}`;
   return { label, text, words, pattern, nested };
 }
+
+// An error callback that keeps the failure next to the action is fine, even
+// when it also raises a toast.
+const startFailed = (error: unknown) => setActionError(toApiError(error));
+
+export const goodMutations = {
+  start: { mutationFn: start, onError: startFailed },
+  remove: {
+    mutationFn: remove,
+    onError: (error: unknown) => {
+      setActionError(toApiError(error));
+      addToast(t('surveys.deleteFailed'), 'error');
+    },
+  },
+};

@@ -55,3 +55,27 @@ export async function toastOnly() {
     addToast({ kind: 'error', text: 'no' });
   });
 }
+
+// TanStack Query error callbacks: trellis's survey lifecycle (audit 2026-11-30).
+const transitionFailed = (error: unknown) => // expect: toast-only
+  addToast(t('surveys.transitionFailed'), 'error');
+
+export const mutations = {
+  start: { mutationFn: start, onError: transitionFailed },
+  remove: {
+    mutationFn: remove,
+    onError: (error) => { // expect: toast-only
+      setConfirmingDelete(false);
+      addToast(t('surveys.deleteFailed'), 'error');
+    },
+  },
+  report: {
+    mutationFn: report,
+    onError: (error) => // expect: toast-only
+      addToast(t('surveys.reportFailed'), 'error'),
+  },
+};
+
+export function fireAndForget() {
+  save().catch((e) => toast.error('Could not save')); // expect: toast-only
+}
