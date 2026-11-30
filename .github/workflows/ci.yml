@@ -80,6 +80,11 @@ jobs:
           python3 scripts/test-ui-shared.py
           python3 scripts/ui_shared.py manifest --check
 
+      # The report-only error-handling scan: each rule must fire on its
+      # positive fixture and stay quiet on the negative ones.
+      - name: Run the actionable-errors scan tests
+        run: python3 scripts/test-check-actionable-errors.py
+
       # The pin policy this repo hands the fleet was never pointed back here:
       # `license-check.yml` installed go-licenses@latest into four repos' CI
       # (.github#67). This applies it to our own workflows and images.
@@ -402,6 +407,20 @@ jobs:
           fi
           echo "The pinned ref was honoured."
 
+  # Calls actionable-errors.yml from THIS commit over the scan's own fixtures,
+  # so a change to the workflow (its policy checkout, its argument handling) runs
+  # before any product pins it. Report-only: the fixtures hold violations on
+  # purpose, and the job passes while annotating them.
+  actionable-errors-self-test:
+    name: Actionable Errors Self-Test
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/actionable-errors.yml
+    with:
+      ui-dir: scripts/fixtures/actionable-errors/ui/src
+      go-dir: scripts/fixtures/actionable-errors/internal
+
   ci-complete:
     name: CI Complete
     runs-on: ubuntu-latest
@@ -414,6 +433,7 @@ jobs:
       - workflow-lint
       - phone-width
       - phone-width-session-self-test
+      - actionable-errors-self-test
       - conformance-self-test
       - conformance-self-test-result
     if: always()
