@@ -75,6 +75,7 @@ router seam is `renderLink`, which a product points at its own `Link`.
 | `SegmentedControl` | One of two to five options that change a view in place. | niac and trellis `aria-pressed` groups |
 | `CollapsibleSection` | A foldable block: any title, count, status, read-only reason; uncontrolled or controlled. | seed, stem, niac `CollapsibleSection` |
 | `Alert` | An inline message in a status tone, `md` or in-card `sm`. | seed, stem, niac `Alert` |
+| `ActionError`, `useActionError` | Why a failed action failed, inline next to it: message, hint (backtick spans as code), always-visible request id with a Copy button, optional Retry; the hook keeps it until the action's inputs change. Takes a structural `{ message, hint?, requestId?, code? }`, so foundation's `ApiError` fits as it is. | new (the wire contract is foundation's `ApiError`) |
 | `Tooltip` | Short text on hover and focus; hoverable, persistent and dismissable (WCAG 1.4.13); optional text; element or render-prop child. Portalled to `document.body`, flips and follows scroll. | all four `Tooltip`s |
 | `Modal`, `ConfirmDialog`, `InputModal` | A blocking task of any size, the confirmation every destructive action gets, a one-field prompt. | seed, stem, niac `Modal`, `ConfirmModal`, `InputModal` |
 | `Skeleton` | A loading placeholder: line, paragraph, block or circle. | seed and niac `Skeleton` |
@@ -102,6 +103,15 @@ for; leave it.
 radii disagree. Inside a card, use a heading, a `border-t border-hairline`
 divider or space. No shadows, no gradients, no per-card radius. A `DataTable` or
 `EmptyState` goes inside a `Card` or stands alone; neither is a card.
+
+**Failed actions.** Show the error inline, next to the control that failed, with
+`ActionError`; never a toast for a failed primary action (it vanishes before it
+is read, cannot be copied from and is not where the user is looking). Always
+show the hint when the server sent one: it is the part that says what to do. The
+request id stays visible whenever there is one, because it is what support asks
+for. Keep the error until the inputs change (`useActionError`), not on a timer.
+Never `String(err)` or `` `${err}` `` for display: normalise the thrown value
+(foundation's `toApiError`) and pass the result.
 
 **Empty states.** Say what is missing and what to do. Never green, never "All
 clear" or "no problems": no data is not a verdict. One action at most. Do not
