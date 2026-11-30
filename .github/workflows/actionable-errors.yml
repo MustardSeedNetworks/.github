@@ -1,0 +1,129 @@
+name: Actionable Errors
+
+# Reports error handling that tells the user nothing: empty and opaque catch
+# blocks, String(err), toast-only failures in the UI, and Go handlers that write
+# a 5xx without logging the cause (scripts/check-actionable-errors.py, which
+# documents the rules and their limits).
+#
+# Report-only: findings are warning annotations on the run and the job passes.
+# Pass `strict: true` to fail on any finding, once the fleet decides to.
+#
+# A SEPARATE reusable workflow, like phone-width.yml, so a repo adopts it with
+# the `uses:` below on its own day rather than a rule going live in four repos
+# the instant it merges.
+#
+#   actionable-errors:
+#     permissions:
+#       contents: read
+#       id-token: write
+#     uses: MustardSeedNetworks/.github/.github/workflows/actionable-errors.yml@<sha>  # vX.Y.Z
+#     with:
+#       ui-dir: ui/src
+#       go-dir: internal
+#
+# `id-token: write` is how the gate learns which commit of itself is running;
+# see ci-conformance.yml for the measurement behind that. No claim, no run.
+
+on:
+  workflow_call:
+    inputs:
+      ui-dir:
+        description: TypeScript source to scan, relative to the repo root.
+        type: string
+        required: false
+        default: "ui/src"
+      go-dir:
+        description: Go source to scan, relative to the repo root.
+        type: string
+        required: false
+        default: "internal"
+      strict:
+        description: Fail the job when anything is found. Report-only by default.
+        type: boolean
+        required: false
+        default: false
+
+permissions: {}
+
+jobs:
+  actionable-errors:
+    name: Actionable Errors
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Check out the calling repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Same mechanism, and same reason, as ci-conformance.yml: `github.job_workflow_sha`
+      # is EMPTY in the context and present in the OIDC token (.github#73, measured).
+      # An empty `ref:` is actions/checkout's default-branch path, which would put
+      # the gate's rules on main rather than on the commit the caller pinned.
+      - name: Resolve this workflow's own commit
+        id: policy
+        run: |
+          set -euo pipefail
+          sha=$(python3 - <<'PY'
+          import base64, json, os, sys, urllib.request
+
+          url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
+          if not url:
+              sys.exit(
+                  "no OIDC token endpoint: the job calling actionable-errors.yml must grant "
+                  "`permissions: id-token: write`. Without it this gate cannot tell "
+                  "which commit of itself is running."
+              )
+          request = urllib.request.Request(
+              url + "&audience=actionable-errors-policy-ref",
+              headers={"Authorization": "bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]},
+          )
+          with urllib.request.urlopen(request, timeout=30) as response:
+              token = json.load(response)["value"]
+
+          claims = token.split(".")[1]
+          claims += "=" * (-len(claims) % 4)
+          sha = json.loads(base64.urlsafe_b64decode(claims)).get("job_workflow_sha") or ""
+          if len(sha) != 40 or sha.strip("0123456789abcdef"):
+              sys.exit(f"OIDC claim job_workflow_sha is not a commit SHA: {sha!r}")
+          print(sha)
+          PY
+          )
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Actionable-errors rules will be read from .github@$sha"
+
+      - name: Check out the policy repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: MustardSeedNetworks/.github
+          ref: ${{ steps.policy.outputs.sha }}
+          path: .actionable-errors
+          persist-credentials: false
+
+      - name: Assert the policy checkout is on this workflow's own commit
+        env:
+          WANT: ${{ steps.policy.outputs.sha }}
+        run: |
+          set -euo pipefail
+          got=$(git -C .actionable-errors rev-parse HEAD)
+          if [ "$got" != "$WANT" ]; then
+            echo "::error::policy checkout landed on $got, expected $WANT"
+            exit 1
+          fi
+          echo "policy checkout verified at $got"
+
+      - name: Report opaque error handling
+        env:
+          UI_DIR: ${{ inputs.ui-dir }}
+          GO_DIR: ${{ inputs.go-dir }}
+          STRICT: ${{ inputs.strict }}
+        run: |
+          set -euo pipefail
+          args=(--ui-dir "$UI_DIR" --go-dir "$GO_DIR")
+          if [ "$STRICT" = "true" ]; then
+            args+=(--strict)
+          fi
+          python3 .actionable-errors/scripts/check-actionable-errors.py "${args[@]}" "$GITHUB_WORKSPACE"
