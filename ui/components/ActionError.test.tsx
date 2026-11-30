@@ -13,7 +13,13 @@ const labels = {
   copiedLabel: 'Copied',
 } as const;
 
-function setup(props: Partial<ActionErrorProps> & Pick<ActionErrorProps, 'error'>) {
+// Omit over each member of the props union, so the retry pair stays either
+// both present or both absent; a plain Omit or Partial of the union widens
+// onRetry to `(() => void) | undefined`, which a product compiling without
+// exactOptionalPropertyTypes rejects against the no-retry member.
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+
+function setup(props: DistributiveOmit<ActionErrorProps, keyof typeof labels>) {
   return render(<ActionError {...labels} {...props} />);
 }
 
