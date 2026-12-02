@@ -12,7 +12,7 @@
 # rule -- and a stale Go base reports stdlib-named errors that look like
 # code defects but are toolchain skew. Bump LINT_LINUX_TAG in the consuming
 # repo whenever either changes, so a rebuild is actually picked up.
-FROM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea
+FROM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
 
 ARG GOLANGCI_VERSION=v2.15.0
 
