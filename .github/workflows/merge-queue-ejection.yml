@@ -15,17 +15,19 @@
 # runs were green every time, because the job that failed only ran in the
 # merge group.
 #
-# So this counts the ejections instead. The first `failed_checks` removal is
-# left alone, which absorbs a flake. On the second, the PR is taken out of the
-# queue and its auto-merge is disabled; a Renovate PR also gets Renovate's
-# `stop-updating` label, without which Renovate's next rebase re-arms it
-# (Renovate 44 skips a labelled branch before it touches the PR at all).
-# A comment carrying MARKER records the stop, and the count restarts after it,
-# so a PR someone fixes and re-arms gets the same one retry again.
+# So this counts the ejections instead, when the PR next enters the queue. The
+# first two `failed_checks` removals are left alone, which absorbs a flake. On
+# the third entry the PR is taken out of the queue straight away and its
+# auto-merge is disabled; a Renovate PR also gets Renovate's `stop-updating`
+# label, without which Renovate's next rebase re-arms it (Renovate 44 skips a
+# labelled branch before it touches the PR at all). A comment carrying MARKER
+# records the stop, and the count restarts after it, so a PR someone fixes and
+# re-arms gets the same two attempts again.
 #
-# It runs on `merge_group: destroyed`, not on `pull_request: dequeued`. The
-# dequeued run's actor is github-merge-queue[bot], and on `pull_request` that
-# actor never got a working run in the four product repos: against a
+# It runs on `merge_group: checks_requested`, not on `pull_request: dequeued`
+# (the only merge_group activity that starts a workflow; `destroyed` does not).
+# The dequeued run's actor is github-merge-queue[bot], and on `pull_request`
+# that actor never got a working run in the four product repos: against a
 # Renovate or release-please PR GitHub held it at `action_required` (no job
 # ever started), and the rest were `failure` with no jobs ("workflow file
 # issue"), most likely the bot's read-only pull_request token refusing the
@@ -39,7 +41,7 @@
 #
 #   on:
 #     merge_group:
-#       types: [destroyed]
+#       types: [checks_requested]
 #   permissions: {}
 #   jobs:
 #     merge-queue-ejection:
@@ -57,8 +59,6 @@ permissions: {}
 jobs:
   merge-queue-ejection:
     name: Merge Queue Ejection
-    # A merged group needs no guard.
-    if: github.event.merge_group.reason != 'merged'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
