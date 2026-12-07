@@ -75,11 +75,16 @@ def normalize_plural(key: str) -> str:
     return key
 
 
-GO_T_CALL = re.compile(r"""\.T\(\s*"((?:errors|[a-z][\w]*)\.[\w.]+)"\s*[,)]""")
+# Any Go string literal shaped like "namespace.key". The backend passes keys
+# to helpers (localErr(r, code, "errors.x.y", "errors.x.yHint")), not only to
+# localizer.T, so matching the call alone reports every helper key as unused
+# (seed's apierr adoption, 2026-12). The result only exempts keys from the
+# unused report, so a literal that merely looks like a key costs nothing.
+GO_KEY_LITERAL = re.compile(r'"([a-z][\w]*\.[\w.]*\w)"')
 
 
 def extract_go_keys() -> set[tuple[str, str]]:
-    """Return {(namespace, key)} for every localizer.T("ns.key") in Go source.
+    """Return {(namespace, key)} for every "ns.key" string literal in Go source.
 
     internal/i18n/locales is embedded by the Go backend as well as bundled by
     the UI, so scanning only ui/src reports every backend-only string as an
@@ -96,7 +101,7 @@ def extract_go_keys() -> set[tuple[str, str]]:
             text = path.read_text()
         except (UnicodeDecodeError, OSError):
             continue
-        for m in GO_T_CALL.finditer(text):
+        for m in GO_KEY_LITERAL.finditer(text):
             ns, _, rest = m.group(1).partition(".")
             if rest:
                 hits.add((ns, rest))

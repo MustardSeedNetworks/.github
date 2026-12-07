@@ -116,6 +116,29 @@ class CheckKeysTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("greeting.typo", result.stdout)
 
+    def go_source(self, name: str, content: str) -> None:
+        path = self.root / "internal" / "api" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def test_go_key_passed_to_a_helper_counts_as_a_reference(self) -> None:
+        """A backend key handed to a helper, not to localizer.T, is still used."""
+        self.locale("errors", {"settings": {"saveFailed": "x", "saveFailedHint": "y"}})
+        self.go_source(
+            "handlers.go",
+            'package api\n\nfunc f() { localErr(r, code, "errors.settings.saveFailed", '
+            '"errors.settings.saveFailedHint") }\n',
+        )
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0, f"helper keys reported unused:\n{result.stdout}")
+
+    def test_go_key_never_mentioned_is_still_unused(self) -> None:
+        self.locale("errors", {"settings": {"saveFailed": "x", "gone": "z"}})
+        self.go_source("handlers.go", 'package api\n\nvar k = "errors.settings.saveFailed"\n')
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("settings.gone", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
