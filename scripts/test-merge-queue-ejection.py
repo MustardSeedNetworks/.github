@@ -22,6 +22,7 @@ from pathlib import Path
 WORKFLOW = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "merge-queue-ejection.yml"
 STEP = "      - name: Stop a PR that keeps failing in the merge queue\n"
 MARKER = "<!-- merge-queue-ejection -->"
+QUEUE_REF = "refs/heads/gh-readonly-queue/main/pr-731-0123456789abcdef0123456789abcdef01234567"
 
 
 def step_script() -> str:
@@ -74,7 +75,8 @@ def pr(author: str = "renovate", queued: bool = False, armed: bool = True) -> di
 
 
 class MergeQueueEjection(unittest.TestCase):
-    def run_step(self, timeline: list[dict], state: dict) -> tuple[int, str, list[list[str]]]:
+    def run_step(self, timeline: list[dict], state: dict,
+                 head_ref: str = QUEUE_REF) -> tuple[int, str, list[list[str]]]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "bin").mkdir()
@@ -86,7 +88,7 @@ class MergeQueueEjection(unittest.TestCase):
             work = root / "work"
             work.mkdir()
             env = dict(os.environ, PATH=f"{root / 'bin'}:{os.environ['PATH']}",
-                       FAKE_GH_DIR=str(root), REPO="MustardSeedNetworks/trellis", PR="731",
+                       FAKE_GH_DIR=str(root), REPO="MustardSeedNetworks/trellis", HEAD_REF=head_ref,
                        GH_TOKEN="unused")
             # GitHub's `bash -e {0}` shell, which the step runs under.
             proc = subprocess.run(["bash", "-e", "-c", SCRIPT], cwd=work, env=env,
@@ -164,6 +166,20 @@ class MergeQueueEjection(unittest.TestCase):
         code, out, calls = self.run_step(timeline, pr())
         self.assertEqual(code, 0, out)
         self.assertEqual(calls, [])
+
+    def test_the_pr_number_comes_from_the_queue_branch(self) -> None:
+        timeline = [removed(1, "failed_checks"), removed(9, "failed_checks")]
+        code, out, calls = self.run_step(timeline, pr(), "gh-readonly-queue/main/pr-731-abc123")
+        self.assertEqual(code, 0, out)
+        self.assertIn("#731:", out)
+
+    def test_a_ref_that_is_not_a_queue_branch_is_ignored(self) -> None:
+        for ref in ("", "refs/heads/main", "refs/heads/gh-readonly-queue/main/pr--abc", "refs/heads/feat/pr-x-1"):
+            code, out, calls = self.run_step([removed(1, "failed_checks"), removed(9, "failed_checks")],
+                                             pr(), ref)
+            self.assertEqual(code, 0, out)
+            self.assertIn("nothing to count", out)
+            self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

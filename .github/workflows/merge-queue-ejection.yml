@@ -23,11 +23,23 @@
 # A comment carrying MARKER records the stop, and the count restarts after it,
 # so a PR someone fixes and re-arms gets the same one retry again.
 #
+# It runs on `merge_group: destroyed`, not on `pull_request: dequeued`. The
+# dequeued run's actor is github-merge-queue[bot], and on `pull_request` that
+# actor never got a working run in the four product repos: against a
+# Renovate or release-please PR GitHub held it at `action_required` (no job
+# ever started), and the rest were `failure` with no jobs ("workflow file
+# issue"), most likely the bot's read-only pull_request token refusing the
+# issues/pull-requests write the job requests. niac-go#3080, stem#2063 and
+# trellis#1029 were ejected 369, 367 and 442 times with the guard never
+# running. A merge_group run belongs to the queue's own branch, so neither
+# the PR author nor the actor gates it: the queue's CI already runs this way.
+# The PR number comes from the queue branch name, gh-readonly-queue/<base>/pr-<N>-<sha>.
+#
 # Call it from a workflow of its own in each product repo:
 #
 #   on:
-#     pull_request:
-#       types: [dequeued]
+#     merge_group:
+#       types: [destroyed]
 #   permissions: {}
 #   jobs:
 #     merge-queue-ejection:
@@ -45,6 +57,8 @@ permissions: {}
 jobs:
   merge-queue-ejection:
     name: Merge Queue Ejection
+    # A merged group needs no guard.
+    if: github.event.merge_group.reason != 'merged'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -56,9 +70,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
         run: |
           set -euo pipefail
+
+          # refs/heads/gh-readonly-queue/main/pr-3080-<sha>
+          PR=${HEAD_REF##*/pr-}
+          PR=${PR%%-*}
+          case $PR in
+            ''|*[!0-9]*) echo "no PR number in '$HEAD_REF'; nothing to count"; exit 0 ;;
+          esac
+          export PR
 
           # Quoted heredocs keep the GraphQL $variables literal for gh.
           timeline_query=$(cat <<'GQL'
