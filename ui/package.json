@@ -5,7 +5,7 @@
   "description": "Toolchain for the canonical shared UI components. Nothing here is published: the components are copied into each product by scripts/ui_shared.py and verified by hash.",
   "type": "module",
   "engines": {
-    "node": "26.13.1",
+    "node": "26.14.0",
     "npm": "12.2.3"
   },
   "packageManager": "npm@12.2.3",
