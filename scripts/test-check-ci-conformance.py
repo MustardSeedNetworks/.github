@@ -380,5 +380,36 @@ class ConformanceChecks(unittest.TestCase):
                       "internal/i18n/locales/", out)
 
 
+    def run_without_local_vocabulary_script(self, workflow: str) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / ".github/workflows/ci.yml").write_text(GOOD_CI + workflow)
+            (root / ".github/CODEOWNERS").write_text("* @owner\n")
+            (root / ".github/ci-advisory-jobs.txt").write_text("# none\n")
+            (root / "scripts").mkdir()
+            (root / "scripts/check-file-size.sh").write_text("")
+            p = subprocess.run([sys.executable, str(CHECKER)], cwd=root,
+                               capture_output=True, text=True)
+            return p.stdout + p.stderr
+
+    SHARED_STEP = (
+        "      - uses: MustardSeedNetworks/.github/.github/actions/repo-checks@"
+        + "a" * 40 + "\n"
+        "        with:\n"
+        "          checks: %s\n")
+
+    def test_vocabulary_gate_may_run_from_the_shared_action(self) -> None:
+        out = self.run_without_local_vocabulary_script(
+            self.SHARED_STEP % "banned-vocabulary tsconfig-flags")
+        self.assertNotIn("check-banned-vocabulary", out)
+
+    def test_no_local_script_and_no_shared_run_is_rejected(self) -> None:
+        out = self.run_without_local_vocabulary_script(
+            self.SHARED_STEP % "component-variants")
+        self.assertIn("missing required governance script "
+                      "scripts/check-banned-vocabulary.py", out)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

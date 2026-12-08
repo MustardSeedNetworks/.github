@@ -76,10 +76,26 @@ REQUIRED_FILES = [
     (".github/CODEOWNERS", "a CI/release change can weaken a gate without touching product code"),
 ]
 
+# A script may live in the repo or run from the shared `repo-checks` action
+# (G-21), which a workflow names with `checks: <name> ...`.
 REQUIRED_SCRIPTS = [
-    ("scripts/check-banned-vocabulary.py", "banned-vocabulary is a no-exceptions rule"),
-    ("scripts/check-file-size.sh", "file-size ratchet"),
+    ("scripts/check-banned-vocabulary.py", "banned-vocabulary", "banned-vocabulary is a no-exceptions rule"),
+    ("scripts/check-file-size.sh", None, "file-size ratchet"),
 ]
+
+SHARED_CHECKS_RE = re.compile(
+    r"uses:\s*MustardSeedNetworks/\.github/\.github/actions/repo-checks@[0-9a-f]{40}[^\n]*\n"
+    r"\s*with:\n(?:\s+(?!checks:)\w[\w-]*:[^\n]*\n)*?\s+checks:\s*([^\n]+)"
+)
+
+
+def shared_checks(root: Path) -> set[str]:
+    """Check names the repo's workflows run from the shared repo-checks action."""
+    names: set[str] = set()
+    for wf in sorted((root / ".github/workflows").glob("*.y*ml")):
+        for m in SHARED_CHECKS_RE.finditer(wf.read_text()):
+            names.update(m.group(1).split())
+    return names
 
 # ci-complete is the aggregator itself; `changes` is a path-filter fan-out that
 # every other job already depends on.
@@ -681,8 +697,9 @@ def main() -> int:
                     fail(f"repo setting {key}={got or 'unset'}, fleet requires {want}")
                     findings += 1
 
-    for rel, why in REQUIRED_SCRIPTS:
-        if not (root / rel).exists():
+    shared = shared_checks(root)
+    for rel, shared_name, why in REQUIRED_SCRIPTS:
+        if not (root / rel).exists() and shared_name not in shared:
             fail(f"missing required governance script {rel} ({why})")
             findings += 1
 
