@@ -146,7 +146,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
 
       - name: Run the npm license gate fixtures
         run: python3 scripts/test-license-check-npm.py
@@ -165,7 +165,7 @@ jobs:
       # fleet's Node version rather than taking whatever the runner ships.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
 
       # One install serves both steps below: the validator binary and the
       # preset resolver the soak gate imports. It is a lockfile install, like
@@ -212,7 +212,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
 
       # The products copy these files byte for byte and cannot edit them, and
       # each fails a .ts/.tsx file over 600 lines. A file that passes here and
@@ -313,7 +313,7 @@ jobs:
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
 
       - name: Install the phone-width driver
         working-directory: scripts/phone-width
