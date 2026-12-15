@@ -3,8 +3,8 @@
 
 The soak gate resolves presets and asserts the npm age. These assert the
 scheduling and grouping knobs that gate does not look at, so a revert of
-`rebaseWhen` or the off-hours window fails here instead of on the next
-weekday morning.
+`rebaseWhen` or the weekly window fails here instead of on the next
+Monday morning.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
+WEEKLY = ["* 0-5 * * 1"]
 OFF_HOURS = ["* 0-7 * * 1-5", "* 18-23 * * 1-5", "* * * * 0,6"]
 
 
@@ -37,14 +38,14 @@ class RenovatePolicy(unittest.TestCase):
         # have been folded into it.
         self.assertEqual(self.config["rebaseWhen"], "conflicted")
 
-    def test_normal_updates_and_lockfile_maintenance_are_off_hours(self) -> None:
+    def test_normal_updates_and_lockfile_maintenance_are_weekly(self) -> None:
         self.assertEqual(self.config["timezone"], "America/New_York")
-        self.assertEqual(self.config["schedule"], OFF_HOURS)
-        self.assertEqual(self.config["lockFileMaintenance"]["schedule"], OFF_HOURS)
+        self.assertEqual(self.config["schedule"], WEEKLY)
+        self.assertEqual(self.config["lockFileMaintenance"]["schedule"], WEEKLY)
         self.assertNotIn("at any time", self.config["schedule"])
         self.assertNotIn("at any time", self.config["lockFileMaintenance"]["schedule"])
 
-    def test_vulnerability_updates_are_not_on_the_off_hours_schedule(self) -> None:
+    def test_vulnerability_updates_are_not_on_the_weekly_schedule(self) -> None:
         self.assertEqual(self.config["vulnerabilityAlerts"]["schedule"], ["at any time"])
 
     def test_shared_workflow_pins_are_one_group(self) -> None:
@@ -57,6 +58,8 @@ class RenovatePolicy(unittest.TestCase):
         self.assertEqual(rule["groupName"], "shared workflows")
         self.assertEqual(rule["matchManagers"], ["github-actions"])
         self.assertIn("MustardSeedNetworks/.github/**", rule["matchPackageNames"])
+        # Fleet policy should not wait a week: the pins keep off-hours.
+        self.assertEqual(rule["schedule"], OFF_HOURS)
         # Later than the general "github actions" group, so this name wins.
         names = [r.get("groupName") for r in self.config["packageRules"]]
         self.assertLess(names.index("github actions"), names.index("shared workflows"))

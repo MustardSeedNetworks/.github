@@ -116,15 +116,71 @@ if (vite.groupName !== 'frontend toolchain') {
   fail(`vite grouped as ${JSON.stringify(vite.groupName)}, not "frontend toolchain"`)
 }
 
+// Weekly batching: every other non-major npm update is one PR, while the named
+// groups (exact peers, pins that move in step) keep their own. Majors stay apart.
+const WEEKLY = JSON.stringify(['* 0-5 * * 1'])
+for (const [depName, updateType, want] of [
+  ['lucide-react', 'minor', 'frontend dependencies'],
+  ['@tanstack/react-query', 'patch', 'frontend dependencies'],
+  ['storybook', 'minor', 'frontend dependencies'],
+  ['@storybook/react-vite', 'patch', 'frontend dependencies'],
+  ['@connectrpc/connect', 'minor', 'connectrpc'],
+  ['markdownlint-cli2', 'patch', 'markdownlint'],
+  ['@vitest/coverage-v8', 'patch', 'frontend toolchain'],
+]) {
+  const cfg = await effective({ manager: 'npm', depName, packageName: depName, datasource: 'npm', updateType })
+  if (cfg.groupName !== want) {
+    fail(`${depName} ${updateType} grouped as ${JSON.stringify(cfg.groupName)}, not ${JSON.stringify(want)}`)
+  }
+  if (JSON.stringify(cfg.schedule) !== WEEKLY) {
+    fail(`${depName} schedule is ${JSON.stringify(cfg.schedule)}, not ${WEEKLY}`)
+  }
+}
+const lucideMajor = await effective({
+  manager: 'npm',
+  depName: 'lucide-react',
+  packageName: 'lucide-react',
+  datasource: 'npm',
+  updateType: 'major',
+})
+if (lucideMajor.groupName === 'frontend dependencies' || lucideMajor.automerge !== false) {
+  fail(`a lucide-react major grouped as ${JSON.stringify(lucideMajor.groupName)} with automerge ${lucideMajor.automerge}`)
+}
+const lockFileMaintenance = await effective({ manager: 'npm', updateType: 'lockFileMaintenance' })
+if (JSON.stringify(resolved.lockFileMaintenance?.schedule) !== WEEKLY) {
+  fail(`lockFileMaintenance schedule is ${JSON.stringify(resolved.lockFileMaintenance?.schedule)}, not ${WEEKLY}`)
+}
+if (lockFileMaintenance.groupName === 'frontend dependencies') {
+  fail('lockFileMaintenance joined the frontend dependencies group')
+}
+// Fleet policy and security fixes must not wait for Monday.
+if (JSON.stringify(shared.schedule) === WEEKLY) {
+  fail('shared workflow pins fell onto the weekly schedule')
+}
+const goPatch = await effective({
+  manager: 'gomod',
+  depName: 'go',
+  packageName: 'go',
+  datasource: 'golang-version',
+  updateType: 'patch',
+})
+if (JSON.stringify(goPatch.schedule) !== JSON.stringify(['at any time']) || goPatch.minimumReleaseAge) {
+  fail(`go patch releases wait: schedule ${JSON.stringify(goPatch.schedule)}, soak ${JSON.stringify(goPatch.minimumReleaseAge)}`)
+}
+if (JSON.stringify(resolved.vulnerabilityAlerts?.schedule) !== JSON.stringify(['at any time'])) {
+  fail(`vulnerabilityAlerts schedule is ${JSON.stringify(resolved.vulnerabilityAlerts?.schedule)}`)
+}
+
 // Toolchain bumps can break what light PR CI skips (E2E, race), and a label
 // added after a PR opens does not trigger a run: Renovate must open them with
-// full-ci (G-26). Ordinary bumps stay light.
+// full-ci (G-26). Every non-major npm bump now rides the weekly frontend
+// dependencies group, which carries it too; Go module bumps stay light.
 for (const [update, want] of [
   [{ manager: 'npm', depName: 'vite', datasource: 'npm' }, true],
   [{ manager: 'npm', depName: '@playwright/test', datasource: 'npm' }, true],
   [{ manager: 'regex', depName: 'mcr.microsoft.com/playwright', datasource: 'docker' }, true],
   [{ manager: 'gomod', depName: 'go', datasource: 'golang-version' }, true],
-  [{ manager: 'npm', depName: 'zod', datasource: 'npm' }, false],
+  [{ manager: 'npm', depName: 'zod', datasource: 'npm' }, true],
   [{ manager: 'gomod', depName: 'github.com/spf13/cobra', datasource: 'go' }, false],
 ]) {
   const cfg = await effective({ ...update, packageName: update.depName, updateType: 'patch' })
@@ -183,4 +239,4 @@ if (failures.length > 0) {
   process.exit(1)
 }
 
-console.log('OK: shared workflow pins group together; buf and Connect bumps carry make generate generate-ts')
+console.log('OK: shared workflow pins group together; non-major npm batches weekly; buf and Connect bumps carry make generate generate-ts')
