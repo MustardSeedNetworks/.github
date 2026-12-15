@@ -61,10 +61,11 @@ jobs:
       # Pinned, not @latest: this gate runs in every product repo's CI, so a
       # go-licenses release that classifies a licence differently would change
       # four repos' verdicts with no PR anywhere (.github#67). Renovate's
-      # `go install` custom manager bumps this line. From v2 the module path
-      # carries /v2; the version alone fails to install (.github#398).
+      # `go install` custom manager bumps this line, held below v2: v2.0.1's
+      # classifier does not recognise the Apache-2.0 notice that in-toto and
+      # cyberphone ship as their LICENSE, which v1 classifies (.github#404).
       - name: Install Go license checker
-        run: go install github.com/google/go-licenses/v2@v2.0.1
+        run: go install github.com/google/go-licenses@v1.6.0
 
       - name: Check Go dependencies for license compliance
         # Allowed: MIT, Apache-2.0, BSD-*, ISC, MPL-2.0, CC0-1.0

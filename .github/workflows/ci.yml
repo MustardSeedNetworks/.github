@@ -451,6 +451,17 @@ jobs:
               go install "${mod}"
             done
 
+      # Installing go-licenses is not enough: v2.0.1 installed fine and still
+      # broke every caller, because it cannot classify the short Apache-2.0
+      # notice some modules ship as their LICENSE (.github#404). The fixture
+      # depends on one such module.
+      - name: go-licenses classifies a notice-only Apache-2.0 dependency
+        working-directory: test/fixtures/go-licenses
+        run: |
+          go-licenses check ./... \
+            --ignore=github.com/MustardSeedNetworks/.github/test/fixtures/go-licenses \
+            --allowed_licenses=MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC,MPL-2.0,CC0-1.0
+
       - name: Read semgrep.yml's Python and Semgrep pins
         id: semgrep
         run: |
