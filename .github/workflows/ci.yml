@@ -478,8 +478,13 @@ jobs:
       - name: Semgrep matches the fixture rule
         run: |
           set -euo pipefail
+          # The target lives outside the checkout: Semgrep's default ignore
+          # list skips test/ directories and untracked files in a git repo.
+          target="${RUNNER_TEMP}/semgrep-target"
+          mkdir -p "$target"
+          printf 'def run(expr):\n    return eval(expr)\n' > "$target/target.py"
           semgrep scan --metrics=off --json \
-            --config test/fixtures/semgrep/rule.yml test/fixtures/semgrep/ > semgrep.json
+            --config test/fixtures/semgrep/rule.yml "$target" > semgrep.json
           found=$(python3 -c 'import json; print(len(json.load(open("semgrep.json"))["results"]))')
           if [ "$found" != "1" ]; then
             echo "::error::expected 1 Semgrep match on the fixture, got $found"
