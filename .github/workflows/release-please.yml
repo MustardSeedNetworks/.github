@@ -1,0 +1,113 @@
+# =============================================================================
+# Release Please - one release per policy change
+# =============================================================================
+# Every product pins this repository's reusable workflows and composite
+# actions by commit. Until now nothing here was released: v1.14.0 sat 207
+# commits behind main, and callers pinned `@<sha> # .github#N, untagged`,
+# which Renovate has no version to bump. Each line moved by hand, so seed ran
+# nine policy commits at once (support plan G-39).
+#
+# A release on every merge gives each policy commit a vX.Y.Z. Callers pin all
+# their refs to one release SHA with a `# vX.Y.Z` comment, the shared-workflows
+# Renovate group moves them together, and ci-conformance's shared_policy_pin
+# rule fails a repo whose refs disagree.
+#
+# Triggers follow foundation's release-please.yml:
+#   - workflow_run on CI (push to main): the real trigger, gated on success.
+#   - schedule: once a day, reconciles a release a failed or cancelled CI run
+#     skipped (this repo's CI cancels superseded runs on the same ref).
+#   - workflow_dispatch: manual trigger.
+#
+# The `ui` toolchain is private and never published, so it is excluded.
+# =============================================================================
+
+name: Release Please
+
+on:
+  # zizmor: ignore[dangerous-triggers]
+  # workflow_run is required: release-please must run after CI succeeds on
+  # main, with write access. This workflow checks nothing out, and it is gated
+  # on branches:[main] plus conclusion == 'success'.
+  workflow_run:
+    workflows: ["CI"]
+    branches: [main]
+    types: [completed]
+  schedule:
+    - cron: '41 11 * * *'
+  workflow_dispatch:
+
+# Overlapping runs both force-update the release branch and one dies with
+# "Error updating ref". Queue instead of cancelling: release-please is
+# idempotent, and cancelling mid-release is worse than waiting.
+concurrency:
+  group: release-please-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  release-please:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    name: Release Please
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The App token, not GITHUB_TOKEN: a release PR opened by GITHUB_TOKEN
+      # gets no CI, so CI Complete never reports and auto-merge never fires.
+      - name: Mint GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          # Do NOT add permission-issues: the msn-ci-bot installation does not
+          # grant it, and create-github-app-token fails outright on a
+          # permission the installation lacks. Labels on a pull request are
+          # covered by pull-requests: write.
+          permission-contents: write
+          permission-pull-requests: write
+          # Every release commit here carries .github/workflows/** changes, and
+          # GitHub refuses the branch and tag writes without this scope.
+          permission-workflows: write
+
+      - name: Run Release Please
+        id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: .github/release-please-config.json
+          manifest-file: .github/.release-please-manifest.json
+
+      # A release PR is generated from commits already on main, and CI Complete
+      # still gates it, so arm auto-merge. Label it `release: hold` to keep a
+      # release back. No merge queue here, so --squash is required. This job
+      # has no checkout, so every gh call names the repository.
+      - name: Arm auto-merge on the release PR
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          set -euo pipefail
+          pr="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head release-please--branches--main --state open \
+                  --json number,labels \
+                  --jq '[.[] | select((.labels | map(.name) | index("release: hold")) | not) | .number] | first // empty')"
+          if [ -z "${pr}" ]; then
+            echo "No open release PR to arm, or it carries release: hold."
+            exit 0
+          fi
+          echo "Arming auto-merge on #${pr}"
+          gh pr merge --repo "${GITHUB_REPOSITORY}" "${pr}" --auto --squash 2>&1 | tee "${RUNNER_TEMP}/arm.log" || {
+            grep -q "already queued to merge" "${RUNNER_TEMP}/arm.log" || exit 1
+          }
+
+      - name: Pin line for callers
+        if: steps.release.outputs.release_created
+        env:
+          TAG_NAME: ${{ steps.release.outputs.tag_name }}
+          SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          {
+            echo "Released ${TAG_NAME}. Pin every MustardSeedNetworks/.github ref to:"
+            echo '```'
+            echo "@${SHA} # ${TAG_NAME}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

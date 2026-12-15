@@ -640,6 +640,57 @@ def locales_home(root: Path) -> list[str]:
     return findings
 
 
+SHARED_REF = re.compile(
+    r"^\s*(?:-\s+)?uses:\s*MustardSeedNetworks/\.github/(\S+?)@(\S+)(.*)$",
+    re.M | re.I,
+)
+RELEASE_COMMENT = re.compile(r"^\s*#\s*(v\d+\.\d+\.\d+)\s*$")
+
+
+def shared_policy_pin(root: Path) -> list[str]:
+    """Every MustardSeedNetworks/.github ref in a repo is one release commit.
+
+    The callers used to pin each reusable workflow and composite action to
+    whatever commit was current when that line was last touched, commented
+    `# .github#N, untagged`. Renovate cannot bump a digest it has no version
+    for, so the pins only moved by hand, one line at a time: seed ran eight
+    different policy commits at once and stem nine (support plan G-39). A
+    repo on one SHA with a `# vX.Y.Z` comment is one the shared-workflows
+    Renovate group moves in a single PR.
+    """
+    findings = []
+    pins: dict[str, list[str]] = {}
+    files = sorted((root / ".github/workflows").glob("*.y*ml"))
+    files += sorted((root / ".github/actions").glob("**/action.y*ml"))
+    for path in files:
+        rel = path.relative_to(root)
+        for n, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
+            m = SHARED_REF.match(line)
+            if not m:
+                continue
+            target, ref, rest = m.groups()
+            where = f"{rel}:{n}"
+            if not re.fullmatch(r"[0-9a-f]{40}", ref):
+                findings.append(
+                    f"{where}: MustardSeedNetworks/.github/{target}@{ref} is "
+                    "not a 40-hex commit SHA; pin the release commit")
+                continue
+            comment = RELEASE_COMMENT.match(rest)
+            if not comment:
+                findings.append(
+                    f"{where}: MustardSeedNetworks/.github/{target}@{ref[:7]} "
+                    "has no `# vX.Y.Z` comment, so Renovate cannot bump it; "
+                    "pin a .github release")
+            pins.setdefault(ref, []).append(where)
+    if len(pins) > 1:
+        listing = "; ".join(f"{ref[:7]} at {', '.join(sites)}"
+                            for ref, sites in sorted(pins.items()))
+        findings.append(
+            f"MustardSeedNetworks/.github is pinned at {len(pins)} different "
+            f"commits ({listing}); pin every ref to one .github release")
+    return findings
+
+
 def main() -> int:
     root = Path.cwd()
     repo = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -679,7 +730,8 @@ def main() -> int:
         findings += 1
 
     for check in (composite_setup, govulncheck_advisory, ldflags_parity,
-                  main_concurrency, locales_home, actions_budget):
+                  main_concurrency, locales_home, actions_budget,
+                  shared_policy_pin):
         for msg in check(root):
             fail(msg)
             findings += 1
