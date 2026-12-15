@@ -49,10 +49,26 @@
 #         issues: write
 #         pull-requests: write
 #       uses: MustardSeedNetworks/.github/.github/workflows/merge-queue-ejection.yml@<sha> # vX.Y.Z
+#       secrets:
+#         APP_CLIENT_ID: ${{ secrets.APP_CLIENT_ID }}
+#         APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+#
+# The dequeue and the auto-merge disable run as the msn-ci-bot App. The job's
+# GITHUB_TOKEN is refused `dequeuePullRequest` with FORBIDDEN ("Resource not
+# accessible by integration", niac-go run 49385828296), whatever the job's
+# permissions say, and because the dequeue ran first the disable and the
+# label never ran either: the guard failed every time it acted (G-17
+# reopened 2026-12-15). Auto-merge is now disabled before the dequeue, so the
+# re-entry stops even if the dequeue is refused again.
 name: Merge Queue Ejection (reusable)
 
 on:
   workflow_call:
+    secrets:
+      APP_CLIENT_ID:
+        required: true
+      APP_PRIVATE_KEY:
+        required: true
 
 permissions: {}
 
@@ -66,9 +82,22 @@ jobs:
       issues: write
       pull-requests: write
     steps:
+      - name: Mint GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          # Merge-queue and auto-merge mutations only. The msn-ci-bot
+          # installation grants no Issues scope, and asking for one hard-fails
+          # the mint; labels and the comment stay on the job's GITHUB_TOKEN.
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Stop a PR that keeps failing in the merge queue
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           HEAD_REF: ${{ github.event.merge_group.head_ref }}
         run: |
@@ -159,16 +188,19 @@ jobs:
 
 
           def mutate(mutation: str) -> None:
-              gh("api", "graphql", "-F", f"id={pr['id']}",
-                 "-f", f"query=mutation($id: ID!) {{ {mutation} }}")
+              # As the App: the job's GITHUB_TOKEN is refused these mutations.
+              subprocess.run(["gh", "api", "graphql", "-F", f"id={pr['id']}",
+                              "-f", f"query=mutation($id: ID!) {{ {mutation} }}"],
+                             check=True, env={**os.environ, "GH_TOKEN": os.environ["APP_TOKEN"]})
 
 
-          # GitHub can re-queue an armed PR within a minute of ejecting it, so
-          # it may already be back in by the time this runs.
-          if pr["isInMergeQueue"]:
-              mutate("dequeuePullRequest(input: {id: $id}) { clientMutationId }")
+          # Disarm first: with auto-merge off the PR cannot re-enter, even if
+          # the dequeue below is refused. GitHub can re-queue an armed PR within
+          # a minute of ejecting it, so it may already be back in by now.
           if pr["autoMergeRequest"]:
               mutate("disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId }")
+          if pr["isInMergeQueue"]:
+              mutate("dequeuePullRequest(input: {id: $id}) { clientMutationId }")
 
           renovate = pr["author"]["login"] in RENOVATE
           if renovate:
