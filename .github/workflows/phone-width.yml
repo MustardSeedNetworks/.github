@@ -20,6 +20,9 @@ name: Phone Width
 #     uses: MustardSeedNetworks/.github/.github/workflows/phone-width.yml@<sha>  # vX.Y.Z
 #     with:
 #       dist-dir: internal/api/ui
+#       # Optional: reuse the UI an earlier job built (add it to needs:)
+#       ui-artifact: frontend-dist
+#       ui-artifact-path: internal/api/ui
 #       routes: '["/", "/settings"]'
 #
 # A product whose routes are behind a session starts its own daemon instead:
@@ -104,6 +107,19 @@ on:
         type: string
         required: false
         default: ""
+      ui-artifact:
+        description: >-
+          Built UI artifact from an earlier job of the caller. When set, it is
+          downloaded into ui-artifact-path and the install and build commands
+          do not run, so the run builds the UI once. Empty builds here.
+        type: string
+        required: false
+        default: ""
+      ui-artifact-path:
+        description: Directory the UI artifact is extracted into.
+        type: string
+        required: false
+        default: internal/api/ui
       ui-dir:
         description: Directory the install and build commands run in.
         type: string
@@ -235,7 +251,15 @@ jobs:
       # text: a `${{ }}` expansion inside a `run:` block is expanded before the
       # shell sees it, which is template injection (zizmor, high) even when the
       # only caller is a trusted repo's own ci.yml.
+      - name: Download the built UI
+        if: ${{ inputs.ui-artifact != '' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.ui-artifact }}
+          path: ${{ inputs.ui-artifact-path }}
+
       - name: Build the UI
+        if: ${{ inputs.ui-artifact == '' }}
         working-directory: ${{ inputs.ui-dir }}
         env:
           INSTALL_COMMAND: ${{ inputs.install-command }}
