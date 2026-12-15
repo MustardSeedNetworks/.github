@@ -55,14 +55,17 @@
       "groupName": "go dependencies"
     },
     {
-      "description": "The go directive + toolchain bump is security-sensitive; keep it its own PR.",
+      "description": "The go directive + toolchain bump is security-sensitive; keep it its own PR. `full-ci` (also on the frontend, playwright and node toolchain groups): a toolchain bump can break E2E and the race detector, which light PR CI skips without that label, and a label added after the PR opens does not trigger a run, so the light run used to pass and the break surfaced only in the merge queue (stem#2063, 165 re-adds; G-26).",
       "matchManagers": [
         "gomod"
       ],
       "matchDepNames": [
         "go"
       ],
-      "groupName": "go toolchain"
+      "groupName": "go toolchain",
+      "addLabels": [
+        "full-ci"
+      ]
     },
     {
       "description": "Go patch releases carry the standard library's security fixes, and the stdlib is the one place neither Dependabot nor Renovate's GitHub-alert path raises an advisory. Holding them seven days left GO-2026-6859 (net/http, fixed in go1.27.4) failing govulncheck on every niac-go PR for days (niac-go#3032). They are signed and published by the Go team, which is not the supply-chain risk the soak guards against, so they raise at once and at any hour.",
@@ -111,7 +114,10 @@
         "@vitest/**",
         "tailwindcss"
       ],
-      "groupName": "frontend toolchain"
+      "groupName": "frontend toolchain",
+      "addLabels": [
+        "full-ci"
+      ]
     },
     {
       "description": "Playwright: the npm packages and the E2E container image as one PR, apart from the frontend toolchain. The container ships the browser binaries one Playwright release expects, and the shared ci-e2e guard (and the `playwright-pin` repo check, on every PR) rejects a mismatch. mcr.microsoft.com returns no release timestamps, so under Renovate 42+'s default `minimumReleaseAgeBehaviour: timestamp-required` the image update was held forever and the npm half shipped alone: every Playwright bump since needed a hand-made image commit, and stem#2063, niac-go#3080 and trellis#1029 looped in the merge queue about 200 times each (support plan G-25). `timestamp-optional` on the image lets it arrive; it lands first, so the group PR stays red on the playwright-pin check until the npm half clears its 7-day soak and joins it. Its own group so that wait never holds the rest of the frontend toolchain.",
@@ -124,7 +130,10 @@
         "playwright",
         "mcr.microsoft.com/playwright"
       ],
-      "groupName": "playwright"
+      "groupName": "playwright",
+      "addLabels": [
+        "full-ci"
+      ]
     },
     {
       "description": "The Playwright image has no registry release timestamp (mcr.microsoft.com); see the playwright group above.",
@@ -189,7 +198,10 @@
         "node",
         "npm"
       ],
-      "groupName": "node toolchain"
+      "groupName": "node toolchain",
+      "addLabels": [
+        "full-ci"
+      ]
     },
     {
       "description": "Always-latest: patch, minor and digest bumps auto-merge once CI is green. CI is the gate — every repo runs the full ci.yml plus blocking zizmor and govulncheck, so a bad bump fails rather than lands.",

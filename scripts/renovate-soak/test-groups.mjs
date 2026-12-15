@@ -116,6 +116,24 @@ if (vite.groupName !== 'frontend toolchain') {
   fail(`vite grouped as ${JSON.stringify(vite.groupName)}, not "frontend toolchain"`)
 }
 
+// Toolchain bumps can break what light PR CI skips (E2E, race), and a label
+// added after a PR opens does not trigger a run: Renovate must open them with
+// full-ci (G-26). Ordinary bumps stay light.
+for (const [update, want] of [
+  [{ manager: 'npm', depName: 'vite', datasource: 'npm' }, true],
+  [{ manager: 'npm', depName: '@playwright/test', datasource: 'npm' }, true],
+  [{ manager: 'regex', depName: 'mcr.microsoft.com/playwright', datasource: 'docker' }, true],
+  [{ manager: 'gomod', depName: 'go', datasource: 'golang-version' }, true],
+  [{ manager: 'npm', depName: 'zod', datasource: 'npm' }, false],
+  [{ manager: 'gomod', depName: 'github.com/spf13/cobra', datasource: 'go' }, false],
+]) {
+  const cfg = await effective({ ...update, packageName: update.depName, updateType: 'patch' })
+  const labels = [...(cfg.labels ?? []), ...(cfg.addLabels ?? [])]
+  if (labels.includes('full-ci') !== want) {
+    fail(`${update.depName} (${JSON.stringify(cfg.groupName)}) labels ${JSON.stringify(labels)}: full-ci should be ${want ? 'present' : 'absent'}`)
+  }
+}
+
 const { config: generate } = await resolveConfigPresets(
   JSON.parse(readFileSync(resolve(root, 'presets/post-upgrade-generate.json'), 'utf8')),
 )
