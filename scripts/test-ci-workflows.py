@@ -323,7 +323,9 @@ class ReusableWorkflows(unittest.TestCase):
                         window,
                         f"{rel}:{index + 1} swallows upload failures",
                     )
-        self.assertEqual(found, [".github/workflows/semgrep.yml:73"])
+        # The file, not a line number: a comment above the step must not fail it.
+        self.assertEqual([site.rsplit(":", 1)[0] for site in found],
+                         [".github/workflows/semgrep.yml"])
 
     def test_semgrep_scan_and_finding_gate_still_run_on_merge_group(self) -> None:
         text = (WORKFLOWS / "semgrep.yml").read_text()

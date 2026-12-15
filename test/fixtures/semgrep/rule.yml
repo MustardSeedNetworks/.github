@@ -1,0 +1,8 @@
+# One rule and one target with exactly one match: ci.yml's reusable-tools job
+# asserts semgrep-core really parsed and matched, not merely that it started.
+rules:
+  - id: fixture-eval
+    languages: [python]
+    severity: ERROR
+    message: eval on input
+    pattern: eval(...)
