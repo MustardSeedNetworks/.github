@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.1](https://github.com/MustardSeedNetworks/.github/compare/v1.15.0...v1.15.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **ci:** install the tools reusable workflows pin, and check them here ([#399](https://github.com/MustardSeedNetworks/.github/issues/399)) ([52af7a2](https://github.com/MustardSeedNetworks/.github/commit/52af7a214309dc5cc561686be265cb9732ac4aa2)), closes [#398](https://github.com/MustardSeedNetworks/.github/issues/398)
+
 ## [1.15.0](https://github.com/MustardSeedNetworks/.github/compare/v1.14.0...v1.15.0) (2026-12-15)
 
 
