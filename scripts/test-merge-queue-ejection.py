@@ -55,6 +55,8 @@ elif args[:2] == ["api", "graphql"] and "isInMergeQueue" in query:
 else:
     with open(os.path.join(fixtures, "calls.jsonl"), "a") as fh:
         fh.write(json.dumps(args) + "\\n")
+    with open(os.path.join(fixtures, "tokens.jsonl"), "a") as fh:
+        fh.write(json.dumps(os.environ.get("GH_TOKEN")) + "\\n")
 """
 
 
@@ -89,12 +91,14 @@ class MergeQueueEjection(unittest.TestCase):
             work.mkdir()
             env = dict(os.environ, PATH=f"{root / 'bin'}:{os.environ['PATH']}",
                        FAKE_GH_DIR=str(root), REPO="MustardSeedNetworks/trellis", HEAD_REF=head_ref,
-                       GH_TOKEN="unused")
+                       GH_TOKEN="job-token", APP_TOKEN="app-token")
             # GitHub's `bash -e {0}` shell, which the step runs under.
             proc = subprocess.run(["bash", "-e", "-c", SCRIPT], cwd=work, env=env,
                                   capture_output=True, text=True)
             log = root / "calls.jsonl"
             calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+            tokens = root / "tokens.jsonl"
+            self.tokens = [json.loads(line) for line in tokens.read_text().splitlines()] if tokens.exists() else []
             return proc.returncode, proc.stdout + proc.stderr, calls
 
     @staticmethod
@@ -128,6 +132,22 @@ class MergeQueueEjection(unittest.TestCase):
                                          pr(queued=True, armed=False))
         self.assertEqual(code, 0, out)
         self.assertEqual(self.mutations(calls), ["dequeuePullRequest"])
+
+    def test_an_armed_pr_back_in_the_queue_is_disarmed_before_the_dequeue(self) -> None:
+        # Disarming first stops the re-entry even if the dequeue is refused.
+        code, out, calls = self.run_step([removed(1, "failed_checks"), removed(9, "failed_checks")],
+                                         pr(queued=True, armed=True))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.mutations(calls), ["disablePullRequestAutoMerge", "dequeuePullRequest"])
+
+    def test_mutations_run_as_the_app_and_the_rest_as_the_job(self) -> None:
+        # The job's GITHUB_TOKEN is refused dequeuePullRequest (niac-go run 49385828296).
+        code, out, calls = self.run_step([removed(1, "failed_checks"), removed(9, "failed_checks")],
+                                         pr(queued=True, armed=True))
+        self.assertEqual(code, 0, out)
+        for call, token in zip(calls, self.tokens, strict=True):
+            mutation = any(a.startswith("query=mutation") for a in call)
+            self.assertEqual(token, "app-token" if mutation else "job-token", call)
 
     def test_a_human_pr_is_disarmed_without_the_renovate_label(self) -> None:
         code, out, calls = self.run_step([removed(1, "failed_checks"), removed(9, "failed_checks")],
