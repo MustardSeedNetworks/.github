@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.1](https://github.com/MustardSeedNetworks/.github/compare/v1.16.0...v1.16.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **ci:** hold go-licenses at v1.6.0 until v2 classifies Apache-2.0 notices ([#405](https://github.com/MustardSeedNetworks/.github/issues/405)) ([b27811c](https://github.com/MustardSeedNetworks/.github/commit/b27811c1f2dd56af7c07562153e8de3e9abbcebb)), closes [#404](https://github.com/MustardSeedNetworks/.github/issues/404)
+
 ## [1.16.0](https://github.com/MustardSeedNetworks/.github/compare/v1.15.1...v1.16.0) (2026-12-15)
 
 
