@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "MustardSeedNetworks fleet-wide Renovate policy. Edit HERE, not in each repo. seed/stem/niac-go extend this via { \"extends\": [\"github>MustardSeedNetworks/.github\"] }. Policy is always-latest after a short soak: updates are raised once a release is seven days old, and everything below a major auto-merges when CI is green. Security updates skip the soak and the off-hours schedule entirely. Normal updates and lock-file maintenance wait for off-hours in America/New_York (weeknights 18:00-08:00, and all weekend) so a bump does not land in the middle of a merge-queue burst. PRs rebase only when they conflict (`rebaseWhen: conflicted`). Rebasing on every main commit re-armed auto-merge after each ejection and fed the merge-queue loop (trellis#731, 294 ejections); the queue already tests the merged result, so a branch does not have to be current to land. A repository with no merge queue whose branch protection requires the head branch to be up to date (foundation) extends github>MustardSeedNetworks/.github//presets/rebase-when-behind after this preset; that opt-in sets rebaseWhen to behind-base-branch. Listed first, this preset's conflicted value wins. Repos that generate code from protobuf extend github>MustardSeedNetworks/.github//presets/post-upgrade-generate so buf, protoc, and Connect bumps run `make generate generate-ts` on the same branch. The Mend app runs those commands only when its admin config allows them.",
+  "description": "MustardSeedNetworks fleet-wide Renovate policy. Edit HERE, not in each repo. seed/stem/niac-go extend this via { \"extends\": [\"github>MustardSeedNetworks/.github\"] }. Policy is always-latest after a short soak: updates are raised once a release is seven days old, and everything below a major auto-merges when CI is green. Security updates skip the soak and the off-hours schedule entirely. Normal updates and lock-file maintenance are raised once a week, Monday 00:00-06:00 America/New_York, so a week of releases lands as one PR per group instead of one per release (530 Renovate PRs across the fleet in the 30 days to 2026-12-15), and lands before the working day's merge-queue traffic. Non-major npm updates outside the named groups move together as one `frontend dependencies` PR. The shared-workflow pins keep the old off-hours schedule (weeknights 18:00-08:00, and all weekend), because a policy fix in this repository should not wait a week to reach the fleet. PRs rebase only when they conflict (`rebaseWhen: conflicted`). Rebasing on every main commit re-armed auto-merge after each ejection and fed the merge-queue loop (trellis#731, 294 ejections); the queue already tests the merged result, so a branch does not have to be current to land. A repository with no merge queue whose branch protection requires the head branch to be up to date (foundation) extends github>MustardSeedNetworks/.github//presets/rebase-when-behind after this preset; that opt-in sets rebaseWhen to behind-base-branch. Listed first, this preset's conflicted value wins. Repos that generate code from protobuf extend github>MustardSeedNetworks/.github//presets/post-upgrade-generate so buf, protoc, and Connect bumps run `make generate generate-ts` on the same branch. The Mend app runs those commands only when its admin config allows them.",
   "extends": [
     "config:best-practices",
     ":semanticCommits",
@@ -12,9 +12,7 @@
   ],
   "timezone": "America/New_York",
   "schedule": [
-    "* 0-7 * * 1-5",
-    "* 18-23 * * 1-5",
-    "* * * * 0,6"
+    "* 0-5 * * 1"
   ],
   "minimumReleaseAge": "7 days",
   "prConcurrentLimit": 10,
@@ -23,9 +21,7 @@
   "lockFileMaintenance": {
     "enabled": true,
     "schedule": [
-      "* 0-7 * * 1-5",
-      "* 18-23 * * 1-5",
-      "* * * * 0,6"
+      "* 0-5 * * 1"
     ],
     "automerge": true
   },
@@ -93,6 +89,21 @@
         "goreleaser/goreleaser-cross"
       ],
       "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)-v\\d+\\.\\d+\\.\\d+$"
+    },
+    {
+      "description": "Every non-major npm update that no later rule names moves as one weekly PR. One PR per package raised lucide-react, the @tanstack packages, Storybook, i18next-cli and two dozen smaller UI dependencies separately, and each new release of the same package raised another: about 330 of the fleet's 530 Renovate PRs in the 30 days to 2026-12-15, each one a full CI run and a merge-queue slot. Placed before the named npm groups (frontend toolchain, playwright, connectrpc, node toolchain, markdownlint) so their exact-peer and pin-in-step reasons still win. Majors stay separate PRs and are never auto-merged (below). `full-ci` for the same reason as the toolchain groups: a broad UI bump can break E2E, which light PR CI skips without the label.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "frontend dependencies",
+      "groupSlug": "frontend-dependencies",
+      "addLabels": [
+        "full-ci"
+      ]
     },
     {
       "description": "Frontend toolchain (React, Vite, Vitest, Biome, Tailwind, TypeScript, types) as one PR. Both `typescript` and `@typescript/native-preview` are listed so the group keeps covering the compiler across the TS7 stable migration. `@vitest/**` is listed with `vitest` because the scoped packages declare an EXACT peer on it — a PR bumping either half alone fails ERESOLVE and can never go green, which stalled four PRs across three repos before it was noticed. `custom.regex` is listed so the `biome.json` schema URL (its manager is the regex one above, with depName `@biomejs/biome`) rides in the same PR as the package: grouped by manager it was raised alone, merged while the npm half could not resolve, and left every UI repo's `$schema` a version ahead of the installed Biome (.github#68). Playwright has its own group, below.",
@@ -164,7 +175,7 @@
       "groupName": "github actions"
     },
     {
-      "description": "Every MustardSeedNetworks/.github workflow and composite pin moves in one PR per repo. Separate PRs let a repo merge the semgrep pin and leave phone-width behind, so two repos are never on the same policy commit. One group keeps every uses: ref of this repository on one SHA; the same groupSlug makes that PR the same branch in every product repo.",
+      "description": "Every MustardSeedNetworks/.github workflow and composite pin moves in one PR per repo. Separate PRs let a repo merge the semgrep pin and leave phone-width behind, so two repos are never on the same policy commit. One group keeps every uses: ref of this repository on one SHA; the same groupSlug makes that PR the same branch in every product repo. It keeps the weeknight-and-weekend schedule rather than the weekly one: a fix to a shared workflow is fleet policy, and a week's wait would leave repos on different policy commits for that long.",
       "matchManagers": [
         "github-actions"
       ],
@@ -173,7 +184,12 @@
         "MustardSeedNetworks/.github/**"
       ],
       "groupName": "shared workflows",
-      "groupSlug": "shared-workflows"
+      "groupSlug": "shared-workflows",
+      "schedule": [
+        "* 0-7 * * 1-5",
+        "* 18-23 * * 1-5",
+        "* * * * 0,6"
+      ]
     },
     {
       "description": "Digest pinning is for `uses:` refs only. The github-actions manager also reads tool versions out of known actions' `with:` inputs (depType `uses-with`, e.g. golangci-lint-action's `version: v2.13.2`), and an input holds a version string that cannot carry a digest. The rule above made Renovate propose `pin dependency golangci/golangci-lint to 27774aa` on every repo; the branch can never be written, so it sat under Errored on all four dashboards and hid real errors there (support plan G-11). Version bumps of these inputs still flow.",
