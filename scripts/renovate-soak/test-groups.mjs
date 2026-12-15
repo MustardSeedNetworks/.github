@@ -98,9 +98,22 @@ for (const update of [
   { manager: 'regex', depName: 'mcr.microsoft.com/playwright', datasource: 'docker' },
 ]) {
   const pw = await effective({ ...update, packageName: update.depName, updateType: 'patch' })
-  if (pw.groupName !== 'frontend toolchain') {
-    fail(`${update.depName} grouped as ${JSON.stringify(pw.groupName)}, not "frontend toolchain"`)
+  if (pw.groupName !== 'playwright') {
+    fail(`${update.depName} grouped as ${JSON.stringify(pw.groupName)}, not "playwright"`)
   }
+  // mcr.microsoft.com returns no release timestamp: timestamp-required held the
+  // image forever and the npm half shipped alone (G-25). Only the image is relaxed.
+  const want = update.datasource === 'docker' ? 'timestamp-optional' : undefined
+  if (pw.minimumReleaseAgeBehaviour !== want) {
+    fail(
+      `${update.depName} minimumReleaseAgeBehaviour is ${JSON.stringify(pw.minimumReleaseAgeBehaviour)}, not ${JSON.stringify(want)}`,
+    )
+  }
+}
+
+const vite = await effective({ manager: 'npm', depName: 'vite', packageName: 'vite', datasource: 'npm', updateType: 'patch' })
+if (vite.groupName !== 'frontend toolchain') {
+  fail(`vite grouped as ${JSON.stringify(vite.groupName)}, not "frontend toolchain"`)
 }
 
 const { config: generate } = await resolveConfigPresets(
