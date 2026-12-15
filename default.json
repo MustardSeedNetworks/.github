@@ -92,7 +92,7 @@
       "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)-v\\d+\\.\\d+\\.\\d+$"
     },
     {
-      "description": "Frontend toolchain (React, Vite, Vitest, Biome, Tailwind, TypeScript, types) as one PR. Both `typescript` and `@typescript/native-preview` are listed so the group keeps covering the compiler across the TS7 stable migration. `@vitest/**` is listed with `vitest` because the scoped packages declare an EXACT peer on it — a PR bumping either half alone fails ERESOLVE and can never go green, which stalled four PRs across three repos before it was noticed. `custom.regex` is listed so the `biome.json` schema URL (its manager is the regex one above, with depName `@biomejs/biome`) rides in the same PR as the package: grouped by manager it was raised alone, merged while the npm half could not resolve, and left every UI repo's `$schema` a version ahead of the installed Biome (.github#68). `mcr.microsoft.com/playwright` is listed with the Playwright packages because the E2E container ships the browser binaries that runner version expects, and the shared ci-e2e guard rejects a mismatch by design: left out, the npm half was bumped alone and failed every E2E shard in all four UI repos before a test ran (.github#215). The group therefore also waits on the image's own release age.",
+      "description": "Frontend toolchain (React, Vite, Vitest, Biome, Tailwind, TypeScript, types) as one PR. Both `typescript` and `@typescript/native-preview` are listed so the group keeps covering the compiler across the TS7 stable migration. `@vitest/**` is listed with `vitest` because the scoped packages declare an EXACT peer on it — a PR bumping either half alone fails ERESOLVE and can never go green, which stalled four PRs across three repos before it was noticed. `custom.regex` is listed so the `biome.json` schema URL (its manager is the regex one above, with depName `@biomejs/biome`) rides in the same PR as the package: grouped by manager it was raised alone, merged while the npm half could not resolve, and left every UI repo's `$schema` a version ahead of the installed Biome (.github#68). Playwright has its own group, below.",
       "matchManagers": [
         "npm",
         "custom.regex"
@@ -109,12 +109,32 @@
         "vite",
         "vitest",
         "@vitest/**",
-        "@playwright/test",
-        "playwright",
-        "mcr.microsoft.com/playwright",
         "tailwindcss"
       ],
       "groupName": "frontend toolchain"
+    },
+    {
+      "description": "Playwright: the npm packages and the E2E container image as one PR, apart from the frontend toolchain. The container ships the browser binaries one Playwright release expects, and the shared ci-e2e guard (and the `playwright-pin` repo check, on every PR) rejects a mismatch. mcr.microsoft.com returns no release timestamps, so under Renovate 42+'s default `minimumReleaseAgeBehaviour: timestamp-required` the image update was held forever and the npm half shipped alone: every Playwright bump since needed a hand-made image commit, and stem#2063, niac-go#3080 and trellis#1029 looped in the merge queue about 200 times each (support plan G-25). `timestamp-optional` on the image lets it arrive; it lands first, so the group PR stays red on the playwright-pin check until the npm half clears its 7-day soak and joins it. Its own group so that wait never holds the rest of the frontend toolchain.",
+      "matchManagers": [
+        "npm",
+        "custom.regex"
+      ],
+      "matchPackageNames": [
+        "@playwright/test",
+        "playwright",
+        "mcr.microsoft.com/playwright"
+      ],
+      "groupName": "playwright"
+    },
+    {
+      "description": "The Playwright image has no registry release timestamp (mcr.microsoft.com); see the playwright group above.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "mcr.microsoft.com/playwright"
+      ],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
     {
       "description": "Connect RPC packages move as one PR. `@connectrpc/connect-web` declares an EXACT peer on `@connectrpc/connect` (2.2.0 requires exactly 2.2.0), so a PR bumping either half alone cannot regenerate the lockfile and fails `renovate/artifacts` — trellis #428 sat red for four days and #447 was raised into the same wall. Same failure shape as `@vitest/**` above.",
