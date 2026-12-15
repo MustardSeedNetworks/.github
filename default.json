@@ -271,6 +271,17 @@
       ],
       "groupName": "semgrep",
       "groupSlug": "semgrep"
+    },
+    {
+      "description": "Hold go-licenses below v2 until a 2.x release classifies the Apache-2.0 notice that in-toto and cyberphone ship as their LICENSE; v2.0.1 reports no licence for them, which fails license-check fleet-wide (.github#404). The go datasource offers v2 tags on the v1 module path, which is how an unloadable v2 pin first landed (.github#398).",
+      "matchDatasources": [
+        "go"
+      ],
+      "matchDepNames": [
+        "github.com/google/go-licenses",
+        "github.com/google/go-licenses/v2"
+      ],
+      "allowedVersions": "<2"
     }
   ],
   "customManagers": [

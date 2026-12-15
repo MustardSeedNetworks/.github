@@ -96,6 +96,18 @@ for (const depName of ['python', 'semgrep']) {
   }
 }
 
+const goLicenses = await effective({
+  manager: 'regex',
+  depName: 'github.com/google/go-licenses',
+  packageName: 'github.com/google/go-licenses',
+  packageFile: '.github/workflows/license-check.yml',
+  datasource: 'go',
+  updateType: 'major',
+})
+if (goLicenses.allowedVersions !== '<2') {
+  fail(`go-licenses is not held below v2 (.github#404): ${JSON.stringify(goLicenses.allowedVersions)}`)
+}
+
 const pipManager = resolved.customManagers.find((m) => m.datasourceTemplate === 'pypi')
 const pipLine = new RegExp(pipManager?.matchStrings[0] ?? '$^').exec(
   'pip install --only-binary=:all: "semgrep==1.189.0"',
