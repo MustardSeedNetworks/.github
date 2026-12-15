@@ -71,10 +71,12 @@ on:
       playwright-image:
         description: >-
           Playwright container image, tag and digest. Must match the
-          @playwright/test the repo installs.
+          @playwright/test the repo installs. Required: a default here is a
+          second pin Renovate never bumps (it sat at v1.64.0 while every
+          caller ran v1.65.x, G-39), and the caller's lockfile is what it
+          has to match.
         type: string
-        required: false
-        default: mcr.microsoft.com/playwright:v1.64.0-noble@sha256:06a9939e57531807f8d5fd76ce44b53165ffb7d7501d87ab10e285c20b1e971f
+        required: true
       playwright-container-options:
         description: Options passed to the job container. `--ipc=host` keeps Chromium from exhausting /dev/shm.
         type: string
