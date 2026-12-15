@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.0](https://github.com/MustardSeedNetworks/.github/compare/v1.15.1...v1.16.0) (2026-12-15)
+
+
+### Features
+
+* **ci:** phone-width accepts a prebuilt UI artifact ([#402](https://github.com/MustardSeedNetworks/.github/issues/402)) ([2f55018](https://github.com/MustardSeedNetworks/.github/commit/2f550183248984203159a225b128a4be9d2331ca)), closes [#401](https://github.com/MustardSeedNetworks/.github/issues/401)
+
 ## [1.15.1](https://github.com/MustardSeedNetworks/.github/compare/v1.15.0...v1.15.1) (2026-12-15)
 
 
