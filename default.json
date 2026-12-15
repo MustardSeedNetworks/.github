@@ -259,6 +259,18 @@
         "dependencies",
         "major-update"
       ]
+    },
+    {
+      "description": "semgrep.yml's Python and its semgrep pin move in one PR. semgrep ships a native core per Python ABI, so a Python bump alone can outrun the newest semgrep wheel (.github#398); together, ci.yml's reusable-tools job installs and runs the pair before it merges.",
+      "matchFileNames": [
+        ".github/workflows/semgrep.yml"
+      ],
+      "matchDepNames": [
+        "python",
+        "semgrep"
+      ],
+      "groupName": "semgrep",
+      "groupSlug": "semgrep"
     }
   ],
   "customManagers": [
@@ -370,6 +382,17 @@
       "datasourceTemplate": "go",
       "managerFilePatterns": [
         "/^\\.github/workflows/ci-backend\\.ya?ml$/"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Python tools installed as `pip install <pkg>==<version>` or `pipx install` in workflows, options and quotes allowed (`pip install --only-binary=:all: \"semgrep==1.189.0\"`). No built-in manager reads these, so semgrep.yml's pin sat at 1.168.0 while Renovate moved the job's Python past its newest wheel and every caller's scan segfaulted (.github#398).",
+      "matchStrings": [
+        "\\bpip(?:x|3)? install(?:\\s+-\\S+)*\\s+[\"']?(?<depName>[A-Za-z0-9._-]+)==(?<currentValue>[^\\s\"']+)"
+      ],
+      "datasourceTemplate": "pypi",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.ya?ml$/"
       ]
     }
   ],

@@ -422,6 +422,76 @@ jobs:
       ui-dir: scripts/fixtures/actionable-errors/ui/src
       go-dir: scripts/fixtures/actionable-errors/internal
 
+  # The reusable workflows install pinned tools inside product CI, and nothing
+  # here ever ran those installs: Renovate bumped go-licenses to v2 without
+  # its /v2 module path, and semgrep.yml's Python past the newest semgrep
+  # wheel, and both merged green and broke every caller of v1.15.0
+  # (.github#398). This job installs each pinned tool the way the reusable
+  # workflow does, and runs Semgrep far enough to match a rule.
+  reusable-tools:
+    name: Reusable Workflow Tools
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+
+      - name: Install every pinned Go tool
+        run: |
+          set -euo pipefail
+          grep -ohE 'go install [^ ]+@v[0-9][^ "]*' .github/workflows/*.yml | sort -u |
+            while read -r _ _ mod; do
+              echo "go install ${mod}"
+              go install "${mod}"
+            done
+
+      - name: Read semgrep.yml's Python and Semgrep pins
+        id: semgrep
+        run: |
+          set -euo pipefail
+          wf=.github/workflows/semgrep.yml
+          python=$(sed -nE 's/^ *python-version: "([^"]+)"$/\1/p' "$wf")
+          semgrep=$(sed -nE 's/.*"semgrep==([^"]+)".*/\1/p' "$wf")
+          if [ -z "$python" ] || [ -z "$semgrep" ]; then
+            echo "::error::could not read the Python ($python) or Semgrep ($semgrep) pin from $wf"
+            exit 1
+          fi
+          echo "python=$python" >> "$GITHUB_OUTPUT"
+          echo "semgrep=$semgrep" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ steps.semgrep.outputs.python }}
+
+      - name: Install Semgrep as semgrep.yml does
+        env:
+          SEMGREP_VERSION: ${{ steps.semgrep.outputs.semgrep }}
+        run: |
+          pip install --only-binary=:all: "semgrep==${SEMGREP_VERSION}"
+
+      - name: Semgrep matches the fixture rule
+        run: |
+          set -euo pipefail
+          # The target lives outside the checkout: Semgrep's default ignore
+          # list skips test/ directories and untracked files in a git repo.
+          target="${RUNNER_TEMP}/semgrep-target"
+          mkdir -p "$target"
+          printf 'def run(expr):\n    return eval(expr)\n' > "$target/target.py"
+          semgrep scan --metrics=off --json \
+            --config test/fixtures/semgrep/rule.yml "$target" > semgrep.json
+          found=$(python3 -c 'import json; print(len(json.load(open("semgrep.json"))["results"]))')
+          if [ "$found" != "1" ]; then
+            echo "::error::expected 1 Semgrep match on the fixture, got $found"
+            exit 1
+          fi
+          echo "Semgrep matched the fixture rule once"
+
   ci-complete:
     name: CI Complete
     runs-on: ubuntu-latest
@@ -432,6 +502,7 @@ jobs:
       - renovate-config
       - ui-shared
       - workflow-lint
+      - reusable-tools
       - phone-width
       - phone-width-session-self-test
       - actionable-errors-self-test

@@ -38,8 +38,15 @@ jobs:
         with:
           python-version: "3.15.2"
 
+      # Binary wheels only. semgrep ships a native semgrep-core per Python
+      # ABI; on a Python its wheels do not list, pip fell back to a build that
+      # segfaulted mid-scan (.github#398). Refusing the fallback turns that
+      # into an install error naming the version. Renovate moves this pin and
+      # the Python above together, and ci.yml's reusable-tools job installs
+      # and runs the pair before either reaches a release.
       - name: Install Semgrep (pinned)
-        run: pip install "semgrep==1.168.0"
+        run: |
+          pip install --only-binary=:all: "semgrep==1.189.0"
 
       # One scan, two consumers. Visibility and gating are different questions:
       # the old job ran with --severity ERROR, so WARNING/MEDIUM findings were

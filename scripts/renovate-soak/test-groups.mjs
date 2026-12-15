@@ -82,6 +82,28 @@ if (action.groupName !== 'shared workflows') {
   fail(`a .github composite action grouped as ${JSON.stringify(action.groupName)}`)
 }
 
+for (const depName of ['python', 'semgrep']) {
+  const pair = await effective({
+    manager: depName === 'python' ? 'github-actions' : 'regex',
+    depName,
+    packageName: depName,
+    packageFile: '.github/workflows/semgrep.yml',
+    datasource: depName === 'python' ? 'github-releases' : 'pypi',
+    updateType: 'minor',
+  })
+  if (pair.groupName !== 'semgrep') {
+    fail(`semgrep.yml's ${depName} grouped as ${JSON.stringify(pair.groupName)}, not "semgrep"`)
+  }
+}
+
+const pipManager = resolved.customManagers.find((m) => m.datasourceTemplate === 'pypi')
+const pipLine = new RegExp(pipManager?.matchStrings[0] ?? '$^').exec(
+  'pip install --only-binary=:all: "semgrep==1.189.0"',
+)
+if (pipLine?.groups?.depName !== 'semgrep' || pipLine?.groups?.currentValue !== '1.189.0') {
+  fail(`the pypi manager does not read semgrep.yml's install line: ${JSON.stringify(pipLine?.groups)}`)
+}
+
 const checkout = await effective({
   manager: 'github-actions',
   depName: 'actions/checkout',
