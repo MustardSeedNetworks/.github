@@ -395,7 +395,7 @@ class ConformanceChecks(unittest.TestCase):
 
     SHARED_STEP = (
         "      - uses: MustardSeedNetworks/.github/.github/actions/repo-checks@"
-        + "a" * 40 + "\n"
+        + "a" * 40 + " # v1.15.0\n"
         "        with:\n"
         "          checks: %s\n")
 
@@ -409,6 +409,62 @@ class ConformanceChecks(unittest.TestCase):
             self.SHARED_STEP % "component-variants")
         self.assertIn("missing required governance script "
                       "scripts/check-banned-vocabulary.py", out)
+
+    SHA_A = "a" * 40
+    SHA_B = "b" * 40
+
+    def shared_ref(self, target: str, ref: str, comment: str) -> str:
+        return ("name: Shared\non:\n  pull_request:\njobs:\n  call:\n"
+                f"    uses: MustardSeedNetworks/.github/{target}@{ref}{comment}\n")
+
+    def test_one_released_policy_commit_is_accepted(self) -> None:
+        _, out = self.run_checker(GOOD_CI, extra_workflows={
+            "a.yml": self.shared_ref(".github/workflows/semgrep.yml", self.SHA_A, " # v1.15.0"),
+            "b.yml": self.shared_ref(".github/workflows/ci-e2e.yml", self.SHA_A, "  # v1.15.0"),
+        })
+        self.assertNotIn("MustardSeedNetworks/.github", out)
+
+    def test_two_policy_commits_are_rejected(self) -> None:
+        code, out = self.run_checker(GOOD_CI, extra_workflows={
+            "a.yml": self.shared_ref(".github/workflows/semgrep.yml", self.SHA_A, " # v1.15.0"),
+            "b.yml": self.shared_ref(".github/workflows/ci-e2e.yml", self.SHA_B, " # v1.16.0"),
+        })
+        self.assertNotEqual(code, 0)
+        self.assertIn("pinned at 2 different commits", out)
+
+    def test_untagged_policy_pin_is_rejected(self) -> None:
+        code, out = self.run_checker(GOOD_CI, extra_workflows={
+            "a.yml": self.shared_ref(".github/workflows/semgrep.yml", self.SHA_A,
+                                     " # .github#391, untagged"),
+        })
+        self.assertNotEqual(code, 0)
+        self.assertIn("has no `# vX.Y.Z` comment", out)
+
+    def test_policy_pin_by_tag_or_branch_is_rejected(self) -> None:
+        for ref in ("v1.15.0", "main"):
+            with self.subTest(ref=ref):
+                code, out = self.run_checker(GOOD_CI, extra_workflows={
+                    "a.yml": self.shared_ref(".github/workflows/semgrep.yml", ref, ""),
+                })
+                self.assertNotEqual(code, 0)
+                self.assertIn("is not a 40-hex commit SHA", out)
+
+    def test_composite_action_pins_count_toward_one_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / ".github/workflows/ci.yml").write_text(
+                GOOD_CI + "      - uses: MustardSeedNetworks/.github/.github/actions/"
+                f"repo-checks@{self.SHA_A} # v1.15.0\n")
+            action = root / ".github/actions/setup/action.yml"
+            action.parent.mkdir(parents=True)
+            action.write_text(
+                "runs:\n  using: composite\n  steps:\n"
+                f"    - uses: MustardSeedNetworks/.github/.github/actions/apt-install@{self.SHA_B} # v1.14.0\n")
+            p = subprocess.run([sys.executable, str(CHECKER)], cwd=root,
+                               capture_output=True, text=True)
+            self.assertIn("pinned at 2 different commits", p.stdout)
+            self.assertIn(".github/actions/setup/action.yml:4", p.stdout)
 
 
 if __name__ == "__main__":
