@@ -155,6 +155,7 @@ jobs:
           import json
           import os
           import subprocess
+          import sys
 
           LIMIT = 2
           LABEL = "stop-updating"
@@ -197,16 +198,28 @@ jobs:
           # Disarm first: with auto-merge off the PR cannot re-enter, even if
           # the dequeue below is refused. GitHub can re-queue an armed PR within
           # a minute of ejecting it, so it may already be back in by now.
-          if pr["autoMergeRequest"]:
-              mutate("disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId }")
-          if pr["isInMergeQueue"]:
-              mutate("dequeuePullRequest(input: {id: $id}) { clientMutationId }")
-
+          # Label first, on the job token: it stops Renovate re-arming the PR even
+          # if a mutation below is refused, which is how the guard failed before.
           renovate = pr["author"]["login"] in RENOVATE
           if renovate:
               gh("label", "create", LABEL, "--repo", repo, "--force", "--color", "B60205",
                  "--description", "Renovate does not rebase or re-arm this PR")
               gh("pr", "edit", number, "--repo", repo, "--add-label", LABEL)
+
+          # Disarm before dequeueing: with auto-merge off the PR cannot re-enter
+          # even if the dequeue is refused. GitHub can re-queue an armed PR within
+          # a minute of ejecting it, so it may already be back in by now. Each
+          # mutation runs even if the other fails; a failure fails the job below.
+          refused = []
+          for wanted, mutation in (
+              (pr["autoMergeRequest"], "disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId }"),
+              (pr["isInMergeQueue"], "dequeuePullRequest(input: {id: $id}) { clientMutationId }"),
+          ):
+              if wanted:
+                  try:
+                      mutate(mutation)
+                  except subprocess.CalledProcessError:
+                      refused.append(mutation.split("(")[0])
 
           rearm = "re-arm it with `gh pr merge --auto`."
           if renovate:
@@ -220,5 +233,7 @@ jobs:
               f"{rearm}"
           )
           gh("pr", "comment", number, "--repo", repo, "--body", body)
+          if refused:
+              sys.exit(f"::error::#{number}: GitHub refused {', '.join(refused)}")
           print(f"#{number}: stopped (renovate={renovate})")
           PY

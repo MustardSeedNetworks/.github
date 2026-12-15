@@ -53,6 +53,10 @@ if args[:2] == ["api", "graphql"] and "--paginate" in args:
 elif args[:2] == ["api", "graphql"] and "isInMergeQueue" in query:
     print(open(os.path.join(fixtures, "pr.json")).read())
 else:
+    refuse = os.environ.get("FAKE_GH_REFUSE")
+    if refuse and refuse in query:
+        print("GraphQL: Resource not accessible by integration", file=sys.stderr)
+        sys.exit(1)
     with open(os.path.join(fixtures, "calls.jsonl"), "a") as fh:
         fh.write(json.dumps(args) + "\\n")
     with open(os.path.join(fixtures, "tokens.jsonl"), "a") as fh:
@@ -77,8 +81,8 @@ def pr(author: str = "renovate", queued: bool = False, armed: bool = True) -> di
 
 
 class MergeQueueEjection(unittest.TestCase):
-    def run_step(self, timeline: list[dict], state: dict,
-                 head_ref: str = QUEUE_REF) -> tuple[int, str, list[list[str]]]:
+    def run_step(self, timeline: list[dict], state: dict, head_ref: str = QUEUE_REF,
+                 refuse: str = "") -> tuple[int, str, list[list[str]]]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "bin").mkdir()
@@ -91,7 +95,7 @@ class MergeQueueEjection(unittest.TestCase):
             work.mkdir()
             env = dict(os.environ, PATH=f"{root / 'bin'}:{os.environ['PATH']}",
                        FAKE_GH_DIR=str(root), REPO="MustardSeedNetworks/trellis", HEAD_REF=head_ref,
-                       GH_TOKEN="job-token", APP_TOKEN="app-token")
+                       GH_TOKEN="job-token", APP_TOKEN="app-token", FAKE_GH_REFUSE=refuse)
             # GitHub's `bash -e {0}` shell, which the step runs under.
             proc = subprocess.run(["bash", "-e", "-c", SCRIPT], cwd=work, env=env,
                                   capture_output=True, text=True)
@@ -148,6 +152,32 @@ class MergeQueueEjection(unittest.TestCase):
         for call, token in zip(calls, self.tokens, strict=True):
             mutation = any(a.startswith("query=mutation") for a in call)
             self.assertEqual(token, "app-token" if mutation else "job-token", call)
+
+    def test_the_label_is_added_before_any_mutation(self) -> None:
+        code, out, calls = self.run_step([removed(1, "failed_checks"), removed(9, "failed_checks")],
+                                         pr(queued=True, armed=True))
+        self.assertEqual(code, 0, out)
+        label = calls.index(["pr", "edit", "731", "--repo", "MustardSeedNetworks/trellis",
+                             "--add-label", "stop-updating"])
+        first_mutation = next(i for i, c in enumerate(calls) if any(a.startswith("query=mutation") for a in c))
+        self.assertLess(label, first_mutation, calls)
+
+    def test_a_refused_dequeue_still_disarms_labels_comments_and_fails(self) -> None:
+        # niac-go run 49385828296: the refused dequeue used to abort everything after it.
+        code, out, calls = self.run_step([removed(1, "failed_checks"), removed(9, "failed_checks")],
+                                         pr(queued=True, armed=True), refuse="dequeuePullRequest")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("refused dequeuePullRequest", out)
+        self.assertEqual(self.mutations(calls), ["disablePullRequestAutoMerge"])
+        self.assertIn(["pr", "edit", "731", "--repo", "MustardSeedNetworks/trellis",
+                       "--add-label", "stop-updating"], calls)
+        self.assertEqual(len(self.comments(calls)), 1)
+
+    def test_a_refused_disarm_still_dequeues_and_fails(self) -> None:
+        code, out, calls = self.run_step([removed(1, "failed_checks"), removed(9, "failed_checks")],
+                                         pr(queued=True, armed=True), refuse="disablePullRequestAutoMerge")
+        self.assertNotEqual(code, 0, out)
+        self.assertEqual(self.mutations(calls), ["dequeuePullRequest"])
 
     def test_a_human_pr_is_disarmed_without_the_renovate_label(self) -> None:
         code, out, calls = self.run_step([removed(1, "failed_checks"), removed(9, "failed_checks")],
