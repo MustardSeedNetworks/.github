@@ -340,5 +340,19 @@ class ReusableWorkflows(unittest.TestCase):
         self.assertIn("exit 1", gate)
 
 
+class PhoneWidthArtifact(unittest.TestCase):
+    """A caller that already built the UI must not build it again (G-31)."""
+
+    def test_artifact_replaces_the_build(self) -> None:
+        text = (WORKFLOWS / "phone-width.yml").read_text()
+        self.assertTrue({"ui-artifact", "ui-artifact-path"} <= workflow_inputs(text))
+        download = text.index("- name: Download the built UI")
+        build = text.index("- name: Build the UI")
+        self.assertLess(download, build)
+        self.assertIn("if: ${{ inputs.ui-artifact != '' }}", text[download:build])
+        self.assertIn("if: ${{ inputs.ui-artifact == '' }}",
+                      text[build:text.index("- name:", build + 1)])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
