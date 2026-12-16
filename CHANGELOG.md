@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.2](https://github.com/MustardSeedNetworks/.github/compare/v1.16.1...v1.16.2) (2026-12-16)
+
+
+### Continuous Integration
+
+* mirror goreleaser-cross to ghcr.io ([#407](https://github.com/MustardSeedNetworks/.github/issues/407)) ([bf499ee](https://github.com/MustardSeedNetworks/.github/commit/bf499ee4f92f7244ea568f1cd68ac6b85fbc2f43))
+
 ## [1.16.1](https://github.com/MustardSeedNetworks/.github/compare/v1.16.0...v1.16.1) (2026-12-15)
 
 
