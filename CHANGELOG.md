@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.3](https://github.com/MustardSeedNetworks/.github/compare/v1.16.2...v1.16.3) (2026-12-16)
+
+
+### Bug Fixes
+
+* **ci:** read the mirror source by digest alone ([#409](https://github.com/MustardSeedNetworks/.github/issues/409)) ([b2a3086](https://github.com/MustardSeedNetworks/.github/commit/b2a30869e75589d12f8db37140a81541123d4043))
+
 ## [1.16.2](https://github.com/MustardSeedNetworks/.github/compare/v1.16.1...v1.16.2) (2026-12-16)
 
 
