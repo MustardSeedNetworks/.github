@@ -64,6 +64,10 @@ jobs:
           echo "DEST=$dest" >>"$GITHUB_ENV"
           echo "DIGEST=$digest" >>"$GITHUB_ENV"
 
+          # skopeo refuses a reference carrying both a tag and a digest, so
+          # the source is read by digest alone; the tag names the copy.
+          src="docker://${ref%:*}@${digest}"
+
           printf '%s' "$GHCR_TOKEN" | skopeo login ghcr.io -u "$GHCR_USER" --password-stdin
 
           # Docker Hub is the dependency this mirror exists to remove, so an
@@ -72,7 +76,7 @@ jobs:
           # keeps serving the products meanwhile).
           for delay in 30 60 120 240 480 0; do
             if skopeo copy --all --preserve-digests --retry-times 3 \
-                "docker://${ref}@${digest}" "docker://${dest}"; then
+                "$src" "docker://${dest}"; then
               break
             fi
             if [ "$delay" -eq 0 ]; then
