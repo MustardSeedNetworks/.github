@@ -81,12 +81,13 @@
       ]
     },
     {
-      "description": "goreleaser-cross tags read `v<go>-<rev>-v<goreleaser>` (v1.27.3-4-v2.20.3). Docker versioning cannot order that shape, so the release container sat on v1.27.1-2-v2.18.2 in every product repo while newer images shipped. Order by the Go version and image revision; the goreleaser suffix rides along.",
+      "description": "goreleaser-cross tags read `v<go>-<rev>-v<goreleaser>` (v1.27.3-4-v2.20.3). Docker versioning cannot order that shape, so the release container sat on v1.27.1-2-v2.18.2 in every product repo while newer images shipped. Order by the Go version and image revision; the goreleaser suffix rides along. The products pull the ghcr.io/mustardseednetworks mirror (mirror-images.yml), which carries the same tags.",
       "matchDatasources": [
         "docker"
       ],
       "matchPackageNames": [
-        "goreleaser/goreleaser-cross"
+        "goreleaser/goreleaser-cross",
+        "ghcr.io/mustardseednetworks/goreleaser-cross"
       ],
       "versioning": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-(?<build>\\d+)-v\\d+\\.\\d+\\.\\d+$"
     },
@@ -296,6 +297,17 @@
       ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "mirror-images.yml lists the Docker Hub images the fleet mirrors to ghcr.io/mustardseednetworks as `docker.io/<image>:<tag>@<digest>` matrix entries. Bumping one here is what makes a new tag exist on ghcr.io for the products' Renovate to find.",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/mirror-images\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "docker\\.io/(?<depName>[a-z0-9._/-]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
     },
     {
       "customType": "regex",
