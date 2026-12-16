@@ -1,0 +1,97 @@
+# Mirror third-party build images to ghcr.io/mustardseednetworks.
+#
+# Every product's release container (and seed's Build Verification job) ran
+# goreleaser-cross straight from Docker Hub, so a Docker Hub outage on
+# GitHub's runners failed CI and would have blocked every release. The
+# products now pull ghcr.io/mustardseednetworks/<name>:<tag>, copied here with
+# `skopeo copy --all --preserve-digests`: the same tag, and the same manifest
+# digest the products pin, so a pin moves registries without changing what it
+# names.
+#
+# Adding or bumping an image: edit the `source` list. Renovate bumps it (the
+# regex manager in default.json reads these lines); the push to main runs the
+# copy at once, and each product's Renovate then sees the new tag on ghcr.io.
+# The schedule re-asserts every copy, so a deleted package version comes back
+# within a day.
+#
+# Token: GITHUB_TOKEN with packages: write. A package first pushed by this
+# workflow is linked to this repository. It must be PUBLIC so the product
+# repos' jobs can pull it without credentials; the last step checks that with
+# an anonymous read and fails, naming the setting, if it is not.
+
+name: Mirror images
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/mirror-images.yml]
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mirror-images
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    name: Mirror ${{ matrix.source }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        source:
+          - docker.io/goreleaser/goreleaser-cross:v1.27.3-6-v2.20.5@sha256:df50f4e327cc219a279ed0612f28eec1b6a477e132e93e7bccb4ced3e97c5e34
+    steps:
+      - name: Copy to ghcr.io by digest
+        env:
+          SOURCE: ${{ matrix.source }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ref=${SOURCE%@*}
+          digest=${SOURCE#*@}
+          name=${ref#docker.io/}
+          name=${name##*/}
+          dest="ghcr.io/mustardseednetworks/${name%%:*}:${ref##*:}"
+          echo "PACKAGE=${name%%:*}" >>"$GITHUB_ENV"
+          echo "DEST=$dest" >>"$GITHUB_ENV"
+          echo "DIGEST=$digest" >>"$GITHUB_ENV"
+
+          printf '%s' "$GHCR_TOKEN" | skopeo login ghcr.io -u "$GHCR_USER" --password-stdin
+
+          # Docker Hub is the dependency this mirror exists to remove, so an
+          # outage there is the expected failure: back off for ~15 minutes
+          # before giving up, then fail loudly (the copy already on ghcr.io
+          # keeps serving the products meanwhile).
+          for delay in 30 60 120 240 480 0; do
+            if skopeo copy --all --preserve-digests --retry-times 3 \
+                "docker://${ref}@${digest}" "docker://${dest}"; then
+              break
+            fi
+            if [ "$delay" -eq 0 ]; then
+              echo "::error::copy of ${ref}@${digest} failed after retries; is Docker Hub reachable?"
+              exit 1
+            fi
+            echo "copy failed; retrying in ${delay}s"
+            sleep "$delay"
+          done
+
+      - name: Verify digest and anonymous pull
+        run: |
+          set -euo pipefail
+          got="sha256:$(skopeo inspect --raw --no-creds "docker://${DEST}" | sha256sum | cut -d' ' -f1)" || {
+            echo "::error::${DEST} is not anonymously readable. Set the package's visibility to Public: https://github.com/orgs/MustardSeedNetworks/packages/container/package/${PACKAGE} -> Package settings."
+            exit 1
+          }
+          if [ "$got" != "$DIGEST" ]; then
+            echo "::error::${DEST} serves ${got}, expected ${DIGEST}"
+            exit 1
+          fi
+          echo "${DEST}@${DIGEST} OK" >>"$GITHUB_STEP_SUMMARY"
