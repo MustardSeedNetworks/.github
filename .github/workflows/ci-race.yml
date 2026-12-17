@@ -4,10 +4,6 @@
 # short tests, and the races worth catching are on the paths `-short` skips.
 # Callers that need a built UI pass the artifact name the build job uploaded.
 #
-# apt-install is pinned to this repository by SHA. A relative `uses: ./` inside
-# a called workflow is resolved in the caller, so a product repo would otherwise
-# have to vendor the action (stem#1792).
-#
 #   race:
 #     needs: [changes, build-ui]
 #     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci_infra == 'true'
@@ -16,7 +12,6 @@
 #       actions: read
 #     uses: MustardSeedNetworks/.github/.github/workflows/ci-race.yml@<sha> # pin to a commit (Renovate bumps it)
 #     with:
-#       install-libpcap: true
 #       ui-artifact: frontend-dist
 #       test-command: go test -race ./...
 name: CI Race (reusable)
@@ -34,11 +29,6 @@ on:
         type: string
         required: false
         default: go.mod
-      install-libpcap:
-        description: Install libpcap-dev before the race tests.
-        type: boolean
-        required: false
-        default: true
       ui-artifact:
         description: Artifact name of the built UI to download. Empty skips the download.
         type: string
@@ -78,6 +68,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout-minutes }}
     if: ${{ inputs.enabled }}
+    # The fleet CI image (tools/ci-linux, built by ci-image.yml) carries the
+    # C toolchain and headers the products used to apt-install here, so a slow
+    # Ubuntu mirror cannot fail this job (support plan G-30). A new image
+    # digest moves with this repository's release, like every other policy.
+    container:
+      image: ghcr.io/mustardseednetworks/ci-linux:74e6b7d5aa1437a6700abd9476f21a80343b1370@sha256:caeacfc05d4ffcc8d3e9a723990386755992442fb33cb127ebc57a591ccde249
     permissions:
       contents: read
       actions: read
@@ -89,18 +85,16 @@ jobs:
         with:
           persist-credentials: false
 
+      # The container runs as root while the checkout is owned by another uid;
+      # git then refuses the repo and `go build` cannot stamp VCS info.
+      - name: Trust the workspace for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: false
-
-      - name: Install libpcap-dev
-        if: ${{ inputs.install-libpcap }}
-        uses: MustardSeedNetworks/.github/.github/actions/apt-install@0bc6492eca8eee28f85af11187fd54b28bd85fe0 # 0bc6492
-        timeout-minutes: 22
-        with:
-          packages: libpcap-dev
 
       - name: Download built UI assets
         if: ${{ inputs.ui-artifact != '' }}
