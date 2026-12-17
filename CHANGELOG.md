@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.2](https://github.com/MustardSeedNetworks/.github/compare/v1.19.1...v1.19.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **ci:** move the Linux Go jobs to the runner-uid CI image ([#429](https://github.com/MustardSeedNetworks/.github/issues/429)) ([da1f4eb](https://github.com/MustardSeedNetworks/.github/commit/da1f4eb023c873ede019fdfd01b86c6a5d41f2bf))
+
 ## [1.19.1](https://github.com/MustardSeedNetworks/.github/compare/v1.19.0...v1.19.1) (2026-12-17)
 
 
