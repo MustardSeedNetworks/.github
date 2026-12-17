@@ -1,0 +1,11 @@
+# Hooks product repos run from their own .pre-commit-config.yaml with
+# `repo: https://github.com/MustardSeedNetworks/.github` at a release tag
+# (support plan G-37: pre-commit is the only repo hook system).
+- id: playwright-pin
+  name: Playwright npm packages match the E2E container image
+  description: The pin CI's playwright-pin repo check enforces, before the push.
+  language: script
+  entry: scripts/repo-checks/check-playwright-pin.py
+  pass_filenames: false
+  files: ^(ui/package-lock\.json|\.github/workflows/.*\.ya?ml)$
+  stages: [pre-push]

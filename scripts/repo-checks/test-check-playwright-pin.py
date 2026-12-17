@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -64,6 +66,20 @@ class PlaywrightPin(unittest.TestCase):
     def test_a_repo_without_a_ui_lockfile_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(check.problems(Path(tmp)), [])
+
+
+class PreCommitHook(unittest.TestCase):
+    """Products run this checker as the `playwright-pin` hook in
+    .pre-commit-hooks.yaml. pre-commit execs a `language: script` entry
+    directly, so a lost executable bit breaks every product's pre-push."""
+
+    def test_the_hook_entry_is_this_checker_and_executable(self) -> None:
+        manifest = CHECKER.parents[2] / ".pre-commit-hooks.yaml"
+        entry = re.search(r"^\s*entry:\s*(\S+)", manifest.read_text(), re.M)
+        assert entry is not None
+        target = CHECKER.parents[2] / entry.group(1)
+        self.assertEqual(target.resolve(), CHECKER.resolve())
+        self.assertTrue(os.access(target, os.X_OK), f"{target} is not executable")
 
 
 if __name__ == "__main__":
