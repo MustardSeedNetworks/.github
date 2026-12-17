@@ -176,7 +176,7 @@
       "groupName": "github actions"
     },
     {
-      "description": "Every MustardSeedNetworks/.github workflow and composite pin moves in one PR per repo. Separate PRs let a repo merge the codeql-alert-gate pin and leave phone-width behind, so two repos are never on the same policy commit. One group keeps every uses: ref of this repository on one SHA; the same groupSlug makes that PR the same branch in every product repo. It keeps the weeknight-and-weekend schedule rather than the weekly one: a fix to a shared workflow is fleet policy, and a week's wait would leave repos on different policy commits for that long.",
+      "description": "Every MustardSeedNetworks/.github workflow and composite pin moves in one PR per repo. Separate PRs let a repo merge the codeql-alert-gate pin and leave phone-width behind, so two repos are never on the same policy commit. One group keeps every uses: ref of this repository on one SHA; the same groupSlug makes that PR the same branch in every product repo. It keeps the weeknight-and-weekend schedule rather than the weekly one: a fix to a shared workflow is fleet policy, and a week's wait would leave repos on different policy commits for that long. No 7-day soak: these are our own releases, already gated by .github's CI and the `reusable-tools` job, and the soak would hold every repo a week behind the policy it is checked against (a v1.16.x fix sat pending on every dashboard).",
       "matchManagers": [
         "github-actions"
       ],
@@ -190,7 +190,8 @@
         "* 0-7 * * 1-5",
         "* 18-23 * * 1-5",
         "* * * * 0,6"
-      ]
+      ],
+      "minimumReleaseAge": "0 days"
     },
     {
       "description": "Digest pinning is for `uses:` refs only. The github-actions manager also reads tool versions out of known actions' `with:` inputs (depType `uses-with`, e.g. golangci-lint-action's `version: v2.13.2`), and an input holds a version string that cannot carry a digest. The rule above made Renovate propose `pin dependency golangci/golangci-lint to 27774aa` on every repo; the branch can never be written, so it sat under Errored on all four dashboards and hid real errors there (support plan G-11). Version bumps of these inputs still flow.",
