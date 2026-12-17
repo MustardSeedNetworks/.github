@@ -4,7 +4,7 @@
 # Product gates (schema drift, route policy, the rest) are not in here. They
 # differ per repo and belong in `extra-command`, which runs at the repo root
 # after vet and before the test command. The structure that every repo had
-# copied — checkout, Go from go.mod, optional libpcap, optional UI artifact,
+# copied — checkout, Go from go.mod, the fleet CI image, optional UI artifact,
 # golangci-lint, vet, the native jobs off pull_request — lives here once.
 #
 # Go comes from `go-version-file` (default go.mod) via the pinned setup-go
@@ -20,10 +20,6 @@
 # does not fail the caller. Name the caller `backend` and put that one job in
 # ci-complete's needs.
 #
-# apt-install is pinned to this repository by SHA. A relative `uses: ./` inside
-# a called workflow is resolved in the caller, so a product repo would otherwise
-# have to vendor the action (stem#1792).
-#
 #   backend:
 #     needs: changes
 #     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci_infra == 'true'
@@ -31,7 +27,6 @@
 #       contents: read
 #     uses: MustardSeedNetworks/.github/.github/workflows/ci-backend.yml@<sha> # pin to a commit (Renovate bumps it)
 #     with:
-#       install-libpcap: true
 #       setup-node: true
 #       ui-artifact: frontend-dist
 #       ui-install: true
@@ -67,11 +62,6 @@ on:
         type: string
         required: false
         default: "12.2.3"
-      install-libpcap:
-        description: Install libpcap-dev on the Linux job before building.
-        type: boolean
-        required: false
-        default: true
       setup-node:
         description: Install Node on the Linux job. Seed's backend typechecks generated TS.
         type: boolean
@@ -220,6 +210,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout-minutes }}
     if: ${{ inputs.enabled }}
+    # The fleet CI image (tools/ci-linux, built by ci-image.yml) carries the
+    # C toolchain and headers the products used to apt-install here, so a slow
+    # Ubuntu mirror cannot fail this job (support plan G-30). A new image
+    # digest moves with this repository's release, like every other policy.
+    container:
+      image: ghcr.io/mustardseednetworks/ci-linux:74e6b7d5aa1437a6700abd9476f21a80343b1370@sha256:caeacfc05d4ffcc8d3e9a723990386755992442fb33cb127ebc57a591ccde249
     permissions:
       contents: read
       # Downloading the UI artifact. Absent when ui-artifact is empty; the
@@ -234,18 +230,16 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ inputs.fetch-depth }}
 
+      # The container runs as root while the checkout is owned by another uid;
+      # git then refuses the repo and `go build` cannot stamp VCS info.
+      - name: Trust the workspace for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ inputs.go-version-file }}
           cache: false
-
-      - name: Install libpcap-dev
-        if: ${{ inputs.install-libpcap }}
-        uses: MustardSeedNetworks/.github/.github/actions/apt-install@0bc6492eca8eee28f85af11187fd54b28bd85fe0 # 0bc6492
-        timeout-minutes: 22
-        with:
-          packages: libpcap-dev
 
       - name: Set up Node.js
         if: ${{ inputs.setup-node }}
