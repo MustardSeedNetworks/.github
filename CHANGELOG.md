@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.4](https://github.com/MustardSeedNetworks/.github/compare/v1.19.3...v1.19.4) (2026-12-17)
+
+
+### Miscellaneous
+
+* **deps:** lock file maintenance ([#377](https://github.com/MustardSeedNetworks/.github/issues/377)) ([51df80f](https://github.com/MustardSeedNetworks/.github/commit/51df80f256b72b35f978c3c7a910174ca268d7ab))
+
 ## [1.19.3](https://github.com/MustardSeedNetworks/.github/compare/v1.19.2...v1.19.3) (2026-12-17)
 
 
