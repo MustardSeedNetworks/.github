@@ -214,8 +214,9 @@ jobs:
     # C toolchain and headers the products used to apt-install here, so a slow
     # Ubuntu mirror cannot fail this job (support plan G-30). A new image
     # digest moves with this repository's release, like every other policy.
+    # It runs as uid 1001, the runner's user, which owns the checkout.
     container:
-      image: ghcr.io/mustardseednetworks/ci-linux:74e6b7d5aa1437a6700abd9476f21a80343b1370@sha256:caeacfc05d4ffcc8d3e9a723990386755992442fb33cb127ebc57a591ccde249
+      image: ghcr.io/mustardseednetworks/ci-linux:4ed6e9a7d49fee2b3d8b66e5c280427aff0604dd@sha256:63c241c27937b2d6511a5e1a174ce5670a5c37d678d9e5dd2e983d1098fafc23
     permissions:
       contents: read
       # Downloading the UI artifact. Absent when ui-artifact is empty; the
@@ -229,11 +230,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: ${{ inputs.fetch-depth }}
-
-      # The container runs as root while the checkout is owned by another uid;
-      # git then refuses the repo and `go build` cannot stamp VCS info.
-      - name: Trust the workspace for git
-        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
