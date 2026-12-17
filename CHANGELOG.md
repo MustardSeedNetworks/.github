@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.18.0](https://github.com/MustardSeedNetworks/.github/compare/v1.17.0...v1.18.0) (2026-12-17)
+
+
+### Features
+
+* **ci:** build a fleet CI image for the Linux Go jobs ([#422](https://github.com/MustardSeedNetworks/.github/issues/422)) ([74e6b7d](https://github.com/MustardSeedNetworks/.github/commit/74e6b7d5aa1437a6700abd9476f21a80343b1370))
+
 ## [1.17.0](https://github.com/MustardSeedNetworks/.github/compare/v1.16.3...v1.17.0) (2026-12-17)
 
 
