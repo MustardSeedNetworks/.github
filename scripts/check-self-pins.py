@@ -41,9 +41,9 @@ FLOATING = {"latest", "master", "main", "HEAD"}
 
 GO_INSTALL = re.compile(r"go install\s+(?P<mod>[^\s@]+)@(?P<ver>[^\s'\";\\]+)")
 # Options before the package (`--only-binary=:all:`) and a quoted spec
-# (`"semgrep==1.168.0"`) are both skipped to reach the package: without that,
-# the first was read as an unpinned package and the second was never matched,
-# so semgrep.yml's pin went unchecked.
+# (`"pkg==1.2.3"`) are both skipped to reach the package: without that, the
+# first was read as an unpinned package and the second was never matched, so
+# such a pin went unchecked (.github#398).
 PIPX_INSTALL = re.compile(
     r"\b(?:pipx|pip3?) install(?:\s+-\S+)*\s+[\"']?(?P<spec>[A-Za-z0-9._-]+(?:==[^\s\"']+)?)")
 NPX_PACKAGE = re.compile(r"--package[= ](?P<spec>[^\s'\"]+)")

@@ -73,14 +73,14 @@ class SelfPinGate(unittest.TestCase):
         self.assertIn("==<version>", out)
 
     def test_quoted_pip_spec_after_options_is_checked(self) -> None:
-        """semgrep.yml's form: options first, spec quoted (.github#398)."""
-        pinned = GOOD_WORKFLOW + '      - run: pip install --only-binary=:all: "semgrep==1.189.0"\n'
+        """Options first, spec quoted (.github#398)."""
+        pinned = GOOD_WORKFLOW + '      - run: pip install --only-binary=:all: "zizmor==1.30.1"\n'
         code, out = self.run_checker(workflow=pinned)
         self.assertEqual(code, 0, out)
-        unpinned = GOOD_WORKFLOW + '      - run: pip install --only-binary=:all: "semgrep"\n'
+        unpinned = GOOD_WORKFLOW + '      - run: pip install --only-binary=:all: "zizmor"\n'
         code, out = self.run_checker(workflow=unpinned)
         self.assertNotEqual(code, 0, out)
-        self.assertIn("`pip install semgrep`", out)
+        self.assertIn("`pip install zizmor`", out)
 
     def test_unpinned_npx_package_is_rejected(self) -> None:
         bad = GOOD_WORKFLOW.replace("renovate@42.5.2", "renovate")

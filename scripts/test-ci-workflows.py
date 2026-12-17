@@ -323,21 +323,6 @@ class ReusableWorkflows(unittest.TestCase):
                         window,
                         f"{rel}:{index + 1} swallows upload failures",
                     )
-        # The file, not a line number: a comment above the step must not fail it.
-        self.assertEqual([site.rsplit(":", 1)[0] for site in found],
-                         [".github/workflows/semgrep.yml"])
-
-    def test_semgrep_scan_and_finding_gate_still_run_on_merge_group(self) -> None:
-        text = (WORKFLOWS / "semgrep.yml").read_text()
-        scan, upload_and_gate = text.split("- name: Run Semgrep (all severities, SARIF)", 1)
-        upload, gate = upload_and_gate.split("- name: Fail on ERROR-severity findings", 1)
-        del scan
-        self.assertNotIn("merge_group", upload.split("run:", 1)[0].split("- name: Upload", 1)[0])
-        gate_header = gate.split("run:", 1)[0]
-        self.assertNotIn("if:", gate_header)
-        self.assertNotIn("merge_group", gate_header)
-        self.assertIn('if level == "error"', gate)
-        self.assertIn("exit 1", gate)
 
 
 class PhoneWidthArtifact(unittest.TestCase):

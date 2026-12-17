@@ -60,8 +60,8 @@ if (JSON.stringify(resolved.schedule).includes('at any time')) {
 
 const shared = await effective({
   manager: 'github-actions',
-  depName: 'MustardSeedNetworks/.github/.github/workflows/semgrep.yml',
-  packageName: 'MustardSeedNetworks/.github/.github/workflows/semgrep.yml',
+  depName: 'MustardSeedNetworks/.github/.github/workflows/codeql-alert-gate.yml',
+  packageName: 'MustardSeedNetworks/.github/.github/workflows/codeql-alert-gate.yml',
   datasource: 'github-tags',
   updateType: 'digest',
 })
@@ -82,20 +82,6 @@ if (action.groupName !== 'shared workflows') {
   fail(`a .github composite action grouped as ${JSON.stringify(action.groupName)}`)
 }
 
-for (const depName of ['python', 'semgrep']) {
-  const pair = await effective({
-    manager: depName === 'python' ? 'github-actions' : 'regex',
-    depName,
-    packageName: depName,
-    packageFile: '.github/workflows/semgrep.yml',
-    datasource: depName === 'python' ? 'github-releases' : 'pypi',
-    updateType: 'minor',
-  })
-  if (pair.groupName !== 'semgrep') {
-    fail(`semgrep.yml's ${depName} grouped as ${JSON.stringify(pair.groupName)}, not "semgrep"`)
-  }
-}
-
 const goLicenses = await effective({
   manager: 'regex',
   depName: 'github.com/google/go-licenses',
@@ -110,10 +96,10 @@ if (goLicenses.allowedVersions !== '<2') {
 
 const pipManager = resolved.customManagers.find((m) => m.datasourceTemplate === 'pypi')
 const pipLine = new RegExp(pipManager?.matchStrings[0] ?? '$^').exec(
-  'pip install --only-binary=:all: "semgrep==1.189.0"',
+  'pip install --only-binary=:all: "zizmor==1.30.1"',
 )
-if (pipLine?.groups?.depName !== 'semgrep' || pipLine?.groups?.currentValue !== '1.189.0') {
-  fail(`the pypi manager does not read semgrep.yml's install line: ${JSON.stringify(pipLine?.groups)}`)
+if (pipLine?.groups?.depName !== 'zizmor' || pipLine?.groups?.currentValue !== '1.30.1') {
+  fail(`the pypi manager does not read an options-first, quoted pip install line: ${JSON.stringify(pipLine?.groups)}`)
 }
 
 const checkout = await effective({

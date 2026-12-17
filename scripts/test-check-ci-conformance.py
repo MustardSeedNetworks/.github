@@ -419,14 +419,14 @@ class ConformanceChecks(unittest.TestCase):
 
     def test_one_released_policy_commit_is_accepted(self) -> None:
         _, out = self.run_checker(GOOD_CI, extra_workflows={
-            "a.yml": self.shared_ref(".github/workflows/semgrep.yml", self.SHA_A, " # v1.15.0"),
+            "a.yml": self.shared_ref(".github/workflows/codeql-alert-gate.yml", self.SHA_A, " # v1.15.0"),
             "b.yml": self.shared_ref(".github/workflows/ci-e2e.yml", self.SHA_A, "  # v1.15.0"),
         })
         self.assertNotIn("MustardSeedNetworks/.github", out)
 
     def test_two_policy_commits_are_rejected(self) -> None:
         code, out = self.run_checker(GOOD_CI, extra_workflows={
-            "a.yml": self.shared_ref(".github/workflows/semgrep.yml", self.SHA_A, " # v1.15.0"),
+            "a.yml": self.shared_ref(".github/workflows/codeql-alert-gate.yml", self.SHA_A, " # v1.15.0"),
             "b.yml": self.shared_ref(".github/workflows/ci-e2e.yml", self.SHA_B, " # v1.16.0"),
         })
         self.assertNotEqual(code, 0)
@@ -434,7 +434,7 @@ class ConformanceChecks(unittest.TestCase):
 
     def test_untagged_policy_pin_is_rejected(self) -> None:
         code, out = self.run_checker(GOOD_CI, extra_workflows={
-            "a.yml": self.shared_ref(".github/workflows/semgrep.yml", self.SHA_A,
+            "a.yml": self.shared_ref(".github/workflows/codeql-alert-gate.yml", self.SHA_A,
                                      " # .github#391, untagged"),
         })
         self.assertNotEqual(code, 0)
@@ -444,7 +444,7 @@ class ConformanceChecks(unittest.TestCase):
         for ref in ("v1.15.0", "main"):
             with self.subTest(ref=ref):
                 code, out = self.run_checker(GOOD_CI, extra_workflows={
-                    "a.yml": self.shared_ref(".github/workflows/semgrep.yml", ref, ""),
+                    "a.yml": self.shared_ref(".github/workflows/codeql-alert-gate.yml", ref, ""),
                 })
                 self.assertNotEqual(code, 0)
                 self.assertIn("is not a 40-hex commit SHA", out)

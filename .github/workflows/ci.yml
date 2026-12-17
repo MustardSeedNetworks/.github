@@ -1,7 +1,7 @@
 # Self-CI for the policy repository.
 #
-# This repo holds the fleet's Renovate preset, the reusable Semgrep, CodeQL-gate
-# and dependency-review workflows, and the conformance script every product
+# This repo holds the fleet's Renovate preset, the reusable CodeQL-gate and
+# dependency-review workflows, and the conformance script every product
 # repo's CI calls. A mistake here breaks four repositories at once — and until
 # now nothing checked it: no workflow ran on a pull request, so the twelve
 # Python tests under scripts/i18n/ had never been executed by CI, and a typo in
@@ -424,10 +424,11 @@ jobs:
 
   # The reusable workflows install pinned tools inside product CI, and nothing
   # here ever ran those installs: Renovate bumped go-licenses to v2 without
-  # its /v2 module path, and semgrep.yml's Python past the newest semgrep
+  # its /v2 module path, and the SAST job's Python past the newest semgrep
   # wheel, and both merged green and broke every caller of v1.15.0
   # (.github#398). This job installs each pinned tool the way the reusable
-  # workflow does, and runs Semgrep far enough to match a rule.
+  # workflow or composite does, and runs the i18n gate's Semgrep far enough
+  # to match a rule.
   reusable-tools:
     name: Reusable Workflow Tools
     runs-on: ubuntu-latest
@@ -462,29 +463,25 @@ jobs:
             --ignore=github.com/MustardSeedNetworks/.github/test/fixtures/go-licenses \
             --allowed_licenses=MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC,MPL-2.0,CC0-1.0
 
-      - name: Read semgrep.yml's Python and Semgrep pins
+      # i18n-validate uses Semgrep as the engine for its t()-fallback rules,
+      # installed with pipx on the runner's own Python.
+      - name: Read i18n-validate's Semgrep pin
         id: semgrep
         run: |
           set -euo pipefail
-          wf=.github/workflows/semgrep.yml
-          python=$(sed -nE 's/^ *python-version: "([^"]+)"$/\1/p' "$wf")
-          semgrep=$(sed -nE 's/.*"semgrep==([^"]+)".*/\1/p' "$wf")
-          if [ -z "$python" ] || [ -z "$semgrep" ]; then
-            echo "::error::could not read the Python ($python) or Semgrep ($semgrep) pin from $wf"
+          action=.github/actions/i18n-validate/action.yml
+          semgrep=$(sed -nE "/^  semgrep-version:/,/default:/s/^ *default: '([^']+)'$/\1/p" "$action")
+          if [ -z "$semgrep" ]; then
+            echo "::error::could not read the Semgrep pin from $action"
             exit 1
           fi
-          echo "python=$python" >> "$GITHUB_OUTPUT"
           echo "semgrep=$semgrep" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ steps.semgrep.outputs.python }}
-
-      - name: Install Semgrep as semgrep.yml does
+      - name: Install Semgrep as i18n-validate does
         env:
           SEMGREP_VERSION: ${{ steps.semgrep.outputs.semgrep }}
         run: |
-          pip install --only-binary=:all: "semgrep==${SEMGREP_VERSION}"
+          pipx install "semgrep==${SEMGREP_VERSION}"
 
       - name: Semgrep matches the fixture rule
         run: |
