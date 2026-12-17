@@ -1,11 +1,11 @@
 name: 'Repo checks (shared gates)'
 description: >-
   Run the fleet's repo-local gates — banned vocabulary, @layer components
-  variants, the Playwright npm/container pin, the TypeScript strictness
-  contract and Go package reachability —
+  variants, output escaping, the Playwright npm/container pin, the TypeScript
+  strictness contract and Go package reachability —
   from the single canonical copy in MustardSeedNetworks/.github. Each product
   keeps only its own policy files (banned-vocabulary exclusions, the
-  reachability baseline).
+  output-escaping allow-list, the reachability baseline).
 
   A composite action for the same reason as i18n-validate: the scripts arrive
   with the action checkout, so there is no second checkout and no ref to keep
@@ -15,7 +15,8 @@ inputs:
   checks:
     description: >-
       Space-separated checks to run, in order: banned-vocabulary,
-      component-variants, playwright-pin, tsconfig-flags, package-reachability.
+      component-variants, output-escaping, playwright-pin, tsconfig-flags,
+      package-reachability.
       package-reachability needs Go set up by the calling job.
     required: true
 
