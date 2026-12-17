@@ -3,6 +3,7 @@
 # C headers they compile against are present and link.
 set -eu
 [ "$(id -u)" = 1001 ] || { echo "runs as uid $(id -u), want 1001 (the hosted runner's user)"; exit 1; }
+grep -Eqx '[0-9a-f]{32}' /etc/machine-id || { echo "/etc/machine-id is not a 32-digit hex ID"; exit 1; }
 for tool in bear clang-18 clang-format-18 clang-tidy-18 cppcheck gcc-14 llvm-strip-18 make rg git curl xz zstd; do
   command -v "$tool" >/dev/null || { echo "missing: $tool"; exit 1; }
 done

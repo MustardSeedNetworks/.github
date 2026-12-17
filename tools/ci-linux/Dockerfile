@@ -44,5 +44,9 @@ RUN apt-get update \
       zstd \
  && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --create-home --uid 1001 --user-group runner
+# Container images ship no machine ID; the hosted runner has one, and stem's
+# license fingerprint reads it (stem#2384 backend job: "/etc/machine-id does
+# not hold a 32-digit hex ID"). One per image build, as a runner VM image has.
+RUN od -An -N16 -tx1 /dev/urandom | tr -d ' \n' >/etc/machine-id \
+ && useradd --create-home --uid 1001 --user-group runner
 USER runner
