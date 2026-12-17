@@ -7,5 +7,3 @@ scripts/phone-width/node_modules/
 scripts/renovate-soak/node_modules/
 __pycache__/
 
-# The shared UI components' toolchain; pinned by ui/package-lock.json.
-ui/node_modules/
