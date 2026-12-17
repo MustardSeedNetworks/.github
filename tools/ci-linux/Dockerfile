@@ -1,0 +1,39 @@
+# Fleet CI image for the Linux Go jobs in ci-backend and ci-race.
+#
+# Those jobs apt-installed their C toolchain and headers on every run, and a
+# slow or broken Ubuntu mirror failed them: niac-go `libpcap-dev` in 4 of 22
+# sampled failures, stem race 48118479382 and Dataplane Safety 45257830494
+# (support plan G-30). Baking the packages in moves that fetch to the one run
+# that builds this image. The jobs pull it by digest from ghcr.io.
+#
+# The list is the union of what the four products install for those jobs:
+# libpcap for seed and niac-go; the BPF/XDP toolchain, C linters and gcc-14
+# for stem; ripgrep for niac-go's checks. Go and Node still come from
+# setup-go / setup-node, which read each repo's own pins. Keep the base on the
+# hosted runner's Ubuntu release so a job behaves the same in or out of it.
+FROM ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      bear \
+      build-essential \
+      ca-certificates \
+      clang-18 \
+      clang-format-18 \
+      clang-tidy-18 \
+      cppcheck \
+      curl \
+      gcc-14 \
+      git \
+      libbpf-dev \
+      libclang-rt-18-dev \
+      libelf-dev \
+      libpcap-dev \
+      libxdp-dev \
+      llvm-18 \
+      make \
+      ripgrep \
+      xz-utils \
+      zlib1g-dev \
+      zstd \
+ && rm -rf /var/lib/apt/lists/*
