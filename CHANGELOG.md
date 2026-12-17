@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.1](https://github.com/MustardSeedNetworks/.github/compare/v1.19.0...v1.19.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **ci:** run the fleet CI image as the runner's uid ([#426](https://github.com/MustardSeedNetworks/.github/issues/426)) ([8e71af6](https://github.com/MustardSeedNetworks/.github/commit/8e71af685701d479cfb97693f3385dbb1569116c))
+
 ## [1.19.0](https://github.com/MustardSeedNetworks/.github/compare/v1.18.0...v1.19.0) (2026-12-17)
 
 
