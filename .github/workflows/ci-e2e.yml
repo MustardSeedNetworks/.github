@@ -176,6 +176,15 @@ on:
         type: string
         required: false
         default: ""
+      daemon-extra-files:
+        description: >-
+          More files daemon-build-command produces that the suite runs, one
+          repo-relative path per line (niac-go's history fixture). They ship
+          in the daemon artifact and land at the same paths, executable bit
+          kept, so the browser jobs need no Go toolchain.
+        type: string
+        required: false
+        default: ""
       prepare-command:
         description: >-
           Command run in the shard and smoke jobs after the downloads and
@@ -314,11 +323,25 @@ jobs:
             exit 1
           fi
 
+      # One tarball keeps each file's repo-relative path and executable bit.
+      # upload-artifact drops the bit and roots several paths at their
+      # common ancestor, so files from two directories would land elsewhere.
+      - name: Pack the E2E daemon
+        env:
+          DAEMON_BINARY: ${{ inputs.daemon-binary }}
+          EXTRA_FILES: ${{ inputs.daemon-extra-files }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$DAEMON_BINARY" "$EXTRA_FILES" |
+            sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' > "$RUNNER_TEMP/e2e-daemon.list"
+          tar -cf e2e-daemon.tar -T "$RUNNER_TEMP/e2e-daemon.list"
+          tar -tvf e2e-daemon.tar
+
       - name: Upload the E2E daemon
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.daemon-artifact }}
-          path: ${{ inputs.daemon-binary }}
+          path: e2e-daemon.tar
           retention-days: 1
           if-no-files-found: error
 
@@ -411,14 +434,14 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.daemon-artifact }}
-          path: .
+          path: .e2e-daemon
 
-      # upload-artifact drops the executable bit.
-      - name: Restore the daemon's executable bit
-        if: ${{ inputs.daemon-binary != '' }}
-        env:
-          DAEMON_BINARY: ${{ inputs.daemon-binary }}
-        run: chmod +x "$DAEMON_BINARY"
+      - name: Unpack the E2E daemon
+        if: ${{ inputs.daemon-artifact != '' }}
+        run: |
+          set -euo pipefail
+          tar -xvf .e2e-daemon/e2e-daemon.tar
+          rm -rf .e2e-daemon
 
       - name: Prepare the suite
         if: ${{ inputs.prepare-command != '' }}
@@ -539,13 +562,14 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.daemon-artifact }}
-          path: .
+          path: .e2e-daemon
 
-      - name: Restore the daemon's executable bit
-        if: ${{ inputs.daemon-binary != '' }}
-        env:
-          DAEMON_BINARY: ${{ inputs.daemon-binary }}
-        run: chmod +x "$DAEMON_BINARY"
+      - name: Unpack the E2E daemon
+        if: ${{ inputs.daemon-artifact != '' }}
+        run: |
+          set -euo pipefail
+          tar -xvf .e2e-daemon/e2e-daemon.tar
+          rm -rf .e2e-daemon
 
       - name: Prepare the suite
         if: ${{ inputs.prepare-command != '' }}

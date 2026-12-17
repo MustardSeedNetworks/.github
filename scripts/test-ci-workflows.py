@@ -121,6 +121,7 @@ NEW = {
         "daemon-build-command",
         "daemon-binary",
         "daemon-artifact",
+        "daemon-extra-files",
         "prepare-command",
         "test-command",
         "run-smoke",
