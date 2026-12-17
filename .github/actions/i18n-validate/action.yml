@@ -52,8 +52,8 @@ inputs:
     default: 'scripts/i18n/dynamic-prefixes.txt'
   semgrep-version:
     description: >-
-      Pinned exact, per the dependency policy. The fleet SAST job pins its own
-      copy separately; this one only loads the i18n ruleset.
+      Pinned exact, per the dependency policy. Semgrep here is only the engine
+      for the i18n ruleset; the fleet runs no Semgrep SAST job.
     required: false
     default: '1.168.0'
 

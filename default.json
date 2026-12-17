@@ -176,7 +176,7 @@
       "groupName": "github actions"
     },
     {
-      "description": "Every MustardSeedNetworks/.github workflow and composite pin moves in one PR per repo. Separate PRs let a repo merge the semgrep pin and leave phone-width behind, so two repos are never on the same policy commit. One group keeps every uses: ref of this repository on one SHA; the same groupSlug makes that PR the same branch in every product repo. It keeps the weeknight-and-weekend schedule rather than the weekly one: a fix to a shared workflow is fleet policy, and a week's wait would leave repos on different policy commits for that long.",
+      "description": "Every MustardSeedNetworks/.github workflow and composite pin moves in one PR per repo. Separate PRs let a repo merge the codeql-alert-gate pin and leave phone-width behind, so two repos are never on the same policy commit. One group keeps every uses: ref of this repository on one SHA; the same groupSlug makes that PR the same branch in every product repo. It keeps the weeknight-and-weekend schedule rather than the weekly one: a fix to a shared workflow is fleet policy, and a week's wait would leave repos on different policy commits for that long.",
       "matchManagers": [
         "github-actions"
       ],
@@ -260,18 +260,6 @@
         "dependencies",
         "major-update"
       ]
-    },
-    {
-      "description": "semgrep.yml's Python and its semgrep pin move in one PR. semgrep ships a native core per Python ABI, so a Python bump alone can outrun the newest semgrep wheel (.github#398); together, ci.yml's reusable-tools job installs and runs the pair before it merges.",
-      "matchFileNames": [
-        ".github/workflows/semgrep.yml"
-      ],
-      "matchDepNames": [
-        "python",
-        "semgrep"
-      ],
-      "groupName": "semgrep",
-      "groupSlug": "semgrep"
     },
     {
       "description": "Hold go-licenses below v2 until a 2.x release classifies the Apache-2.0 notice that in-toto and cyberphone ship as their LICENSE; v2.0.1 reports no licence for them, which fails license-check fleet-wide (.github#404). The go datasource offers v2 tags on the v1 module path, which is how an unloadable v2 pin first landed (.github#398).",
@@ -409,7 +397,7 @@
     },
     {
       "customType": "regex",
-      "description": "Python tools installed as `pip install <pkg>==<version>` or `pipx install` in workflows, options and quotes allowed (`pip install --only-binary=:all: \"semgrep==1.189.0\"`). No built-in manager reads these, so semgrep.yml's pin sat at 1.168.0 while Renovate moved the job's Python past its newest wheel and every caller's scan segfaulted (.github#398).",
+      "description": "Python tools installed as `pip install <pkg>==<version>` or `pipx install` in workflows, options and quotes allowed (`pip install --only-binary=:all: \"pkg==1.2.3\"`). No built-in manager reads these, so a pip pin can sit still while Renovate moves the job's Python past its newest wheel, which segfaulted every caller's scan once (.github#398).",
       "matchStrings": [
         "\\bpip(?:x|3)? install(?:\\s+-\\S+)*\\s+[\"']?(?<depName>[A-Za-z0-9._-]+)==(?<currentValue>[^\\s\"']+)"
       ],
