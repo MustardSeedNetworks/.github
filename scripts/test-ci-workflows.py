@@ -90,8 +90,8 @@ NEW = {
         "node-version-file",
         "npm-version",
         "install-command",
-        "install-deps-command",
-        "install-browser-command",
+        "playwright-image",
+        "playwright-container-options",
         "test-command",
         "contract-command",
         "timeout-minutes",
@@ -198,7 +198,7 @@ class ReusableWorkflows(unittest.TestCase):
         shared = re.compile(
             r"^MustardSeedNetworks/\.github/\.github/actions/(?P<action>[a-z0-9-]+)@(?P<sha>[0-9a-f]{40})$"
         )
-        needs_apt = {"ci-backend.yml", "ci-race.yml", "ci-storybook.yml", "ci-e2e.yml"}
+        needs_apt = {"ci-backend.yml", "ci-race.yml", "ci-e2e.yml"}
         for name in NEW:
             actions = set()
             for lineno, line in enumerate((WORKFLOWS / name).read_text().splitlines(), 1):
