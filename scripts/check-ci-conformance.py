@@ -81,6 +81,7 @@ REQUIRED_FILES = [
 REQUIRED_SCRIPTS = [
     ("scripts/check-banned-vocabulary.py", "banned-vocabulary", "banned-vocabulary is a no-exceptions rule"),
     ("scripts/check-file-size.sh", None, "file-size ratchet"),
+    ("scripts/check-output-escaping.sh", "output-escaping", "output escaping is a security invariant"),
 ]
 
 SHARED_CHECKS_RE = re.compile(

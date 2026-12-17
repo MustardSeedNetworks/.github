@@ -87,6 +87,7 @@ class ConformanceChecks(unittest.TestCase):
             (root / "scripts").mkdir()
             (root / "scripts/check-banned-vocabulary.py").write_text("")
             (root / "scripts/check-file-size.sh").write_text("")
+            (root / "scripts/check-output-escaping.sh").write_text("")
             if status_definitions:
                 (root / "ui/src").mkdir(parents=True)
                 (root / "ui/src/state.ts").write_text(status_definitions)
@@ -302,6 +303,7 @@ class ConformanceChecks(unittest.TestCase):
             (root / "scripts").mkdir()
             (root / "scripts/check-banned-vocabulary.py").write_text("")
             (root / "scripts/check-file-size.sh").write_text("")
+            (root / "scripts/check-output-escaping.sh").write_text("")
             (root / "ui").mkdir(parents=True)
             (root / "internal/i18n/locales/en").mkdir(parents=True)
             (root / "ui/vite.config.ts").write_text(vite)
@@ -380,7 +382,7 @@ class ConformanceChecks(unittest.TestCase):
                       "internal/i18n/locales/", out)
 
 
-    def run_without_local_vocabulary_script(self, workflow: str) -> str:
+    def run_without_local_script(self, script: str, workflow: str) -> str:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / ".github/workflows").mkdir(parents=True)
@@ -388,7 +390,10 @@ class ConformanceChecks(unittest.TestCase):
             (root / ".github/CODEOWNERS").write_text("* @owner\n")
             (root / ".github/ci-advisory-jobs.txt").write_text("# none\n")
             (root / "scripts").mkdir()
-            (root / "scripts/check-file-size.sh").write_text("")
+            for name in ("check-banned-vocabulary.py", "check-file-size.sh",
+                         "check-output-escaping.sh"):
+                if name != script:
+                    (root / "scripts" / name).write_text("")
             p = subprocess.run([sys.executable, str(CHECKER)], cwd=root,
                                capture_output=True, text=True)
             return p.stdout + p.stderr
@@ -400,15 +405,30 @@ class ConformanceChecks(unittest.TestCase):
         "          checks: %s\n")
 
     def test_vocabulary_gate_may_run_from_the_shared_action(self) -> None:
-        out = self.run_without_local_vocabulary_script(
+        out = self.run_without_local_script(
+            "check-banned-vocabulary.py",
             self.SHARED_STEP % "banned-vocabulary tsconfig-flags")
         self.assertNotIn("check-banned-vocabulary", out)
 
     def test_no_local_script_and_no_shared_run_is_rejected(self) -> None:
-        out = self.run_without_local_vocabulary_script(
+        out = self.run_without_local_script(
+            "check-banned-vocabulary.py",
             self.SHARED_STEP % "component-variants")
         self.assertIn("missing required governance script "
                       "scripts/check-banned-vocabulary.py", out)
+
+    def test_escaping_gate_may_run_from_the_shared_action(self) -> None:
+        out = self.run_without_local_script(
+            "check-output-escaping.sh",
+            self.SHARED_STEP % "banned-vocabulary output-escaping")
+        self.assertNotIn("check-output-escaping", out)
+
+    def test_escaping_gate_is_required(self) -> None:
+        out = self.run_without_local_script(
+            "check-output-escaping.sh",
+            self.SHARED_STEP % "banned-vocabulary")
+        self.assertIn("missing required governance script "
+                      "scripts/check-output-escaping.sh", out)
 
     SHA_A = "a" * 40
     SHA_B = "b" * 40

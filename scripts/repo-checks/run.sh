@@ -18,7 +18,7 @@ failed=()
 
 for check in "$@"; do
 	case "$check" in
-		banned-vocabulary | component-variants | playwright-pin | tsconfig-flags)
+		banned-vocabulary | component-variants | output-escaping | playwright-pin | tsconfig-flags)
 			command=(python3 "$HERE/check-$check.py") ;;
 		package-reachability | stale-tests)
 			command=(bash "$HERE/check-$check.sh") ;;
