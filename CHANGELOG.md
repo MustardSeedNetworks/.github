@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.3](https://github.com/MustardSeedNetworks/.github/compare/v1.19.2...v1.19.3) (2026-12-17)
+
+
+### Miscellaneous
+
+* **ui:** retire the shared UI copy mechanism ([#434](https://github.com/MustardSeedNetworks/.github/issues/434)) ([82c7d93](https://github.com/MustardSeedNetworks/.github/commit/82c7d93d27141d15f761f607e3cd08ee1a258284)), closes [#433](https://github.com/MustardSeedNetworks/.github/issues/433)
+
 ## [1.19.2](https://github.com/MustardSeedNetworks/.github/compare/v1.19.1...v1.19.2) (2026-12-17)
 
 
