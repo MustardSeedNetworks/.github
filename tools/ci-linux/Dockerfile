@@ -9,8 +9,14 @@
 # The list is the union of what the four products install for those jobs:
 # libpcap for seed and niac-go; the BPF/XDP toolchain, C linters and gcc-14
 # for stem; ripgrep for niac-go's checks. Go and Node still come from
-# setup-go / setup-node, which read each repo's own pins. Keep the base on the
-# hosted runner's Ubuntu release so a job behaves the same in or out of it.
+# setup-go / setup-node, which read each repo's own pins. The base is the
+# Ubuntu LTS the packages are proven on; the hosted runner's own release
+# (ubuntu-latest) no longer matters to a job that runs in here.
+#
+# Jobs run as `runner`, uid 1001, the hosted runner's user. The checkout is
+# owned by that uid, so git trusts it, and tests that act only as root
+# (stem's veth/XDP suites create interfaces) skip here exactly as they do on
+# the runner. As root they ran and failed (stem#2384 race job 154644244462).
 FROM ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
 
 RUN apt-get update \
@@ -37,3 +43,6 @@ RUN apt-get update \
       zlib1g-dev \
       zstd \
  && rm -rf /var/lib/apt/lists/*
+
+RUN useradd --create-home --uid 1001 --user-group runner
+USER runner
