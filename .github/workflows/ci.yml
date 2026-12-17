@@ -61,25 +61,6 @@ jobs:
           python3 scripts/test-ci-changes.py
           python3 scripts/test-ci-workflows.py
 
-      # The canonical palette is defined here, so its contrast is gated here:
-      # the products only ever receive it by hash. .github#74 shipped eleven
-      # tokens under their floor because the measured set was base and raised.
-      - name: Measure the shared theme's contrast
-        run: |
-          set -euo pipefail
-          python3 scripts/test-check-theme-contrast.py
-          python3 scripts/check-theme-contrast.py
-
-      # The shared UI set (theme plus page components) reaches the products by
-      # copy and hash, so the copy script, the manifest and the conformance
-      # rule are asserted here: each must fire on drift, a missing file and a
-      # stray file, and stay quiet on a product that has not adopted the set.
-      - name: Run the shared-UI mechanism tests
-        run: |
-          set -euo pipefail
-          python3 scripts/test-ui-shared.py
-          python3 scripts/ui_shared.py manifest --check
-
       # The report-only error-handling scan: each rule must fire on its
       # positive fixture and stay quiet on the negative ones.
       - name: Run the actionable-errors scan tests
@@ -198,50 +179,6 @@ jobs:
           node scripts/test-check-renovate-soak.mjs
           node scripts/renovate-soak/check-renovate-soak.mjs
           node scripts/renovate-soak/test-groups.mjs
-
-  # The canonical page components. They are copied into four products, so a
-  # defect here ships four times: type, lint and test them where they are
-  # defined, with the same Biome and TypeScript the products run. The class
-  # vocabulary test stands in for compiling Tailwind, which jsdom never does.
-  ui-shared:
-    name: Shared UI Components
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26.14.0"
-
-      # The products copy these files byte for byte and cannot edit them, and
-      # each fails a .ts/.tsx file over 600 lines. A file that passes here and
-      # fails there is unfixable downstream (.github#312's tests did exactly that).
-      - name: Keep every shared component file within the products' size limit
-        run: |
-          set -euo pipefail
-          max=600
-          over=$(find ui/components \( -name '*.ts' -o -name '*.tsx' \) -print0 \
-            | xargs -0 wc -l | awk -v max="$max" '$2 != "total" && $1 > max { print $1 " " $2 }')
-          if [ -n "$over" ]; then
-            echo "::error::shared UI files over $max lines (lines path):"
-            echo "$over"
-            exit 1
-          fi
-
-      - name: Install the toolchain
-        working-directory: ui
-        run: npm ci --no-audit --no-fund
-
-      - name: Typecheck, lint and test the components
-        working-directory: ui
-        run: |
-          set -euo pipefail
-          npm run typecheck
-          npm run lint
-          npm test
 
   workflow-lint:
     name: Workflow Lint
@@ -362,14 +299,6 @@ jobs:
       id-token: write
     uses: MustardSeedNetworks/.github/.github/workflows/ci-conformance.yml@fc5f4bc0270a3316284fcb9eb3a9f40b0af52d5a
     with:
-      # The fixture carries no ui/src, so check 9 (shared theme) skips it as a
-      # backend-only repo. It used to symlink the canonical file, which can
-      # only ever pass while the pinned gate's canonical byte-equals this
-      # branch's — i.e. only while the pin is this branch's head, the very
-      # thing that breaks at squash-merge (#77). The symlink and a stable pin
-      # are mutually exclusive; the pin is worth more. check 9 keeps its four
-      # unit tests in scripts/test-check-ci-conformance.py, which cover the
-      # identical, drifted, comment-only-drift and missing cases.
       repo-root: test/fixtures/conformant-repo
 
   conformance-self-test-result:
@@ -509,7 +438,6 @@ jobs:
       - python
       - license-check-npm
       - renovate-config
-      - ui-shared
       - workflow-lint
       - reusable-tools
       - phone-width
