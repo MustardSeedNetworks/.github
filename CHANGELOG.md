@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.17.0](https://github.com/MustardSeedNetworks/.github/compare/v1.16.3...v1.17.0) (2026-12-17)
+
+
+### Features
+
+* **ci:** ci-e2e ships extra prebuilt files with the daemon ([#419](https://github.com/MustardSeedNetworks/.github/issues/419)) ([6ba87e8](https://github.com/MustardSeedNetworks/.github/commit/6ba87e858d3d45b5ee5d90eec13e586e949a77e4))
+* **hooks:** publish playwright-pin as a pre-commit hook ([#415](https://github.com/MustardSeedNetworks/.github/issues/415)) ([62e22c4](https://github.com/MustardSeedNetworks/.github/commit/62e22c4b024b555fa67124ff36bf54015db67ffc))
+
+
+### Bug Fixes
+
+* **ci:** run ci-storybook in the pinned Playwright image ([#417](https://github.com/MustardSeedNetworks/.github/issues/417)) ([888e855](https://github.com/MustardSeedNetworks/.github/commit/888e855ac3c9398461e52e007a0dc1852832f03c))
+* **renovate:** no release-age soak for the shared-workflows group ([#413](https://github.com/MustardSeedNetworks/.github/issues/413)) ([3d9eb41](https://github.com/MustardSeedNetworks/.github/commit/3d9eb415d4c465412b0a0a26a56dd4fcd00448a9))
+
+
+### Continuous Integration
+
+* remove the reusable Semgrep SAST workflow ([#411](https://github.com/MustardSeedNetworks/.github/issues/411)) ([9fb7ef2](https://github.com/MustardSeedNetworks/.github/commit/9fb7ef2dc5c6c597b210e4157eb843c1cd0a7f91))
+
 ## [1.16.3](https://github.com/MustardSeedNetworks/.github/compare/v1.16.2...v1.16.3) (2026-12-16)
 
 
