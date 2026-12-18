@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.5](https://github.com/MustardSeedNetworks/.github/compare/v1.19.4...v1.19.5) (2026-12-18)
+
+
+### Bug Fixes
+
+* follow the foundation to roots rename ([#438](https://github.com/MustardSeedNetworks/.github/issues/438)) ([bb01a41](https://github.com/MustardSeedNetworks/.github/commit/bb01a412834e548248567a57a5edb13d352ede4f)), closes [#437](https://github.com/MustardSeedNetworks/.github/issues/437)
+
 ## [1.19.4](https://github.com/MustardSeedNetworks/.github/compare/v1.19.3...v1.19.4) (2026-12-17)
 
 
