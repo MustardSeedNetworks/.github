@@ -1,5 +1,5 @@
 # Fleet-shared reusable license-compliance gate for seed / stem / niac and the
-# Go-only modules (foundation). The npm half runs only when the caller has a
+# Go-only modules (roots). The npm half runs only when the caller has a
 # ui/package-lock.json: a repo with no UI lockfile has no npm production
 # dependencies to scan, and setup-node's npm cache errors when the lockfile it
 # is pointed at does not exist.
@@ -11,7 +11,7 @@
 #       with:
 #         extra_go_ignores: "modernc.org/mathutil"   # optional, comma-separated
 #
-# Always ignored: the self module, github.com/MustardSeedNetworks/foundation
+# Always ignored: the self module, github.com/MustardSeedNetworks/roots
 # (our own BUSL-1.1 module, which go-licenses cannot classify), and
 # modernc.org/mathutil (a BSD-3-Clause transitive dep of modernc.org/sqlite
 # that go-licenses reliably fails to classify — used fleet-wide). Real
@@ -22,7 +22,7 @@ on:
   workflow_call:
     inputs:
       extra_go_ignores:
-        description: "Comma-separated extra Go module paths to ignore (beyond self + foundation)."
+        description: "Comma-separated extra Go module paths to ignore (beyond self + roots)."
         type: string
         required: false
         default: ""
@@ -75,7 +75,7 @@ jobs:
           EXTRA_IGNORES: ${{ inputs.extra_go_ignores }}
         run: |
           echo "Checking Go dependencies for license compliance..."
-          ignores="--ignore=${SELF_MODULE} --ignore=github.com/MustardSeedNetworks/foundation --ignore=modernc.org/mathutil"
+          ignores="--ignore=${SELF_MODULE} --ignore=github.com/MustardSeedNetworks/roots --ignore=modernc.org/mathutil"
           if [ -n "${EXTRA_IGNORES}" ]; then
             IFS=',' read -ra extra <<< "${EXTRA_IGNORES}"
             for m in "${extra[@]}"; do
@@ -104,7 +104,7 @@ jobs:
         run: npm ci
 
       # The caller's own package is not a dependency. A private one is skipped
-      # by --excludePrivatePackages; a public one (foundation's auth UI,
+      # by --excludePrivatePackages; a public one (roots' auth UI,
       # BUSL-1.1) would otherwise be classified as an external BUSL dependency
       # (.github#98). Exclude it by its exact name@version only: a third-party
       # package, or another version of the same name, is still classified.

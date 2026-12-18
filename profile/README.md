@@ -28,7 +28,7 @@ industrial, and government networks are first-class.
 
 | Repo | Purpose |
 | --- | --- |
-| [foundation](https://github.com/MustardSeedNetworks/foundation) | Ed25519 license validation and per-session CSRF shared by the fleet |
+| [roots](https://github.com/MustardSeedNetworks/roots) | Ed25519 license validation and per-session CSRF shared by the fleet |
 | [.github](https://github.com/MustardSeedNetworks/.github) | Fleet-wide CI, Renovate policy, and reusable workflows |
 
 ## Licensing

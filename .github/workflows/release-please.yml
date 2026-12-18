@@ -12,7 +12,7 @@
 # Renovate group moves them together, and ci-conformance's shared_policy_pin
 # rule fails a repo whose refs disagree.
 #
-# Triggers follow foundation's release-please.yml:
+# Triggers follow roots' release-please.yml:
 #   - workflow_run on CI (push to main): the real trigger, gated on success.
 #   - schedule: once a day, reconciles a release a failed or cancelled CI run
 #     skipped (this repo's CI cancels superseded runs on the same ref).

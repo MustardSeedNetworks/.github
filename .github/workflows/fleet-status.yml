@@ -45,7 +45,7 @@ jobs:
           # Keep in step with DEFAULT_REPOS in scripts/fleet-status.py, plus
           # msn-plans for the checkout.
           repositories: >-
-            msn-plans,seed,stem,niac-go,trellis,foundation,.github,
+            msn-plans,seed,stem,niac-go,trellis,roots,.github,
             msn-docs-internal,msn-internal-tools,niac-demo-catalog,
             mustardseednetworks-com,niac-java
           permission-contents: read
