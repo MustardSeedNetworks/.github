@@ -11,7 +11,7 @@
 # `go list -deps` over every main package answers it directly, in a second.
 #
 # Every non-main package counts, not just the ones under internal/. trellis
-# keeps most of its library code in core/ and foundation in pkg/, and stem's
+# keeps most of its library code in core/ and roots in pkg/, and stem's
 # 2,800 unreachable lines were library code too, so an internal/-only gate
 # would have missed exactly the case it exists for.
 #

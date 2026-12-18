@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        repo: [seed, stem, niac-go, trellis, foundation]
+        repo: [seed, stem, niac-go, trellis, roots]
     steps:
       - name: Mint GitHub App token
         id: app-token

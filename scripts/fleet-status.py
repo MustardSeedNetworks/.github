@@ -49,7 +49,7 @@ DEFAULT_REPOS = (
     "MustardSeedNetworks/stem",
     "MustardSeedNetworks/niac-go",
     "MustardSeedNetworks/trellis",
-    "MustardSeedNetworks/foundation",
+    "MustardSeedNetworks/roots",
     "MustardSeedNetworks/.github",
     "MustardSeedNetworks/msn-docs-internal",
     "MustardSeedNetworks/msn-internal-tools",
