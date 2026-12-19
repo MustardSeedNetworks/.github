@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.8](https://github.com/MustardSeedNetworks/.github/compare/v1.19.7...v1.19.8) (2026-12-19)
+
+
+### Bug Fixes
+
+* **actions:** read the action path from the environment ([#444](https://github.com/MustardSeedNetworks/.github/issues/444)) ([8e88f5f](https://github.com/MustardSeedNetworks/.github/commit/8e88f5f65457a1005f3025a9c7d44b82a44f967b))
+
 ## [1.19.7](https://github.com/MustardSeedNetworks/.github/compare/v1.19.6...v1.19.7) (2026-12-19)
 
 
