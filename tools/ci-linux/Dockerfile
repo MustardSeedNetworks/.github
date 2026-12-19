@@ -8,7 +8,9 @@
 #
 # The list is the union of what the four products install for those jobs:
 # libpcap for seed and niac-go; the BPF/XDP toolchain, C linters and gcc-14
-# for stem; ripgrep for niac-go's checks. Go and Node still come from
+# for stem; ripgrep for niac-go's checks; python3 for the repo-checks and
+# i18n gates every product runs (it used to arrive only as a transitive
+# dependency, so nothing guaranteed it). Go and Node still come from
 # setup-go / setup-node, which read each repo's own pins. The base is the
 # Ubuntu LTS the packages are proven on; the hosted runner's own release
 # (ubuntu-latest) no longer matters to a job that runs in here.
@@ -38,6 +40,7 @@ RUN apt-get update \
       libxdp-dev \
       llvm-18 \
       make \
+      python3 \
       ripgrep \
       xz-utils \
       zlib1g-dev \
