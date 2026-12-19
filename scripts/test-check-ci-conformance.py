@@ -43,8 +43,8 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     steps:
-      - uses: ./.github/actions/setup-go
-      - uses: ./.github/actions/setup-node
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v1.15.0
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v1.15.0
       - name: Compile check
         run: go build ./...
       - name: Cross-compile check
@@ -120,19 +120,62 @@ class ConformanceChecks(unittest.TestCase):
         _, out = self.run_checker(GOOD_CI)
         for needle in ("stock actions/setup-", "hardcodes node-version",
                        "continue-on-error", "without -ldflags",
-                       "not keyed by github.sha"):
+                       "not keyed by github.sha", "tool-pins.txt", "local setup-", "local copy"):
             self.assertNotIn(needle, out, f"good fixture tripped {needle!r}:\n{out}")
 
     def test_stock_setup_action_is_rejected(self) -> None:
-        ci = GOOD_CI.replace("- uses: ./.github/actions/setup-go",
-                             "- uses: actions/setup-go@v7.0.0")
+        ci = GOOD_CI.replace("- uses: MustardSeedNetworks/.github/.github/actions/setup-go@",
+                             "- uses: actions/setup-go@")
         self.assertFires(ci, "stock actions/setup-go")
 
     def test_hardcoded_node_version_is_rejected(self) -> None:
-        ci = GOOD_CI.replace("      - uses: ./.github/actions/setup-node",
-                             "      - uses: ./.github/actions/setup-node\n"
-                             "        with:\n          node-version: 26.8.1")
+        node = "      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@"
+        ci = GOOD_CI.replace(node, "      - with:\n          node-version: 26.8.1\n        uses: "
+                             + node.split("uses: ", 1)[1])
         self.assertFires(ci, "hardcodes node-version")
+
+    def test_local_setup_action_is_rejected_in_any_workflow(self) -> None:
+        code, out = self.run_checker(GOOD_CI, extra_workflows={
+            "release.yml": "jobs:\n  r:\n    steps:\n      - uses: ./.github/actions/setup-go\n",
+        })
+        self.assertNotEqual(code, 0)
+        self.assertIn("release.yml:4: uses the local setup-go", out)
+
+    def test_stock_setup_outside_ci_is_allowed(self) -> None:
+        _, out = self.run_checker(GOOD_CI, extra_workflows={
+            "release.yml": "jobs:\n  r:\n    steps:\n"
+                           "      - uses: actions/setup-go@" + "c" * 40 + " # v7.1.0\n",
+        })
+        self.assertNotIn("release.yml:4", out)
+
+    def test_local_setup_copy_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / ".github/workflows/ci.yml").write_text(GOOD_CI)
+            (root / ".github/actions/setup-node").mkdir(parents=True)
+            (root / ".github/actions/setup-node/action.yml").write_text("runs:\n  using: composite\n")
+            p = subprocess.run([sys.executable, str(CHECKER)], cwd=root,
+                               capture_output=True, text=True)
+            self.assertIn(".github/actions/setup-node: local copy; delete it", p.stdout)
+
+    def test_action_off_the_fleet_major_is_rejected(self) -> None:
+        code, out = self.run_checker(GOOD_CI, extra_workflows={
+            "labels.yml": "jobs:\n  l:\n    steps:\n      - uses: crazy-max/ghaction-github-labeler@"
+                          + "c" * 40 + " # v6.0.0\n",
+        })
+        self.assertNotEqual(code, 0)
+        self.assertIn("labels.yml:4: crazy-max/ghaction-github-labeler is pinned at v6; "
+                      "the fleet pins v7", out)
+
+    def test_action_on_the_fleet_major_and_unlisted_actions_pass(self) -> None:
+        _, out = self.run_checker(GOOD_CI, extra_workflows={
+            "labels.yml": "jobs:\n  l:\n    steps:\n"
+                          "      - uses: crazy-max/ghaction-github-labeler@" + "c" * 40 + " # v7.1.0\n"
+                          "      - uses: github/codeql-action/init@" + "c" * 40 + " # v4.31.0\n"
+                          "      - uses: example/unlisted@" + "c" * 40 + " # v1.0.0\n",
+        })
+        self.assertNotIn("tool-pins.txt", out)
 
     def test_advisory_govulncheck_is_rejected(self) -> None:
         ci = GOOD_CI.replace("      - name: Run govulncheck\n",

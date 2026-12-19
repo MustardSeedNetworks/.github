@@ -20,9 +20,10 @@ Checks
    A required context nothing emits wedges every merge.
 4. The fleet status vocabulary has not drifted (policy/status-vocabulary.txt).
    Two vocabularies were live at once and disagreed on the same screen.
-5. ci.yml sets up Go and Node through this repo's composite actions, not the
-   stock ones, and hardcodes no `node-version:`. The Node pin lives in one
-   file per repo; a workflow that bypasses it pins a second, silently.
+5. Workflows set up Go and Node through the fleet's shared composite actions
+   (MustardSeedNetworks/.github/.github/actions/setup-{go,node}), and ci.yml
+   neither calls the stock ones nor hardcodes `node-version:`. A repo keeps no
+   local setup-go/setup-node copy: five copies had drifted 33-79 lines apart.
 6. govulncheck does not carry `continue-on-error`. It is a hard fleet gate;
    the flag turns it into a report nobody reads.
 7. A `go build` in CI injects the same ldflags `make build` does. Raw
@@ -39,6 +40,7 @@ Checks
    already have a weekly schedule. A push trigger ran them again on every
    main commit and filled the Free plan's 20 concurrent jobs. Release Please
    already runs from workflow_run; a sub-daily cron is a second copy.
+10. Every third-party action pins the major policy/tool-pins.txt names.
 
 Exit 0 clean, 1 on any finding.
 """
@@ -317,30 +319,84 @@ def unpinned_tools(root: Path) -> list[str]:
     return hits
 
 
-def composite_setup(root: Path) -> list[str]:
-    """ci.yml must use this repo's composite setup actions, not the stock ones.
+SHARED_SETUP = "MustardSeedNetworks/.github/.github/actions/setup-{}"
 
-    The Go and Node versions live in `.github/actions/setup-{go,node}`, one
-    file per concern per repo. A ci.yml job that calls `actions/setup-node`
-    directly has to name a version, which is then a second pin that drifts
-    from the first in silence. Other workflows that call setup once
-    (release.yml, dead-code.yml) may use the stock action -- the indirection
-    is not worth it for a one-off -- so this is scoped to ci.yml.
+
+def composite_setup(root: Path) -> list[str]:
+    """Go and Node come from the fleet's shared setup composites.
+
+    Each repo used to carry its own `.github/actions/setup-{go,node}`. The five
+    copies drifted 33-79 lines apart: three saved the npm cache on every pull
+    request (the cache-quota problem seed had fixed), two saved the Go cache
+    at job start, before anything compiled, and all installed npm 12.1.0
+    against a packageManager of 12.2.3 (support plan G-43/G-44). One copy in
+    .github, pinned with every other policy ref, cannot drift.
+
+    ci.yml may not call the stock actions either: a job that does has to name
+    a version, a second pin that drifts from .nvmrc and go.mod in silence.
+    Other workflows that set up once (release.yml, dead-code.yml) may.
     """
-    ci = root / ".github/workflows/ci.yml"
-    if not ci.exists():
-        return []
     hits = []
-    for i, line in enumerate(ci.read_text(errors="ignore").splitlines(), 1):
-        if line.lstrip().startswith("#"):
-            continue
-        m = re.search(r"uses:\s*actions/setup-(go|node)@", line)
-        if m:
-            hits.append(f".github/workflows/ci.yml:{i}: uses stock "
-                        f"actions/setup-{m.group(1)}; use ./.github/actions/setup-{m.group(1)}")
-        if re.search(r"^\s*node-version:", line):
-            hits.append(f".github/workflows/ci.yml:{i}: hardcodes node-version; "
-                        f"the pin belongs in .github/actions/setup-node")
+    for kind in ("go", "node"):
+        local = root / f".github/actions/setup-{kind}"
+        if local.exists():
+            hits.append(f".github/actions/setup-{kind}: local copy; delete it and "
+                        f"use {SHARED_SETUP.format(kind)}")
+    workflows = root / ".github/workflows"
+    for path in sorted(workflows.glob("*.y*ml")) if workflows.exists() else []:
+        rel = path.relative_to(root)
+        for i, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            m = re.search(r"uses:\s*\./\.github/actions/setup-(go|node)\b", line)
+            if m:
+                hits.append(f"{rel}:{i}: uses the local setup-{m.group(1)}; use "
+                            f"{SHARED_SETUP.format(m.group(1))}")
+            if path.name != "ci.yml":
+                continue
+            m = re.search(r"uses:\s*actions/setup-(go|node)@", line)
+            if m:
+                hits.append(f"{rel}:{i}: uses stock actions/setup-{m.group(1)}; "
+                            f"use {SHARED_SETUP.format(m.group(1))}")
+            if re.search(r"^\s*node-version:", line):
+                hits.append(f"{rel}:{i}: hardcodes node-version; the pin is .nvmrc, "
+                            f"read by {SHARED_SETUP.format('node')}")
+    return hits
+
+
+ACTION_PIN = re.compile(
+    r"^\s*(?:-\s+)?uses:\s*([\w.-]+/[\w.-]+)(?:/[^@\s]*)?@\S+\s+#\s*v?(\d+)\b")
+
+
+def tool_pins(root: Path, policy_dir: Path) -> list[str]:
+    """Third-party actions pin the fleet's major (policy/tool-pins.txt).
+
+    Majors moved one repo at a time: the labeler sat at v6 in stem and
+    trellis and v7 elsewhere, the markdownlint action at v24 in three repos
+    and v25 in niac-go (support plan G-51). Renovate never auto-merges a
+    major, so the file moves first and the repos follow.
+    """
+    pins_file = policy_dir / "tool-pins.txt"
+    if not pins_file.exists():
+        return []
+    pins = {}
+    for raw in pins_file.read_text().splitlines():
+        line = raw.split("#", 1)[0].split()
+        if len(line) == 2:
+            pins[line[0].lower()] = line[1].lstrip("v")
+    files = sorted((root / ".github/workflows").glob("*.y*ml"))
+    files += sorted((root / ".github/actions").glob("**/action.y*ml"))
+    hits = []
+    for path in files:
+        rel = path.relative_to(root)
+        for i, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
+            m = ACTION_PIN.match(line)
+            if not m:
+                continue
+            want = pins.get(m.group(1).lower())
+            if want is not None and m.group(2) != want:
+                hits.append(f"{rel}:{i}: {m.group(1)} is pinned at v{m.group(2)}; "
+                            f"the fleet pins v{want} (policy/tool-pins.txt)")
     return hits
 
 
@@ -644,6 +700,10 @@ def main() -> int:
             findings += 1
 
         for drift in status_vocabulary(root, policy):
+            fail(drift)
+            findings += 1
+
+        for drift in tool_pins(root, policy):
             fail(drift)
             findings += 1
 

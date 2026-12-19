@@ -57,6 +57,26 @@ class RunTest(unittest.TestCase):
     def test_no_check_is_a_usage_error(self) -> None:
         self.assertEqual(2, self.run_checks().returncode)
 
+    def test_tool_form_passes_arguments_and_output_through(self) -> None:
+        self.write("go.mod", "module example.com/x\n\ngo 1.0.0\n")
+        self.write("dist/notes.txt", "not a Go binary\n")
+        result = self.run_checks("release-go", "--", "dist")
+        self.assertEqual(1, result.returncode)
+        self.assertNotIn("──", result.stdout)
+        self.assertIn("no Go binaries found under dist", result.stderr)
+
+    def test_tool_form_takes_one_tool(self) -> None:
+        result = self.run_checks("release-go", "types-drift", "--", "dist")
+        self.assertEqual(2, result.returncode)
+        self.assertIn("usage:", result.stderr)
+
+    def test_release_notes_check_is_the_pending_gate(self) -> None:
+        self.write(".github/release-please-config.json", '{"changelog-sections": []}\n')
+        self.write("CHANGELOG.md", "# Changelog\n")
+        result = self.run_checks("release-notes")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("nothing pending", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

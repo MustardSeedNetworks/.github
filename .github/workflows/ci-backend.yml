@@ -216,7 +216,7 @@ jobs:
     # digest moves with this repository's release, like every other policy.
     # It runs as uid 1001, the runner's user, which owns the checkout.
     container:
-      image: ghcr.io/mustardseednetworks/ci-linux:4ed6e9a7d49fee2b3d8b66e5c280427aff0604dd@sha256:63c241c27937b2d6511a5e1a174ce5670a5c37d678d9e5dd2e983d1098fafc23
+      image: ghcr.io/mustardseednetworks/ci-linux:131ffb79d149a2bceedc6e1412566f9f28dc4ed6@sha256:0d0174fb631025e684e10f90a67b64b4670dd9e7580a5971d62c808f7257779e
     permissions:
       contents: read
       # Downloading the UI artifact. Absent when ui-artifact is empty; the

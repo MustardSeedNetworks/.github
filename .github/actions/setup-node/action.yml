@@ -1,0 +1,69 @@
+name: 'Setup Node.js'
+description: >-
+  Set up Node from .nvmrc and npm from package.json's packageManager, with an
+  npm cache that only the default branch saves. The fleet's one copy (G-43);
+  products call it pinned to a release.
+
+inputs:
+  working-directory:
+    description: 'Directory holding package.json and package-lock.json.'
+    required: false
+    default: 'ui'
+  cache:
+    description: >-
+      'npm' to cache ~/.npm, or '' to disable caching entirely. Release jobs
+      pass '' so a poisoned cache entry cannot reach a signed artifact.
+    required: false
+    default: 'npm'
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        # .nvmrc is the one Node pin; Renovate bumps it with package.json
+        # engines. A version input here would be a second copy that drifts.
+        node-version-file: '.nvmrc'
+        # setup-node's own cache saves on every ref; caches are scoped per
+        # ref, so each pull request left a ~140MB copy that died on merge and
+        # pushed main's caches out of the 10GB quota. The steps below save on
+        # the default branch only. An empty `cache` is not enough on its own:
+        # setup-node auto-caches whenever package.json has `packageManager`.
+        cache: ''
+        package-manager-cache: false
+
+    # On the default branch the full actions/cache saves in its post-job
+    # step, after `npm ci` filled ~/.npm. A save step here would run first
+    # and store an empty cache.
+    - name: Restore and save npm cache (default branch)
+      if: inputs.cache != '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.npm
+        key: ${{ runner.os }}-npm-${{ hashFiles(format('{0}/package-lock.json', inputs.working-directory)) }}
+        restore-keys: |
+          ${{ runner.os }}-npm-
+
+    - name: Restore npm cache
+      if: inputs.cache != '' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.npm
+        key: ${{ runner.os }}-npm-${{ hashFiles(format('{0}/package-lock.json', inputs.working-directory)) }}
+        restore-keys: |
+          ${{ runner.os }}-npm-
+
+    # npm comes from packageManager, the pin Renovate bumps with engines. The
+    # old `npm-version` input defaulted to 12.1.0 while every product's
+    # packageManager said 12.2.3.
+    - name: Set up npm
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        version="$(node -p "(/^npm@([^+]+)/.exec(require('./package.json').packageManager || '') || [])[1] || ''")"
+        if [ -z "$version" ]; then
+          echo "::error::${PWD}/package.json needs \"packageManager\": \"npm@<version>\"" >&2
+          exit 1
+        fi
+        npm install --global "npm@${version}"

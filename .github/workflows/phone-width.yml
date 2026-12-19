@@ -240,9 +240,9 @@ jobs:
           fi
           echo "policy checkout verified at $got"
 
-      # This repo has no setup-node composite (it holds apt-install, flake-budget
-      # and i18n-validate only), so the fleet Node version is pinned here, as the
-      # Renovate job already does.
+      # The shared setup-node composite installs a product's ui toolchain; this
+      # job needs only Node for the policy checkout's driver, so the fleet Node
+      # version is pinned here, as the Renovate job already does.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.14.0"
