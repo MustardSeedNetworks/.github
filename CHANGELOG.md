@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.7](https://github.com/MustardSeedNetworks/.github/compare/v1.19.6...v1.19.7) (2026-12-19)
+
+
+### Continuous Integration
+
+* share setup composites, repo-check tools and action pins ([#442](https://github.com/MustardSeedNetworks/.github/issues/442)) ([aa8c533](https://github.com/MustardSeedNetworks/.github/commit/aa8c5338cefc76477e26f11f87ff6a205c6e5456))
+
 ## [1.19.6](https://github.com/MustardSeedNetworks/.github/compare/v1.19.5...v1.19.6) (2026-12-19)
 
 
