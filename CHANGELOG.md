@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.6](https://github.com/MustardSeedNetworks/.github/compare/v1.19.5...v1.19.6) (2026-12-19)
+
+
+### Continuous Integration
+
+* **ci-linux:** declare python3 in the image ([#440](https://github.com/MustardSeedNetworks/.github/issues/440)) ([131ffb7](https://github.com/MustardSeedNetworks/.github/commit/131ffb79d149a2bceedc6e1412566f9f28dc4ed6))
+
 ## [1.19.5](https://github.com/MustardSeedNetworks/.github/compare/v1.19.4...v1.19.5) (2026-12-18)
 
 
