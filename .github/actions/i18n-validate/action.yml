@@ -71,18 +71,18 @@ runs:
     # than as a clean repo.
     - name: Self-test the i18n key checker
       shell: bash
-      run: python3 "${{ github.action_path }}/../../../scripts/i18n/test-check-keys.py"
+      run: python3 "$GITHUB_ACTION_PATH/../../../scripts/i18n/test-check-keys.py"
 
     # es-fill.py never edits an existing Spanish value. That guarantee is the
     # reason it is safe to run unattended, and it is not visible in a diff, so
     # it is pinned by a test that runs wherever the gate runs.
     - name: Self-test the Spanish gap filler
       shell: bash
-      run: python3 "${{ github.action_path }}/../../../scripts/i18n/test-es-fill.py"
+      run: python3 "$GITHUB_ACTION_PATH/../../../scripts/i18n/test-es-fill.py"
 
     - name: Self-test the hardcoded-copy ratchet
       shell: bash
-      run: python3 "${{ github.action_path }}/../../../scripts/i18n/test-check-copy.py"
+      run: python3 "$GITHUB_ACTION_PATH/../../../scripts/i18n/test-check-copy.py"
 
     - name: Validate i18n
       shell: bash
@@ -94,4 +94,4 @@ runs:
         GLOSSARY_EXCEPTIONS: ${{ inputs.glossary-exceptions }}
         DYNAMIC_PREFIXES: ${{ inputs.dynamic-prefixes }}
         COPY_BASELINE: ${{ inputs.copy-baseline }}
-      run: bash "${{ github.action_path }}/../../../scripts/i18n/validate.sh"
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/i18n/validate.sh"

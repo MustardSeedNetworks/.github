@@ -39,7 +39,10 @@ runs:
       run: |
         read -ra checks <<<"$CHECKS"
         read -ra args <<<"$ARGS"
-        run="${{ github.action_path }}/../../../scripts/repo-checks/run.sh"
+        # $GITHUB_ACTION_PATH, not the github.action_path expression: in a job
+        # with a `container:` the expression keeps the host path, which does
+        # not exist inside the container (every release job; trellis release run 50525846210).
+        run="$GITHUB_ACTION_PATH/../../../scripts/repo-checks/run.sh"
         if [ "${#args[@]}" -gt 0 ]; then
           bash "$run" "${checks[@]}" -- "${args[@]}"
         else
