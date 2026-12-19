@@ -338,5 +338,18 @@ class PhoneWidthArtifact(unittest.TestCase):
                       text[build:text.index("- name:", build + 1)])
 
 
+class CompositeActionPaths(unittest.TestCase):
+    """Release jobs run in a `container:`, where `${{ github.action_path }}`
+    still expands to the runner's host path and the action's own files are
+    not found (repo-checks release-go, trellis release run 50525846210). The $GITHUB_ACTION_PATH
+    environment variable is the path inside the container."""
+
+    def test_no_composite_uses_the_action_path_expression(self) -> None:
+        for action in sorted((ROOT / ".github" / "actions").glob("*/action.yml")):
+            with self.subTest(action=action.parent.name):
+                self.assertNotRegex(action.read_text(encoding="utf-8"),
+                                    r"\$\{\{\s*github\.action_path\s*\}\}")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
