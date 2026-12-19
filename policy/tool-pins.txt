@@ -1,0 +1,30 @@
+# Fleet tool pins (support plan G-51): the major version of every third-party
+# action two or more repos use. ci-conformance fails a workflow or composite
+# action that pins another major, so a fleet repo cannot drift a major behind
+# (crazy-max/ghaction-github-labeler sat at v6 in stem and trellis, v7 elsewhere).
+#
+# Renovate raises majors without auto-merging them. Bump the line here first,
+# release .github, then merge the per-repo majors; minor and patch bumps move
+# freely under the same major. `go install ...@latest` is rejected separately.
+#
+# <owner>/<repo> <major>
+DavidAnson/markdownlint-cli2-action v25
+actions/attest-build-provenance v4
+actions/cache v6
+actions/checkout v7
+actions/create-github-app-token v3
+actions/download-artifact v8
+actions/github-script v9
+actions/labeler v7
+actions/setup-go v7
+actions/setup-node v7
+actions/upload-artifact v7
+amannn/action-semantic-pull-request v6
+aquasecurity/trivy-action v0
+crazy-max/ghaction-github-labeler v7
+gaurav-nelson/github-action-markdown-link-check v1
+github/codeql-action v4
+golangci/golangci-lint-action v9
+googleapis/release-please-action v5
+ossf/scorecard-action v2
+securego/gosec v2

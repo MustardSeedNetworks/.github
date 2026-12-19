@@ -3,29 +3,53 @@
 #
 # One entry point for both callers: the repo-checks composite action in CI, and
 # each product's scripts/shared-check.sh shim locally, so a check name means the
-# same script in both places. Every named check runs even after one fails, so a
-# single CI run reports all of them.
+# same script in both places.
+#
+#   run.sh <check>...             every named check runs even after one fails,
+#                                 so a single CI run reports all of them
+#   run.sh <tool> -- [args...]    one tool with its arguments; output passes
+#                                 through untouched (ui hashes, release gates)
 
 set -euo pipefail
 
-if [ "$#" -eq 0 ]; then
-	echo "usage: run.sh <check>..." >&2
+usage() {
+	echo "usage: run.sh <check>... | run.sh <tool> -- [args...]" >&2
 	exit 2
-fi
+}
+
+[ "$#" -gt 0 ] || usage
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-failed=()
 
-for check in "$@"; do
-	case "$check" in
-		banned-vocabulary | component-variants | output-escaping | playwright-pin | tsconfig-flags)
-			command=(python3 "$HERE/check-$check.py") ;;
-		package-reachability | stale-tests)
-			command=(bash "$HERE/check-$check.sh") ;;
+resolve() {
+	case "$1" in
+		banned-vocabulary | component-variants | output-escaping | playwright-pin | tsconfig-flags | release-notes)
+			command=(python3 "$HERE/check-$1.py") ;;
+		package-reachability | stale-tests | types-drift)
+			command=(bash "$HERE/check-$1.sh") ;;
+		release-go)
+			command=(bash "$HERE/assert-release-go.sh") ;;
+		favicons)
+			command=(node "$HERE/build-favicons.mts") ;;
 		*)
-			echo "::error::unknown repo check: $check" >&2
+			echo "::error::unknown repo check: $1" >&2
 			exit 2 ;;
 	esac
+}
+
+if [ "$#" -ge 2 ] && [ "$2" = "--" ]; then
+	resolve "$1"
+	shift 2
+	exec "${command[@]}" "$@"
+fi
+
+failed=()
+for check in "$@"; do
+	[ "$check" != "--" ] || usage
+	resolve "$check"
+	# CI runs release-notes as the pending-release gate; a tag check names its
+	# tag through the `--` form.
+	[ "$check" != "release-notes" ] || command+=(--pending)
 	echo "── $check"
 	"${command[@]}" || failed+=("$check")
 done

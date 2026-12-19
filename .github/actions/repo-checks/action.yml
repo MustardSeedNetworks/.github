@@ -2,8 +2,8 @@ name: 'Repo checks (shared gates)'
 description: >-
   Run the fleet's repo-local gates — banned vocabulary, @layer components
   variants, output escaping, the Playwright npm/container pin, the TypeScript
-  strictness contract and Go package reachability —
-  from the single canonical copy in MustardSeedNetworks/.github. Each product
+  strictness contract, Go package reachability, generated-type drift, release
+  notes and the release Go toolchain — from the single canonical copy in MustardSeedNetworks/.github. Each product
   keeps only its own policy files (banned-vocabulary exclusions, the
   output-escaping allow-list, the reachability baseline).
 
@@ -16,9 +16,17 @@ inputs:
     description: >-
       Space-separated checks to run, in order: banned-vocabulary,
       component-variants, output-escaping, playwright-pin, tsconfig-flags,
-      package-reachability.
-      package-reachability needs Go set up by the calling job.
+      package-reachability, types-drift, release-notes (the pending-release
+      gate), release-go.
+      package-reachability, types-drift and release-go need Go (and
+      types-drift Node) set up by the calling job.
     required: true
+  args:
+    description: >-
+      Arguments for a single check, such as `dist` for release-go or a tag
+      for release-notes. With args, `checks` must name exactly one check.
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -27,4 +35,13 @@ runs:
       shell: bash
       env:
         CHECKS: ${{ inputs.checks }}
-      run: bash "${{ github.action_path }}/../../../scripts/repo-checks/run.sh" $CHECKS
+        ARGS: ${{ inputs.args }}
+      run: |
+        read -ra checks <<<"$CHECKS"
+        read -ra args <<<"$ARGS"
+        run="${{ github.action_path }}/../../../scripts/repo-checks/run.sh"
+        if [ "${#args[@]}" -gt 0 ]; then
+          bash "$run" "${checks[@]}" -- "${args[@]}"
+        else
+          bash "$run" "${checks[@]}"
+        fi

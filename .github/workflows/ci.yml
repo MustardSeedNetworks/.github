@@ -107,6 +107,7 @@ jobs:
           python3 scripts/repo-checks/test-check-output-escaping.py
           python3 scripts/repo-checks/test-check-playwright-pin.py
           python3 scripts/repo-checks/test-check-tsconfig-flags.py
+          python3 scripts/repo-checks/test-check-release-notes.py
           python3 scripts/repo-checks/test-run.py
 
       # A syntax error in the conformance script fails every product repo's
@@ -143,9 +144,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # No setup-node composite in this repo (it holds apt-install,
-      # flake-budget and i18n-validate only), so pin the action directly at the
-      # fleet's Node version rather than taking whatever the runner ships.
+      # The shared setup-node composite reads a product's .nvmrc and
+      # ui/package.json, which this repo does not have, so pin the action
+      # directly at the fleet's Node version rather than taking whatever the
+      # runner ships.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.14.0"
