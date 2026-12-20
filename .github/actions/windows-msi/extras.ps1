@@ -22,7 +22,7 @@ function Get-Lines([string]$value) {
 function Split-Pair([string]$line, [string]$what) {
     $at = $line.IndexOf('=')
     if ($at -lt 1 -or $at -eq $line.Length - 1) { throw "$what line '$line' is not left=right" }
-    , @($line.Substring(0, $at).Trim(), $line.Substring($at + 1).Trim())
+    return $line.Substring(0, $at).Trim(), $line.Substring($at + 1).Trim()
 }
 
 function Escape([string]$value) { [Security.SecurityElement]::Escape($value) }
