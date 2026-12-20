@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.20.0](https://github.com/MustardSeedNetworks/.github/compare/v1.19.11...v1.20.0) (2026-12-20)
+
+
+### Features
+
+* add the fleet Windows MSI build and its install test (FR-F3) ([#454](https://github.com/MustardSeedNetworks/.github/issues/454)) ([85fe94f](https://github.com/MustardSeedNetworks/.github/commit/85fe94f387c449ad012ca8ffe550cc41775df389))
+
 ## [1.19.11](https://github.com/MustardSeedNetworks/.github/compare/v1.19.10...v1.19.11) (2026-12-20)
 
 
