@@ -220,6 +220,24 @@ def extract_t_calls() -> set[tuple[str, str, int, str]]:
     return hits
 
 
+# Keys a fleet package reads with its own t() call. The scan above never sees
+# them: it skips node_modules, and the i18n job does not install packages. A
+# product that defines one has it counted as used; a product that does not use
+# the package is not asked to define it. Keep this in step with the package
+# source it names.
+PACKAGE_KEYS = {
+    # @mustardseednetworks/ui-shared useTableLabels (roots ui/shared/src/useTableLabels.ts)
+    ("common", "table.selectAll"),
+    ("common", "table.selectRow"),
+    ("common", "table.actions"),
+    ("common", "table.pagination"),
+    ("common", "table.previousPage"),
+    ("common", "table.nextPage"),
+    ("common", "table.loading"),
+    ("common", "table.pageStatus"),
+}
+
+
 def main() -> int:
     locale = load_locale_keys()
     calls = extract_t_calls()
@@ -256,6 +274,11 @@ def main() -> int:
             # Report against the first candidate namespace for the error message.
             ns = sorted(candidate_ns)[0]
             missing.append((ns, key, line, file))
+
+    for ns, key in PACKAGE_KEYS:
+        for variant in (key, f"{key}_one", f"{key}_other"):
+            if variant in locale.get(ns, set()):
+                used_keys[ns].add(variant)
 
     # 2. Every JSON key must be referenced by some t() call.
     # Exception: keys that are looked up dynamically via
