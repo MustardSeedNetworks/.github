@@ -1,0 +1,53 @@
+name: 'Windows MSI smoke test'
+description: >-
+  Install, check and uninstall an MSI built by the windows-msi action on a
+  Windows runner (FR-F3 acceptance). It records the trust store, firewall
+  rules, services, scheduled tasks and machine PATH, installs silently,
+  checks the service, firewall rule, data-directory ACL, certificate trust
+  and first-run link, uninstalls, and fails unless everything it recorded is
+  back as it was and the data directory is kept; then repeats with PURGE=1,
+  which must remove the data directory.
+
+inputs:
+  msi:
+    description: 'Path of the MSI.'
+    required: true
+  product-name:
+    description: 'The product-name the MSI was built with.'
+    required: true
+  binary-name:
+    description: 'The binary-name the MSI was built with.'
+    required: true
+  install-dir-name:
+    description: 'The install-dir-name the MSI was built with.'
+    required: true
+  data-dir-name:
+    description: 'The data-dir-name the MSI was built with.'
+    required: true
+  service-name:
+    description: 'The service-name the MSI was built with.'
+    required: true
+  port:
+    description: 'The port the MSI was built with.'
+    required: true
+  update-task-name:
+    description: 'The update-task-name the MSI was built with; empty if none.'
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Install, check, uninstall
+      shell: pwsh
+      env:
+        MSI: ${{ inputs.msi }}
+        PRODUCT: ${{ inputs.product-name }}
+        BINARY_NAME: ${{ inputs.binary-name }}
+        INSTALL_DIR: ${{ inputs.install-dir-name }}
+        DATA_DIR: ${{ inputs.data-dir-name }}
+        SERVICE: ${{ inputs.service-name }}
+        PORT: ${{ inputs.port }}
+        UPDATE_TASK: ${{ inputs.update-task-name }}
+      run: |
+        & (Join-Path $env:GITHUB_ACTION_PATH 'smoke.ps1')
