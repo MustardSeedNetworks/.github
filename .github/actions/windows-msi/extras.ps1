@@ -1,0 +1,143 @@
+# Writes the WiX fragment for the windows-msi action's optional inputs:
+# helper binaries, the sign-in Run value and runtime directories. product.wxs
+# references its ComponentGroup, so with every input empty the fragment adds
+# nothing and the MSI is what it was without them.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Output,
+    [Parameter(Mandatory)][string]$BinaryName,
+    [string]$ExtraBinaries = '',
+    [string]$RunKeyName = '',
+    [string]$RunKeyTarget = '',
+    [string]$ExtraDirs = ''
+)
+$ErrorActionPreference = 'Stop'
+
+$plainName = '^[A-Za-z0-9][A-Za-z0-9 ._-]*$'
+
+function Get-Lines([string]$value) {
+    @($value -split "`r?`n" | ForEach-Object Trim | Where-Object { $_ })
+}
+
+function Split-Pair([string]$line, [string]$what) {
+    $at = $line.IndexOf('=')
+    if ($at -lt 1 -or $at -eq $line.Length - 1) { throw "$what line '$line' is not left=right" }
+    , @($line.Substring(0, $at).Trim(), $line.Substring($at + 1).Trim())
+}
+
+function Escape([string]$value) { [Security.SecurityElement]::Escape($value) }
+
+$binaries = [ordered]@{}
+foreach ($line in Get-Lines $ExtraBinaries) {
+    $path, $name = Split-Pair $line 'extra-binaries'
+    if ($name -notmatch $plainName) { throw "extra-binaries name '$name' is not a plain name" }
+    if ($name -eq $BinaryName -or $binaries.Contains($name)) { throw "extra-binaries name '$name' is used twice" }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "extra-binaries file '$path' not found" }
+    $binaries[$name] = (Resolve-Path -LiteralPath $path).Path
+}
+
+if ([bool]$RunKeyName -ne [bool]$RunKeyTarget) { throw "run-key-name and run-key-target go together" }
+if ($RunKeyName) {
+    if ($RunKeyName -notmatch $plainName) { throw "run-key-name '$RunKeyName' is not a plain name" }
+    if (-not $binaries.Contains($RunKeyTarget)) { throw "run-key-target '$RunKeyTarget' is not one of the extra-binaries names" }
+}
+
+$dirs = [ordered]@{}
+foreach ($line in Get-Lines $ExtraDirs) {
+    $name, $sddl = Split-Pair $line 'extra-dirs'
+    if ($name -notmatch $plainName -or $name -match '^\.+$') { throw "extra-dirs name '$name' is not a plain name" }
+    if ($dirs.Contains($name)) { throw "extra-dirs name '$name' is used twice" }
+    try {
+        $descriptor = [Security.AccessControl.RawSecurityDescriptor]::new($sddl)
+    } catch {
+        throw "extra-dirs '$name' has an invalid SDDL: $($_.Exception.Message)"
+    }
+    # A runtime directory must not take its access from the data directory.
+    if ($null -eq $descriptor.Owner -or $null -eq $descriptor.DiscretionaryAcl -or
+        -not ($descriptor.ControlFlags -band [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected)) {
+        throw "extra-dirs '$name' SDDL must set an owner (O:) and a protected DACL (D:P)"
+    }
+    $dirs[$name] = $sddl
+}
+
+$fileIds = @{}
+$i = 0
+foreach ($name in $binaries.Keys) { $fileIds[$name] = "ExtraBinary$((++$i))" }
+
+$x = [Text.StringBuilder]::new()
+[void]$x.AppendLine('<?xml version="1.0" encoding="utf-8"?>')
+[void]$x.AppendLine('<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">')
+[void]$x.AppendLine('  <Fragment>')
+
+$i = 0
+foreach ($name in $dirs.Keys) {
+    $i++
+    [void]$x.AppendLine("    <DirectoryRef Id=`"DATADIR`"><Directory Id=`"ExtraDir$i`" Name=`"$(Escape $name)`" /></DirectoryRef>")
+}
+
+[void]$x.AppendLine('    <ComponentGroup Id="Extras">')
+foreach ($name in $binaries.Keys) {
+    $id = $fileIds[$name]
+    [void]$x.AppendLine("      <Component Id=`"$id`" Directory=`"INSTALLFOLDER`">")
+    [void]$x.AppendLine("        <File Id=`"$id`" Name=`"$(Escape $name)`" Source=`"$(Escape $binaries[$name])`" KeyPath=`"yes`" />")
+    [void]$x.AppendLine('      </Component>')
+}
+if ($RunKeyName) {
+    [void]$x.AppendLine('      <Component Id="RunKey" Directory="INSTALLFOLDER">')
+    [void]$x.AppendLine("        <RegistryValue Root=`"HKLM`" Key=`"Software\Microsoft\Windows\CurrentVersion\Run`" Name=`"$(Escape $RunKeyName)`"")
+    [void]$x.AppendLine("                       Value=`"&quot;[#$($fileIds[$RunKeyTarget])]&quot;`" Type=`"string`" KeyPath=`"yes`" />")
+    [void]$x.AppendLine('      </Component>')
+}
+# Removal is not recursive: RemoveFile deletes the files directly in the
+# directory (a stale socket is one, a reparse point deleted as itself) and the
+# directory itself goes when it is empty. Nothing below it is followed, so a
+# link planted there cannot point SYSTEM's delete at another tree.
+$i = 0
+foreach ($name in $dirs.Keys) {
+    $i++
+    [void]$x.AppendLine("      <Component Id=`"ExtraDir$i`" Directory=`"ExtraDir$i`">")
+    [void]$x.AppendLine("        <CreateFolder><PermissionEx Sddl=`"$(Escape $dirs[$name])`" /></CreateFolder>")
+    [void]$x.AppendLine("        <RemoveFile Id=`"ExtraDirFiles$i`" Name=`"*`" On=`"both`" />")
+    [void]$x.AppendLine("        <RemoveFolder Id=`"ExtraDirSelf$i`" On=`"uninstall`" />")
+    [void]$x.AppendLine("        <RegistryValue Root=`"HKLM`" Key=`"Software\`$(var.Manufacturer)\`$(var.ProductName)`" Name=`"RuntimeDir:$(Escape $name)`"")
+    [void]$x.AppendLine("                       Value=`"[ExtraDir$i]`" Type=`"string`" KeyPath=`"yes`" />")
+    [void]$x.AppendLine('      </Component>')
+}
+[void]$x.AppendLine('    </ComponentGroup>')
+
+# Every user's running helper holds its file open. Stopped as SYSTEM after the
+# service, on every kind of run, so replacing or removing it never needs a
+# reboot; taskkill's "not found" is ignored with the rest of its exits.
+foreach ($name in $binaries.Keys) {
+    $id = $fileIds[$name]
+    [void]$x.AppendLine("    <SetProperty Id=`"Stop$id`" Sequence=`"execute`" Before=`"Stop$id`"")
+    [void]$x.AppendLine("                 Value=`"&quot;[System64Folder]taskkill.exe&quot; /F /IM &quot;$(Escape $name)&quot;`" />")
+    [void]$x.AppendLine("    <CustomAction Id=`"Stop$id`" BinaryRef=`"Wix4UtilCA_X64`" DllEntry=`"WixQuietExec`" Execute=`"deferred`"")
+    [void]$x.AppendLine('                  Impersonate="no" Return="ignore" />')
+}
+if ($RunKeyName) {
+    # As the operator, after InstallFinalize, through explorer.exe so the helper
+    # runs unelevated in their session, as it will from the Run value. Full UI
+    # only, like the Npcap step: a silent install has no operator to start it for.
+    [void]$x.AppendLine('    <CustomAction Id="StartRunKeyTarget" Directory="INSTALLFOLDER" Execute="immediate" Impersonate="yes" Return="asyncNoWait"')
+    [void]$x.AppendLine("                  ExeCommand=`"&quot;[WindowsFolder]explorer.exe&quot; &quot;[#$($fileIds[$RunKeyTarget])]&quot;`" />")
+}
+
+$sequence = [Text.StringBuilder]::new()
+foreach ($name in $binaries.Keys) {
+    [void]$sequence.AppendLine("      <Custom Action=`"Stop$($fileIds[$name])`" After=`"StopServices`" />")
+}
+if ($RunKeyName) {
+    [void]$sequence.AppendLine('      <Custom Action="StartRunKeyTarget" After="InstallFinalize"')
+    [void]$sequence.AppendLine('              Condition="UILevel &gt;= 5 AND NOT REMOVE~=&quot;ALL&quot;" />')
+}
+if ($sequence.Length) {
+    [void]$x.AppendLine('    <InstallExecuteSequence>')
+    [void]$x.Append($sequence.ToString())
+    [void]$x.AppendLine('    </InstallExecuteSequence>')
+}
+[void]$x.AppendLine('  </Fragment>')
+[void]$x.AppendLine('</Wix>')
+
+[IO.File]::WriteAllText($Output, $x.ToString(), [Text.UTF8Encoding]::new($false))
+Write-Host "Extras: $($binaries.Count) helper binaries, Run value '$RunKeyName', $($dirs.Count) runtime directories."

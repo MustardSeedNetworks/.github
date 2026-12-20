@@ -5,8 +5,20 @@ $msi = (Resolve-Path -LiteralPath $env:MSI).Path
 $binary = Join-Path $env:ProgramFiles (Join-Path $env:INSTALL_DIR $env:BINARY_NAME)
 $dataDir = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) $env:DATA_DIR
 $ruleName = "$env:PRODUCT web interface"
+$installDir = Split-Path -Parent $binary
 $logs = Join-Path $env:RUNNER_TEMP 'msi-logs'
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
+$runKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
+
+function Get-Lines([string]$value) {
+    @($value -split "`r?`n" | ForEach-Object Trim | Where-Object { $_ })
+}
+$helpers = @(Get-Lines $env:EXTRA_BINARIES | ForEach-Object { $_.Substring($_.IndexOf('=') + 1).Trim() })
+$runtimeDirs = [ordered]@{}
+foreach ($line in Get-Lines $env:EXTRA_DIRS) {
+    $at = $line.IndexOf('=')
+    $runtimeDirs[$line.Substring(0, $at).Trim()] = $line.Substring($at + 1).Trim()
+}
 
 function Get-HostState {
     [ordered]@{
@@ -15,6 +27,7 @@ function Get-HostState {
         services = @(Get-Service | ForEach-Object Name | Sort-Object)
         tasks    = @(Get-ScheduledTask | ForEach-Object { "$($_.TaskPath)$($_.TaskName)" } | Sort-Object)
         path     = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        runkey   = @((Get-Item -LiteralPath $runKey).GetValueNames() | Sort-Object)
     }
 }
 
@@ -29,12 +42,72 @@ function Compare-HostState($before, $after, [string]$when) {
         }
     }
     if ($failed) { throw "$when the host is not as it was before the install" }
-    Write-Host "$when, trust store, firewall, services, tasks and PATH match the pre-install state."
+    Write-Host "$when, trust store, firewall, services, tasks, PATH and Run values match the pre-install state."
 }
 
+function Assert-Removed([string]$when) {
+    foreach ($name in $helpers) {
+        if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($name)) -ErrorAction SilentlyContinue) {
+            throw "$when, $name is still running"
+        }
+    }
+    if (Test-Path -LiteralPath $installDir) {
+        $left = @(Get-ChildItem -LiteralPath $installDir -Recurse -Force | ForEach-Object FullName)
+        throw "$when, $installDir is still there: $($left -join ', ')"
+    }
+    foreach ($name in $runtimeDirs.Keys) {
+        if (Test-Path -LiteralPath (Join-Path $dataDir $name)) { throw "$when, runtime directory $name is still there" }
+    }
+}
+
+# Each helper running, as it would be in a signed-in user's session, so the
+# MSI has to stop it before it can replace or remove the file.
+function Start-Helpers {
+    foreach ($name in $helpers) {
+        Start-Process -FilePath (Join-Path $installDir $name) | Out-Null
+    }
+}
+
+# A directory left with the wrong ACL and a stale socket and file in it, which
+# the reinstall must correct and clear before the service starts.
+function Set-StaleRuntimeDirs {
+    foreach ($name in $runtimeDirs.Keys) {
+        $dir = Join-Path $dataDir $name
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $acl = Get-Acl -LiteralPath $dir
+        $acl.SetAccessRuleProtection($false, $false)
+        Set-Acl -LiteralPath $dir -AclObject $acl
+        Set-Content -LiteralPath (Join-Path $dir 'stale.txt') -Value 'stale'
+        $sock = Join-Path $dir 'stale.sock'
+        $socket = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::Unix, [Net.Sockets.SocketType]::Stream,
+            [Net.Sockets.ProtocolType]::Unspecified)
+        try { $socket.Bind([Net.Sockets.UnixDomainSocketEndPoint]::new($sock)) } finally { $socket.Dispose() }
+        if (-not (Test-Path -LiteralPath $sock)) { throw "could not leave a stale socket at $sock" }
+    }
+}
+
+function Assert-RuntimeDirs {
+    foreach ($name in $runtimeDirs.Keys) {
+        $dir = Join-Path $dataDir $name
+        $want = [Security.AccessControl.RawSecurityDescriptor]::new($runtimeDirs[$name])
+        $have = [Security.AccessControl.RawSecurityDescriptor]::new((Get-Acl -LiteralPath $dir).Sddl)
+        $protected = [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected
+        if ($have.Owner -ne $want.Owner -or -not ($have.ControlFlags -band $protected) -or
+            $have.GetSddlForm('Access') -ne $want.GetSddlForm('Access')) {
+            throw "runtime directory $name has $($have.GetSddlForm('Owner, Access')); want $($want.GetSddlForm('Owner, Access'))"
+        }
+        foreach ($stale in 'stale.txt', 'stale.sock') {
+            if (Test-Path -LiteralPath (Join-Path $dir $stale)) { throw "the install left $stale in runtime directory $name" }
+        }
+    }
+}
+
+# With helpers running, 3010 would mean a file in use waits for a reboot: the
+# MSI must stop them instead, so only 0 passes.
 function Invoke-Msi([string[]]$arguments, [string]$log) {
     $p = Start-Process -FilePath msiexec.exe -ArgumentList ($arguments + @('/qn', '/l*v', "`"$log`"")) -Wait -PassThru
-    if ($p.ExitCode -notin 0, 3010) {
+    $ok = if ($helpers.Count) { @(0) } else { @(0, 3010) }
+    if ($p.ExitCode -notin $ok) {
         Get-Content -LiteralPath $log -Tail 80 | Write-Host
         throw "msiexec $($arguments -join ' ') exited $($p.ExitCode)"
     }
@@ -61,6 +134,16 @@ function Assert-Installed($before) {
         throw "data directory ACL: protected=$($acl.AreAccessRulesProtected) owner=$owner grants=$($grants -join ',')"
     }
 
+    foreach ($name in $helpers) {
+        if (-not (Test-Path -LiteralPath (Join-Path $installDir $name) -PathType Leaf)) { throw "helper $name was not installed" }
+    }
+    if ($env:RUN_KEY_NAME) {
+        $value = (Get-ItemProperty -LiteralPath $runKey -Name $env:RUN_KEY_NAME -ErrorAction SilentlyContinue).$env:RUN_KEY_NAME
+        $want = '"' + (Join-Path $installDir $env:RUN_KEY_TARGET) + '"'
+        if ($value -ne $want) { throw "Run value $env:RUN_KEY_NAME is '$value'; want '$want'" }
+    }
+    Assert-RuntimeDirs
+
     if ($env:UPDATE_TASK -and -not (Get-ScheduledTask -TaskName $env:UPDATE_TASK -ErrorAction SilentlyContinue)) {
         throw "scheduled task '$env:UPDATE_TASK' was not registered"
     }
@@ -85,14 +168,24 @@ $before = Get-HostState
 
 Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'install.log')
 Assert-Installed $before
+Start-Helpers
 Invoke-Msi @('/x', "`"$msi`"") (Join-Path $logs 'uninstall.log')
 Compare-HostState $before (Get-HostState) 'After uninstall'
+Assert-Removed 'After uninstall'
 if (-not (Test-Path -LiteralPath $dataDir)) { throw "uninstall removed $dataDir without PURGE=1" }
 Write-Host "Data kept in $dataDir."
 
+Set-StaleRuntimeDirs
 Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'reinstall.log')
 Assert-Installed $before
+if ($helpers.Count) {
+    Start-Helpers
+    Invoke-Msi @('/fa', "`"$msi`"") (Join-Path $logs 'repair.log')
+    Assert-Installed $before
+}
+Start-Helpers
 Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log')
 Compare-HostState $before (Get-HostState) 'After a purge'
+Assert-Removed 'After a purge'
 if (Test-Path -LiteralPath $dataDir) { throw "PURGE=1 left $dataDir behind" }
 Write-Host "PURGE=1 removed $dataDir."
