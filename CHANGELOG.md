@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.10](https://github.com/MustardSeedNetworks/.github/compare/v1.19.9...v1.19.10) (2026-12-20)
+
+
+### Continuous Integration
+
+* **actions:** let setup-go restore without saving and report cache hits ([#449](https://github.com/MustardSeedNetworks/.github/issues/449)) ([cb4048a](https://github.com/MustardSeedNetworks/.github/commit/cb4048a1d04b7807a35fa0c03f5d692d8ad255f4))
+
 ## [1.19.9](https://github.com/MustardSeedNetworks/.github/compare/v1.19.8...v1.19.9) (2026-12-20)
 
 
