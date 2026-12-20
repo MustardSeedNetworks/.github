@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.21.0](https://github.com/MustardSeedNetworks/.github/compare/v1.20.0...v1.21.0) (2026-12-20)
+
+
+### Features
+
+* **repo-checks:** add the shared filename-policy check (G-46) ([#457](https://github.com/MustardSeedNetworks/.github/issues/457)) ([d8a7d15](https://github.com/MustardSeedNetworks/.github/commit/d8a7d150b97608fcfe79fd370912aba6ceb0f98e))
+
 ## [1.20.0](https://github.com/MustardSeedNetworks/.github/compare/v1.19.11...v1.20.0) (2026-12-20)
 
 
