@@ -8,6 +8,21 @@ inputs:
     description: 'go.mod to read the toolchain from. Modules are downloaded in its directory.'
     required: false
     default: 'go.mod'
+  save:
+    description: >-
+      'true' saves the caches on the default branch; 'false' only restores.
+      A job that compiles little (license-check) passes 'false': the first
+      save for a go.sum fixes the cache's contents until go.sum changes, and
+      a thin build cache saved under the shared key would serve every job.
+    required: false
+    default: 'true'
+
+outputs:
+  cache-hit:
+    description: >-
+      'true' when the caches restored on an exact key match. A save would then
+      store nothing new, so a cache-warming job can skip its build.
+    value: ${{ steps.save.outputs.cache-hit || steps.restore.outputs.cache-hit || 'false' }}
 
 runs:
   using: composite
@@ -44,7 +59,8 @@ runs:
     # has compiled. A save step in this composite would run at job start and
     # store the cache as it was before the build.
     - name: Restore and save Go caches (default branch)
-      if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      id: save
+      if: inputs.save == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -55,7 +71,8 @@ runs:
           ${{ runner.os }}-go-${{ steps.paths.outputs.tag }}-
 
     - name: Restore Go caches
-      if: github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+      id: restore
+      if: inputs.save != 'true' || github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |

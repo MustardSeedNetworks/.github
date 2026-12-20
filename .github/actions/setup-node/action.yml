@@ -16,6 +16,13 @@ inputs:
     required: false
     default: 'npm'
 
+outputs:
+  cache-hit:
+    description: >-
+      'true' when ~/.npm restored on an exact key match. A save would then
+      store nothing new, so a cache-warming job can skip `npm ci`.
+    value: ${{ steps.save.outputs.cache-hit || steps.restore.outputs.cache-hit || 'false' }}
+
 runs:
   using: composite
   steps:
@@ -37,6 +44,7 @@ runs:
     # step, after `npm ci` filled ~/.npm. A save step here would run first
     # and store an empty cache.
     - name: Restore and save npm cache (default branch)
+      id: save
       if: inputs.cache != '' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -46,6 +54,7 @@ runs:
           ${{ runner.os }}-npm-
 
     - name: Restore npm cache
+      id: restore
       if: inputs.cache != '' && github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
