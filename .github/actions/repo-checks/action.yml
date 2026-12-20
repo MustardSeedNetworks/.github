@@ -1,7 +1,7 @@
 name: 'Repo checks (shared gates)'
 description: >-
   Run the fleet's repo-local gates — banned vocabulary, @layer components
-  variants, the handlers_/jobs_ filename policy, output escaping, the Playwright npm/container pin, the TypeScript
+  variants, file size against the repo's shrink-only baseline, the handlers_/jobs_ filename policy, output escaping, the Playwright npm/container pin, the TypeScript
   strictness contract, Go package reachability, generated-type drift, release
   notes and the release Go toolchain — from the single canonical copy in MustardSeedNetworks/.github. Each product
   keeps only its own policy files (banned-vocabulary exclusions, the
@@ -15,7 +15,7 @@ inputs:
   checks:
     description: >-
       Space-separated checks to run, in order: banned-vocabulary,
-      component-variants, filename-policy, output-escaping, playwright-pin, tsconfig-flags,
+      component-variants, file-size, filename-policy, output-escaping, playwright-pin, tsconfig-flags,
       package-reachability, types-drift, release-notes (the pending-release
       gate), release-go.
       package-reachability, types-drift and release-go need Go (and
