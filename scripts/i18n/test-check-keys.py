@@ -139,6 +139,19 @@ class CheckKeysTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("settings.gone", result.stdout)
 
+    def test_key_a_package_reads_counts_as_a_reference(self) -> None:
+        """ui-shared's useTableLabels reads common:table.*; no allowlist needed."""
+        self.locale("common", {"table": {"selectAll": "Select all", "pageStatus": "p"}})
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 0, f"package keys reported unused:\n{result.stdout}")
+
+    def test_package_namespace_neighbour_is_still_unused(self) -> None:
+        """Only the keys the package reads are covered, not the whole prefix."""
+        self.locale("common", {"table": {"selectAll": "Select all", "stray": "x"}})
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("table.stray", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
