@@ -25,7 +25,7 @@ resolve() {
 	case "$1" in
 		banned-vocabulary | component-variants | output-escaping | playwright-pin | tsconfig-flags | release-notes)
 			command=(python3 "$HERE/check-$1.py") ;;
-		package-reachability | stale-tests | types-drift)
+		filename-policy | package-reachability | stale-tests | types-drift)
 			command=(bash "$HERE/check-$1.sh") ;;
 		release-go)
 			command=(bash "$HERE/assert-release-go.sh") ;;
