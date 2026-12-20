@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.9](https://github.com/MustardSeedNetworks/.github/compare/v1.19.8...v1.19.9) (2026-12-20)
+
+
+### Bug Fixes
+
+* **i18n:** count the keys ui-shared reads as used ([#447](https://github.com/MustardSeedNetworks/.github/issues/447)) ([9e0b9a5](https://github.com/MustardSeedNetworks/.github/commit/9e0b9a56627891d1b076448098014c4627fe4908))
+
 ## [1.19.8](https://github.com/MustardSeedNetworks/.github/compare/v1.19.7...v1.19.8) (2026-12-19)
 
 
