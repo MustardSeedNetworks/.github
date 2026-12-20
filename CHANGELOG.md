@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.11](https://github.com/MustardSeedNetworks/.github/compare/v1.19.10...v1.19.11) (2026-12-20)
+
+
+### Continuous Integration
+
+* stop per-PR cache saves in called workflows and warm main's caches ([#452](https://github.com/MustardSeedNetworks/.github/issues/452)) ([b451bd7](https://github.com/MustardSeedNetworks/.github/commit/b451bd7da01a173f9867e25c96d99c7af20d0993))
+
 ## [1.19.10](https://github.com/MustardSeedNetworks/.github/compare/v1.19.9...v1.19.10) (2026-12-20)
 
 
