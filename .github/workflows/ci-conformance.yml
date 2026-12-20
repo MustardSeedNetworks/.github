@@ -137,6 +137,10 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: ${{ inputs.repo-root }}/go.mod
+          # The cache saved a copy per pull request ref, dead once the PR
+          # merged, and never served a first run: main does not run this
+          # workflow, so there was no main cache to restore (G-58).
+          cache: false
 
       # Read the version out of the caller's own ci.yml rather than carrying a
       # copy here. A hardcoded version drifts: this workflow sat on v2.12.2

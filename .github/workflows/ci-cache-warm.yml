@@ -1,0 +1,144 @@
+# Fleet-shared main cache warmer (support plan G-59).
+#
+# The setup composites save caches on the default branch only, and pull
+# requests restore main's. But a push to main runs only CI Main Smoke, and
+# merge-queue runs sit on gh-readonly-queue refs whose caches no other ref can
+# read, so main's caches were saved only by whichever weekly scheduled run got
+# there first. A pull request after a go.sum or lockfile change restored
+# nothing, or an older key.
+#
+# This saves the keys pull requests restore, on main, the moment they change.
+# The keys are the composites' own (OS, cache-path tag, go.sum / lockfile
+# hash), so an exact hit means a save would store nothing; the build is then
+# skipped and the job costs a restore lookup. Callers trigger it on the files
+# those keys hash, so most pushes to main never start it.
+#
+# Not part of CI Main Smoke: release-please waits on that run's success, and a
+# warm job that failed or was cancelled must not cost a release.
+#
+# Each repo calls it from a thin wrapper:
+#
+#   on:
+#     push:
+#       branches: [main]
+#       paths: ['**/go.sum', 'ui/package-lock.json']
+#     workflow_dispatch:
+#   concurrency:
+#     group: ${{ github.workflow }}-${{ github.sha }}
+#     cancel-in-progress: false
+#   permissions: {}
+#   jobs:
+#     warm:
+#       permissions:
+#         contents: read
+#       uses: MustardSeedNetworks/.github/.github/workflows/ci-cache-warm.yml@<sha> # pin to a release (Renovate bumps it)
+#       with:
+#         apt-packages: libpcap-dev        # optional, what `go-command` needs to compile
+#         workspace-go-cache: true         # optional, also warm the workspace-path layout
+name: CI Cache Warm (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      apt-packages:
+        description: Space-separated apt packages `go-command` needs (cgo headers). Empty installs nothing.
+        type: string
+        required: false
+        default: ""
+      go-command:
+        description: >-
+          What fills the build cache. The default compiles every package and
+          test binary without running a test (`-exec true`), so a TestMain
+          that needs services never runs.
+        type: string
+        required: false
+        default: go build ./... && go test -count=1 -exec /bin/true ./...
+      workspace-go-cache:
+        description: >-
+          Also warm the layout that points GOCACHE and GOMODCACHE at
+          $GITHUB_WORKSPACE/.cache/go. The composite keys the two layouts
+          apart, so a job using it (seed's benchmarks) restores only its own.
+        type: boolean
+        required: false
+        default: false
+      ui-dir:
+        description: Directory holding package-lock.json. The npm job runs only when that file exists.
+        type: string
+        required: false
+        default: ui
+
+permissions: {}
+
+jobs:
+  go:
+    name: Go cache (${{ matrix.layout }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        layout: ${{ fromJSON(inputs.workspace-go-cache && '["default","workspace"]' || '["default"]') }}
+    env:
+      # Empty means Go's default path, which is the default layout.
+      GOCACHE: ${{ matrix.layout == 'workspace' && format('{0}/.cache/go/build', github.workspace) || '' }}
+      GOMODCACHE: ${{ matrix.layout == 'workspace' && format('{0}/.cache/go/pkg/mod', github.workspace) || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        id: go
+        uses: MustardSeedNetworks/.github/.github/actions/setup-go@cb4048a1d04b7807a35fa0c03f5d692d8ad255f4 # cb4048a
+
+      - name: Install build dependencies
+        if: steps.go.outputs.cache-hit != 'true' && inputs.apt-packages != ''
+        uses: MustardSeedNetworks/.github/.github/actions/apt-install@cb4048a1d04b7807a35fa0c03f5d692d8ad255f4 # cb4048a
+        with:
+          packages: ${{ inputs.apt-packages }}
+
+      # The composite's post-job step saves whatever this leaves in the cache.
+      - name: Compile
+        if: steps.go.outputs.cache-hit != 'true'
+        env:
+          GO_COMMAND: ${{ inputs.go-command }}
+        run: bash -euo pipefail -c "$GO_COMMAND"
+
+  npm:
+    name: npm cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check for a lockfile
+        id: lock
+        env:
+          UI_DIR: ${{ inputs.ui-dir }}
+        run: |
+          if [ -f "$UI_DIR/package-lock.json" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No $UI_DIR/package-lock.json: nothing to warm."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node.js
+        id: node
+        if: steps.lock.outputs.present == 'true'
+        uses: MustardSeedNetworks/.github/.github/actions/setup-node@cb4048a1d04b7807a35fa0c03f5d692d8ad255f4 # cb4048a
+        with:
+          working-directory: ${{ inputs.ui-dir }}
+
+      # ~/.npm is filled by the download, not by install scripts, so skipping
+      # them changes nothing that is cached and runs no package code.
+      - name: Fill the npm cache
+        if: steps.lock.outputs.present == 'true' && steps.node.outputs.cache-hit != 'true'
+        working-directory: ${{ inputs.ui-dir }}
+        run: npm ci --ignore-scripts --no-audit --no-fund

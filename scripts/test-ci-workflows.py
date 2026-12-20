@@ -82,6 +82,12 @@ NEW = {
         "extra-command",
         "timeout-minutes",
     },
+    "ci-cache-warm.yml": {
+        "apt-packages",
+        "go-command",
+        "workspace-go-cache",
+        "ui-dir",
+    },
     "ci-storybook.yml": {
         "enabled",
         "ui-dir",
@@ -234,6 +240,52 @@ class ReusableWorkflows(unittest.TestCase):
                     code,
                     f"{name}:{lineno} uses always()",
                 )
+
+    def test_called_workflows_never_save_a_cache_from_a_pull_request(self) -> None:
+        """Caches are per ref, so a PR's save dies when the PR merges.
+
+        license-check.yml's stock setup-go (cache: true) and setup-node
+        (cache: npm) left 43 such caches, 6.7 GB, in seed alone (G-58).
+        A called workflow either uses the fleet composites, which save on
+        the default branch only, or turns the stock action's cache off.
+        """
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            text = path.read_text()
+            if "workflow_call:" not in text:
+                continue
+            lines = text.splitlines()
+            for i, line in enumerate(lines):
+                m = re.search(r"uses: actions/setup-(go|node)@", line.split("#", 1)[0])
+                if not m:
+                    continue
+                indent = len(line) - len(line.lstrip(" -"))
+                block = []
+                for nxt in lines[i + 1:]:
+                    if nxt.strip() and len(nxt) - len(nxt.lstrip(" ")) <= indent - 2:
+                        break
+                    if nxt.lstrip().startswith("- "):
+                        break
+                    block.append(nxt.strip())
+                where = f"{path.name}:{i + 1}"
+                if m.group(1) == "go":
+                    self.assertIn("cache: false", block, f"{where}: stock setup-go caches on every ref")
+                else:
+                    self.assertIn("package-manager-cache: false", block, f"{where}: stock setup-node caches on every ref")
+                    self.assertFalse(
+                        any(b.startswith("cache:") and b not in ("cache: ''", 'cache: ""') for b in block),
+                        f"{where}: stock setup-node caches on every ref",
+                    )
+
+    def test_license_check_restores_without_saving(self) -> None:
+        text = (WORKFLOWS / "license-check.yml").read_text()
+        self.assertRegex(text, r"actions/setup-go@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+save: 'false'")
+        self.assertIn("MustardSeedNetworks/.github/.github/actions/setup-node@", text)
+
+    def test_cache_warm_skips_the_build_on_an_exact_hit(self) -> None:
+        text = (WORKFLOWS / "ci-cache-warm.yml").read_text()
+        self.assertIn("if: steps.go.outputs.cache-hit != 'true'", text)
+        self.assertIn("steps.node.outputs.cache-hit != 'true'", text)
+        self.assertNotIn("save: 'false'", text)
 
     def test_aggregator_condition_is_not_cancelled(self) -> None:
         text = (WORKFLOWS / "ci-complete.yml").read_text()
