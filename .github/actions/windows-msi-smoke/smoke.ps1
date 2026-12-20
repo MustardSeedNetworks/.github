@@ -61,6 +61,10 @@ function Assert-Installed($before) {
         throw "data directory ACL: protected=$($acl.AreAccessRulesProtected) owner=$owner grants=$($grants -join ',')"
     }
 
+    if ($env:UPDATE_TASK -and -not (Get-ScheduledTask -TaskName $env:UPDATE_TASK -ErrorAction SilentlyContinue)) {
+        throw "scheduled task '$env:UPDATE_TASK' was not registered"
+    }
+
     $added = @(Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $before.root -notcontains $_.Thumbprint })
     if ($added.Count -ne 1) { throw "expected the install to trust one certificate, it trusted $($added.Count)" }
     Write-Host "Trusted: $($added[0].Subject)"

@@ -30,6 +30,10 @@ inputs:
   port:
     description: 'The port the MSI was built with.'
     required: true
+  update-task-name:
+    description: 'The update-task-name the MSI was built with; empty if none.'
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -44,5 +48,6 @@ runs:
         DATA_DIR: ${{ inputs.data-dir-name }}
         SERVICE: ${{ inputs.service-name }}
         PORT: ${{ inputs.port }}
+        UPDATE_TASK: ${{ inputs.update-task-name }}
       run: |
         & (Join-Path $env:GITHUB_ACTION_PATH 'smoke.ps1')
