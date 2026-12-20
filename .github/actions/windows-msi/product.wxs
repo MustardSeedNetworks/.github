@@ -1,0 +1,158 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The fleet Windows installer (FR-F3). One source for every product: the
+  reusable windows-msi.yml workflow passes the product's policy as preprocessor
+  variables, and everything the MSI does beyond copying files is a verb of the
+  product's own CLI, so the product owns the logic and this file only orders it.
+
+  Variables (all required; windows-msi.yml validates them):
+    ProductName, Manufacturer, Version (x.y.z), UpgradeCode (a GUID that never
+    changes for the product), BinaryName, BinarySource, InstallDirName,
+    DataDirName, ServiceName, ServiceDisplayName, ServiceDescription, Port,
+    Npcap (yes|no), NpcapScript (path, used when Npcap=yes), NpcapVersion,
+    UpdateTaskName (empty: none), UpdateTaskArgs.
+
+  Public properties (msiexec PROPERTY=value; /qn takes the defaults):
+    TRUSTCERT=1   trust the service's certificate in LocalMachine\Root
+    FIREWALL=1    allow the HTTPS port inbound on Domain and Private networks
+    OPENSETUP=1   open the first-run page in the console user's browser
+                  (full UI only: a silent install never opens a browser)
+    PURGE=1       on uninstall, also delete the data directory (kept otherwise)
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="$(var.ProductName)" Manufacturer="$(var.Manufacturer)" Version="$(var.Version)"
+           UpgradeCode="$(var.UpgradeCode)" Scope="perMachine" Compressed="yes" InstallerVersion="500">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="TRUSTCERT" Value="1" Secure="yes" />
+    <Property Id="FIREWALL" Value="1" Secure="yes" />
+    <Property Id="OPENSETUP" Value="1" Secure="yes" />
+    <Property Id="PURGE" Secure="yes" />
+    <!-- NET_FW_PROFILE2_DOMAIN | NET_FW_PROFILE2_PRIVATE: never Public. -->
+    <Property Id="FWPROFILE" Value="3" />
+
+    <!-- Where the last install put the data directory, for PURGE. -->
+    <Property Id="PURGEDIR">
+      <RegistrySearch Id="DataDirSearch" Root="HKLM" Key="Software\$(var.Manufacturer)\$(var.ProductName)"
+                      Name="DataDir" Type="raw" Bitness="always64" />
+    </Property>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="$(var.InstallDirName)" />
+    </StandardDirectory>
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="DATADIR" Name="$(var.DataDirName)" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="$(var.ProductName)" Level="1">
+      <Component Id="Binary" Directory="INSTALLFOLDER">
+        <File Id="ProductExe" Name="$(var.BinaryName)" Source="$(var.BinarySource)" KeyPath="yes" />
+        <ServiceInstall Name="$(var.ServiceName)" DisplayName="$(var.ServiceDisplayName)"
+                        Description="$(var.ServiceDescription)" Arguments="service run" Type="ownProcess"
+                        Start="auto" ErrorControl="normal" Account="LocalSystem" Vital="yes">
+          <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
+                              ThirdFailureActionType="none" RestartServiceDelayInSeconds="10" ResetPeriodInDays="1" />
+        </ServiceInstall>
+        <ServiceControl Id="ServiceControl" Name="$(var.ServiceName)" Start="install" Stop="both"
+                        Remove="uninstall" Wait="yes" />
+        <Environment Id="Path" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set" System="yes" />
+      </Component>
+
+      <!-- SYSTEM and Administrators only, nothing inherited, Administrators
+           own: what securedir.Ensure requires of the directory the service
+           keeps its key, credentials and setup code in. -->
+      <Component Id="DataDir" Directory="DATADIR">
+        <CreateFolder>
+          <PermissionEx Sddl="O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
+        </CreateFolder>
+        <RegistryValue Root="HKLM" Key="Software\$(var.Manufacturer)\$(var.ProductName)" Name="DataDir"
+                       Value="[DATADIR]" Type="string" KeyPath="yes" />
+        <util:RemoveFolderEx Property="PURGEDIR" On="uninstall" Condition="PURGE = &quot;1&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      </Component>
+
+      <Component Id="Firewall" Directory="INSTALLFOLDER" Condition="FIREWALL = &quot;1&quot;">
+        <RegistryValue Root="HKLM" Key="Software\$(var.Manufacturer)\$(var.ProductName)" Name="Firewall"
+                       Value="1" Type="integer" KeyPath="yes" />
+        <fw:FirewallException Id="HttpsPort" Name="$(var.ProductName) web interface" Port="$(var.Port)"
+                              Protocol="tcp" Scope="any" Profile="[FWPROFILE]" />
+      </Component>
+
+<?if $(var.Npcap) = "yes" ?>
+      <Component Id="NpcapHelper" Directory="INSTALLFOLDER">
+        <File Id="NpcapScript" Name="install-npcap.ps1" Source="$(var.NpcapScript)" KeyPath="yes" />
+      </Component>
+<?endif?>
+    </Feature>
+
+<?if $(var.Npcap) = "yes" ?>
+    <Property Id="NPCAPDIR">
+      <RegistrySearch Id="NpcapSearch" Root="HKLM" Key="SOFTWARE\Npcap" Type="raw" Bitness="always64" />
+    </Property>
+<?endif?>
+
+    <!--
+      Deferred actions run elevated, as LocalSystem, between InstallInitialize
+      and InstallFinalize, through WixQuietExec (or WixSilentExec where the
+      output could hold the setup code). Each calls the installed product.
+      "Fresh or upgrade" is NOT REMOVE~="ALL"; "real uninstall" excludes the
+      removal of the old version a major upgrade performs.
+    -->
+    <SetProperty Id="SetupReset" Value="&quot;[#ProductExe]&quot; setup reset" Before="SetupReset" Sequence="execute" />
+    <CustomAction Id="SetupReset" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
+
+    <SetProperty Id="TrustCert" Value="&quot;[#ProductExe]&quot; install-ca --wait 60s" Before="TrustCert" Sequence="execute" />
+    <CustomAction Id="TrustCert" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
+
+    <SetProperty Id="UntrustCert" Value="&quot;[#ProductExe]&quot; install-ca --uninstall" Before="UntrustCert" Sequence="execute" />
+    <CustomAction Id="UntrustCert" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
+
+    <SetProperty Id="OpenSetup" Value="&quot;[#ProductExe]&quot; setup link --open --wait 60s" Before="OpenSetup" Sequence="execute" />
+    <CustomAction Id="OpenSetup" BinaryRef="Wix4UtilCA_X64" DllEntry="WixSilentExec" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
+
+<?if $(var.UpdateTaskName) != "" ?>
+    <SetProperty Id="AddUpdateTask" Sequence="execute" Before="AddUpdateTask"
+                 Value="&quot;[System64Folder]schtasks.exe&quot; /Create /F /TN &quot;$(var.UpdateTaskName)&quot; /SC DAILY /ST 03:00 /RU SYSTEM /RL HIGHEST /TR &quot;\&quot;[#ProductExe]\&quot; $(var.UpdateTaskArgs)&quot;" />
+    <CustomAction Id="AddUpdateTask" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="check" />
+    <SetProperty Id="RemoveUpdateTask" Sequence="execute" Before="RemoveUpdateTask"
+                 Value="&quot;[System64Folder]schtasks.exe&quot; /Delete /F /TN &quot;$(var.UpdateTaskName)&quot;" />
+    <CustomAction Id="RemoveUpdateTask" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
+<?endif?>
+
+<?if $(var.Npcap) = "yes" ?>
+    <!-- After InstallFinalize, as the operator in their session, so the
+         official installer's UI is on their desktop; it asks for elevation
+         itself. Full UI only: Npcap's free edition has no silent install, so a
+         silent install leaves it to the product's readiness report. -->
+    <CustomAction Id="LaunchNpcap" Directory="INSTALLFOLDER" Execute="immediate" Impersonate="yes" Return="asyncNoWait"
+                  ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;[#NpcapScript]&quot; -Version $(var.NpcapVersion)" />
+<?endif?>
+
+    <InstallExecuteSequence>
+      <Custom Action="SetupReset" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="UntrustCert" Before="RemoveFiles"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="TrustCert" After="StartServices"
+              Condition="TRUSTCERT = &quot;1&quot; AND NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="OpenSetup" After="TrustCert"
+              Condition="OPENSETUP = &quot;1&quot; AND UILevel &gt;= 5 AND NOT Installed AND NOT REMOVE~=&quot;ALL&quot;" />
+<?if $(var.UpdateTaskName) != "" ?>
+      <Custom Action="AddUpdateTask" After="InstallServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="RemoveUpdateTask" Before="RemoveFiles"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+<?endif?>
+<?if $(var.Npcap) = "yes" ?>
+      <Custom Action="LaunchNpcap" After="InstallFinalize"
+              Condition="NOT NPCAPDIR AND UILevel &gt;= 5 AND NOT REMOVE~=&quot;ALL&quot;" />
+<?endif?>
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

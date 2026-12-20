@@ -1,0 +1,208 @@
+name: 'Windows MSI'
+description: >-
+  Build a product's Windows installer from the fleet WiX source (FR-F3): the
+  service, the data directory's ACL, a Domain/Private firewall rule, the
+  certificate trusted in LocalMachine\Root, the first-run page opened in the
+  console user's browser, Npcap fetched from npcap.com when the product needs
+  it, and a clean uninstall that keeps data unless PURGE=1. Runs on a Windows
+  runner. Unsigned unless `sign` is 'true'.
+
+# WiX is pinned to v5: v6 and later require the Open Source Maintenance Fee
+# for revenue-generating use, an owner decision this action does not make.
+#
+# Every step beyond copying files calls the product's own CLI, which must ship:
+#   <binary> service run                    the Windows service entry point
+#   <binary> setup reset                    roots setupcode.CLI.Reset
+#   <binary> setup link --open --wait 60s   roots setupcode.CLI.Link
+#   <binary> install-ca --wait 60s          roots truststore.CLI
+#   <binary> install-ca --uninstall
+
+inputs:
+  product-name:
+    description: 'Product name as Windows shows it (Programs and Features, the firewall rule), e.g. NiAC.'
+    required: true
+  manufacturer:
+    description: 'Publisher shown in Programs and Features; also the registry key the MSI records the data directory under.'
+    required: false
+    default: 'Mustard Seed Networks'
+  version:
+    description: 'Product version. A pre-release or build suffix is dropped: MSI versions are x.y.z.'
+    required: true
+  upgrade-code:
+    description: 'The product''s UpgradeCode GUID. Fixed for the life of the product: a new one breaks upgrades.'
+    required: true
+  binary:
+    description: 'Path to the product''s Windows executable.'
+    required: true
+  binary-name:
+    description: 'File name the executable is installed as, e.g. niac.exe.'
+    required: true
+  install-dir-name:
+    description: 'Folder under Program Files.'
+    required: true
+  data-dir-name:
+    description: 'Folder under ProgramData the service keeps its data in (the product''s windowsDataDir).'
+    required: true
+  service-name:
+    description: 'Windows service name.'
+    required: true
+  service-display-name:
+    description: 'Windows service display name.'
+    required: true
+  service-description:
+    description: 'Windows service description.'
+    required: true
+  port:
+    description: 'The HTTPS port the firewall rule opens.'
+    required: true
+  npcap:
+    description: '''true'' for a product that captures packets: the MSI offers the official Npcap installer when Npcap is missing.'
+    required: false
+    default: 'false'
+  npcap-version:
+    description: 'The Npcap release fetched from npcap.com/dist.'
+    required: false
+    default: '1.90'
+  update-task-name:
+    description: 'Scheduled task the MSI registers (daily, as SYSTEM) and removes on uninstall. Empty: none.'
+    required: false
+    default: ''
+  update-task-args:
+    description: 'Arguments the update task passes the binary, e.g. "update --scheduled".'
+    required: false
+    default: ''
+  output:
+    description: 'Path of the MSI to write.'
+    required: true
+  sign:
+    description: '''true'' signs the MSI with signtool and fails without a certificate. ''false'' builds it unsigned and says so in the job summary.'
+    required: false
+    default: 'false'
+  signing-pfx-base64:
+    description: 'Base64 PFX of the code-signing certificate (pass a secret). Used when sign is true.'
+    required: false
+    default: ''
+  signing-password:
+    description: 'Password of the PFX (pass a secret). Used when sign is true.'
+    required: false
+    default: ''
+
+outputs:
+  msi:
+    description: 'Path of the MSI written.'
+    value: ${{ inputs.output }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install WiX
+      shell: pwsh
+      env:
+        WIX_VERSION: '5.0.2'
+      run: |
+        $ErrorActionPreference = 'Stop'
+        dotnet tool install --global wix --version $env:WIX_VERSION
+        if ($LASTEXITCODE -ne 0) { throw "dotnet tool install wix failed ($LASTEXITCODE)" }
+        foreach ($ext in 'WixToolset.Util.wixext', 'WixToolset.Firewall.wixext') {
+          wix extension add --global "$ext/$env:WIX_VERSION"
+          if ($LASTEXITCODE -ne 0) { throw "wix extension add $ext failed ($LASTEXITCODE)" }
+        }
+
+    - name: Build the MSI
+      shell: pwsh
+      env:
+        PRODUCT: ${{ inputs.product-name }}
+        MANUFACTURER: ${{ inputs.manufacturer }}
+        VERSION: ${{ inputs.version }}
+        UPGRADE_CODE: ${{ inputs.upgrade-code }}
+        BINARY: ${{ inputs.binary }}
+        BINARY_NAME: ${{ inputs.binary-name }}
+        INSTALL_DIR: ${{ inputs.install-dir-name }}
+        DATA_DIR: ${{ inputs.data-dir-name }}
+        SERVICE: ${{ inputs.service-name }}
+        SERVICE_DISPLAY: ${{ inputs.service-display-name }}
+        SERVICE_DESCRIPTION: ${{ inputs.service-description }}
+        PORT: ${{ inputs.port }}
+        NPCAP: ${{ inputs.npcap }}
+        NPCAP_VERSION: ${{ inputs.npcap-version }}
+        UPDATE_TASK: ${{ inputs.update-task-name }}
+        UPDATE_ARGS: ${{ inputs.update-task-args }}
+        OUTPUT: ${{ inputs.output }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        if ($env:VERSION -notmatch '^v?(\d{1,3})\.(\d{1,3})\.(\d{1,5})([-+].*)?$') {
+          throw "version '$env:VERSION' is not x.y.z"
+        }
+        $version = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+        if ($env:UPGRADE_CODE -notmatch '^\{?[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}\}?$') {
+          throw "upgrade-code '$env:UPGRADE_CODE' is not a GUID"
+        }
+        if ($env:PORT -notmatch '^\d{1,5}$' -or [int]$env:PORT -lt 1 -or [int]$env:PORT -gt 65535) {
+          throw "port '$env:PORT' is out of range"
+        }
+        if ($env:NPCAP -notin 'true', 'false') { throw "npcap must be 'true' or 'false'" }
+        if ($env:NPCAP_VERSION -notmatch '^\d+\.\d+$') { throw "npcap-version '$env:NPCAP_VERSION' is not x.y" }
+        foreach ($name in 'BINARY_NAME', 'INSTALL_DIR', 'DATA_DIR', 'SERVICE') {
+          $value = [Environment]::GetEnvironmentVariable($name)
+          if ($value -notmatch '^[A-Za-z0-9][A-Za-z0-9 ._-]*$') { throw "$name '$value' is not a plain name" }
+        }
+        if (-not (Test-Path -LiteralPath $env:BINARY -PathType Leaf)) { throw "binary '$env:BINARY' not found" }
+
+        $arguments = @(
+          'build', (Join-Path $env:GITHUB_ACTION_PATH 'product.wxs'), '-arch', 'x64',
+          '-ext', 'WixToolset.Util.wixext', '-ext', 'WixToolset.Firewall.wixext',
+          '-d', "ProductName=$env:PRODUCT",
+          '-d', "Manufacturer=$env:MANUFACTURER",
+          '-d', "Version=$version",
+          '-d', "UpgradeCode=$env:UPGRADE_CODE",
+          '-d', "BinaryName=$env:BINARY_NAME",
+          '-d', "BinarySource=$((Resolve-Path -LiteralPath $env:BINARY).Path)",
+          '-d', "InstallDirName=$env:INSTALL_DIR",
+          '-d', "DataDirName=$env:DATA_DIR",
+          '-d', "ServiceName=$env:SERVICE",
+          '-d', "ServiceDisplayName=$env:SERVICE_DISPLAY",
+          '-d', "ServiceDescription=$env:SERVICE_DESCRIPTION",
+          '-d', "Port=$env:PORT",
+          '-d', "Npcap=$(if ($env:NPCAP -eq 'true') { 'yes' } else { 'no' })",
+          '-d', "NpcapScript=$(Join-Path $env:GITHUB_ACTION_PATH 'install-npcap.ps1')",
+          '-d', "NpcapVersion=$env:NPCAP_VERSION",
+          '-d', "UpdateTaskName=$env:UPDATE_TASK",
+          '-d', "UpdateTaskArgs=$env:UPDATE_ARGS",
+          '-o', $env:OUTPUT
+        )
+        & wix @arguments
+        if ($LASTEXITCODE -ne 0) { throw "wix build failed ($LASTEXITCODE)" }
+
+    - name: Sign the MSI
+      if: ${{ inputs.sign == 'true' }}
+      shell: pwsh
+      env:
+        PFX: ${{ inputs.signing-pfx-base64 }}
+        PFX_PASSWORD: ${{ inputs.signing-password }}
+        OUTPUT: ${{ inputs.output }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        if (-not $env:PFX -or -not $env:PFX_PASSWORD) {
+          throw "sign is 'true' but signing-pfx-base64 or signing-password is empty"
+        }
+        $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+          Sort-Object FullName -Descending | Select-Object -First 1
+        if ($null -eq $signtool) { throw "signtool.exe not found" }
+        $pfx = Join-Path $env:RUNNER_TEMP ([Guid]::NewGuid().ToString('N') + '.pfx')
+        try {
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX))
+          & $signtool.FullName sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com `
+            /f $pfx /p $env:PFX_PASSWORD $env:OUTPUT
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed ($LASTEXITCODE)" }
+        } finally {
+          Remove-Item -LiteralPath $pfx -Force -ErrorAction SilentlyContinue
+        }
+
+    - name: Note an unsigned build
+      if: ${{ inputs.sign != 'true' }}
+      shell: pwsh
+      env:
+        OUTPUT: ${{ inputs.output }}
+      run: |
+        "::warning::$env:OUTPUT is UNSIGNED (sign: false). Windows SmartScreen warns on it."
+        "**$env:OUTPUT is unsigned.** Set ``sign: 'true'`` with the code-signing secrets to sign it." >> $env:GITHUB_STEP_SUMMARY
