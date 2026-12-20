@@ -246,6 +246,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.14.0"
+          # setup-node caches on its own whenever the caller's package.json
+          # names a packageManager, and that save is per pull request ref.
+          package-manager-cache: false
 
       # The two commands go through the environment rather than into the script
       # text: a `${{ }}` expansion inside a `run:` block is expanded before the

@@ -1,8 +1,15 @@
 # Fleet-shared reusable license-compliance gate for seed / stem / niac and the
 # Go-only modules (roots). The npm half runs only when the caller has a
 # ui/package-lock.json: a repo with no UI lockfile has no npm production
-# dependencies to scan, and setup-node's npm cache errors when the lockfile it
-# is pointed at does not exist.
+# dependencies to scan.
+#
+# Go and Node come from the fleet's setup composites, so this job restores
+# main's caches and never saves one of its own. The stock actions saved a
+# cache per pull request ref, dead once the PR merged: 43 such caches (6.7 GB)
+# in seed alone, evicting main's (support plan G-58). Go passes `save: false`
+# even on main: this job compiles one tool, and the first save for a go.sum
+# fixes what every CI job restores until go.sum changes. Node comes from the
+# caller's .nvmrc and npm from ui/package.json's packageManager.
 # Each repo calls it from a thin .github/workflows/license-check.yml wrapper:
 #
 #   jobs:
@@ -26,11 +33,6 @@ on:
         type: string
         required: false
         default: ""
-      node_version:
-        description: "Node.js version for the npm license scan."
-        type: string
-        required: false
-        default: "26.15.0"
 
 permissions:
   contents: read
@@ -45,18 +47,13 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: MustardSeedNetworks/.github/.github/actions/setup-go@cb4048a1d04b7807a35fa0c03f5d692d8ad255f4 # cb4048a
         with:
-          go-version-file: go.mod
-          cache: true
+          save: 'false'
 
       - name: Set up Node.js
         if: hashFiles('ui/package-lock.json') != ''
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: ${{ inputs.node_version }}
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
+        uses: MustardSeedNetworks/.github/.github/actions/setup-node@cb4048a1d04b7807a35fa0c03f5d692d8ad255f4 # cb4048a
 
       # Pinned, not @latest: this gate runs in every product repo's CI, so a
       # go-licenses release that classifies a licence differently would change
