@@ -86,6 +86,14 @@ function Set-StaleRuntimeDirs {
     }
 }
 
+# The ACEs of a descriptor's DACL, sorted. Windows stores a DACL in its own
+# order, not the order of the SDDL that set it (the Trellis run directory came
+# back with the inherit-only ACE first), and among allow ACEs the order changes
+# nothing, so the check compares which ACEs are there.
+function Get-AceSet([Security.AccessControl.RawSecurityDescriptor]$descriptor) {
+    ([regex]::Matches($descriptor.GetSddlForm('Access'), '\([^)]*\)') | ForEach-Object Value | Sort-Object) -join ''
+}
+
 function Assert-RuntimeDirs {
     foreach ($name in $runtimeDirs.Keys) {
         $dir = Join-Path $dataDir $name
@@ -93,7 +101,7 @@ function Assert-RuntimeDirs {
         $have = [Security.AccessControl.RawSecurityDescriptor]::new((Get-Acl -LiteralPath $dir).Sddl)
         $protected = [Security.AccessControl.ControlFlags]::DiscretionaryAclProtected
         if ($have.Owner -ne $want.Owner -or -not ($have.ControlFlags -band $protected) -or
-            $have.GetSddlForm('Access') -ne $want.GetSddlForm('Access')) {
+            (Get-AceSet $have) -ne (Get-AceSet $want)) {
             throw "runtime directory $name has $($have.GetSddlForm('Owner, Access')); want $($want.GetSddlForm('Owner, Access'))"
         }
         foreach ($stale in 'stale.txt', 'stale.sock') {
