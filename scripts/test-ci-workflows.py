@@ -137,6 +137,21 @@ NEW = {
         "timeout-minutes",
     },
     "ci-complete.yml": {"results"},
+    "ui-visual.yml": {
+        "ui-dir",
+        "node-version-file",
+        "npm-version",
+        "install-command",
+        "playwright-image",
+        "playwright-container-options",
+        "build-command",
+        "test-command",
+        "update-snapshots",
+        "update-command",
+        "snapshot-dir",
+        "report-dir",
+        "timeout-minutes",
+    },
 }
 
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -377,6 +392,23 @@ class ReusableWorkflows(unittest.TestCase):
                         window,
                         f"{rel}:{index + 1} swallows upload failures",
                     )
+
+
+class UiVisualCost(unittest.TestCase):
+    """The visual gate costs a queued PR one job and a pull request nothing (UI-C-GATE-2)."""
+
+    def test_runs_only_in_the_merge_queue_or_on_dispatch(self) -> None:
+        text = (WORKFLOWS / "ui-visual.yml").read_text()
+        self.assertIn(
+            "if: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' }}",
+            text,
+        )
+
+    def test_baselines_are_written_only_on_dispatch(self) -> None:
+        text = (WORKFLOWS / "ui-visual.yml").read_text()
+        update = "inputs.update-snapshots && github.event_name == 'workflow_dispatch'"
+        self.assertEqual(text.count(f"if: ${{{{ {update} }}}}"), 2)
+        self.assertIn(f"if: ${{{{ !({update}) }}}}", text)
 
 
 class PhoneWidthArtifact(unittest.TestCase):
