@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.22.0](https://github.com/MustardSeedNetworks/.github/compare/v1.21.0...v1.22.0) (2026-12-21)
+
+
+### Features
+
+* reusable gitleaks workflow that scans only the commits under test ([#462](https://github.com/MustardSeedNetworks/.github/issues/462)) ([d108b97](https://github.com/MustardSeedNetworks/.github/commit/d108b971311437ae8ee1119ece17a03acbcb2cdf))
+
 ## [1.21.0](https://github.com/MustardSeedNetworks/.github/compare/v1.20.0...v1.21.0) (2026-12-20)
 
 
