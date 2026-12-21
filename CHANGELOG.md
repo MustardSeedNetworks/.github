@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.25.0](https://github.com/MustardSeedNetworks/.github/compare/v1.24.0...v1.25.0) (2026-12-21)
+
+
+### Features
+
+* **ui-visual:** add a merge-queue UI control-scale and screenshot gate (UI-C-GATE-2) ([#477](https://github.com/MustardSeedNetworks/.github/issues/477)) ([12981b6](https://github.com/MustardSeedNetworks/.github/commit/12981b669caef29cc78669534ef4005d32903e63))
+
 ## [1.24.0](https://github.com/MustardSeedNetworks/.github/compare/v1.23.2...v1.24.0) (2026-12-21)
 
 
