@@ -236,6 +236,20 @@ runs:
           fi
         }
 
+        # The runner image ships a packages.microsoft.com source whose Ubuntu
+        # 26.04 suite answers 403, which fails every apt-get update. Nothing
+        # the fleet installs comes from it, so it is moved out of apt's view.
+        drop_microsoft_sources() {
+          for f in /etc/apt/sources.list.d/*; do
+            [ -f "$f" ] || continue
+            grep -q 'packages\.microsoft\.com' "$f" || continue
+            $SUDO mkdir -p /etc/apt/sources.list.d.unused
+            $SUDO mv "$f" /etc/apt/sources.list.d.unused/
+            echo "apt: set aside $f (packages.microsoft.com is not used)"
+          done
+        }
+        drop_microsoft_sources
+
         recommends=""
         if [ "$NO_RECOMMENDS" = "true" ]; then
           recommends="--no-install-recommends"
