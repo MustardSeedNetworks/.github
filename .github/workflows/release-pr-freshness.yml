@@ -1,0 +1,170 @@
+# Fleet-shared stop for a stale release PR in the merge queue (support plan G-69).
+#
+# release-please builds its release PR from the main commit it ran on: the
+# version bump and the CHANGELOG cover the commits up to that point and no
+# further. It refreshes the PR only when CI on main finishes after the next
+# merge. A release PR that enters the merge queue before that refresh merges
+# with a changelog that is already behind. roots v0.65.3 did exactly that:
+# #573 (fix) and #583 (feat, F-96) sat ahead of release PR #581 in one queue
+# batch, so the tag shipped F-96 while CHANGELOG.md omitted it and the bump
+# was a patch, not a minor.
+#
+# This runs on merge_group only, where the queue order is visible. For a
+# release-please PR it compares the main commit the release branch was cut
+# from (the parent of its head) with the merge group's head commit. Any
+# commit between them other than the release itself, whose conventional type
+# release-please would put in a changelog section, makes the release stale:
+# the job fails, the queue ejects the PR, and its auto-merge is disabled so it
+# does not re-enter with the same stale head. The next release-please run
+# (after CI on main) refreshes the branch and re-arms auto-merge, so the
+# release ships with that commit in its changelog. A commit release-please
+# ignores (non-conventional, or a hidden section) does not block it, because
+# release-please would not refresh the PR for it and the release would wait
+# forever.
+#
+# Every other PR is skipped at the first API call. On pull_request the job is
+# skipped outright; CI Complete accepts skipped.
+#
+# Call it from ci.yml and list it in ci-complete's needs:
+#
+#   release-pr-freshness:
+#     permissions:
+#       contents: read
+#       pull-requests: read
+#     uses: MustardSeedNetworks/.github/.github/workflows/release-pr-freshness.yml@<sha> # vX.Y.Z
+#     secrets:
+#       APP_CLIENT_ID: ${{ secrets.APP_CLIENT_ID }}
+#       APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+name: Release PR Freshness (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      config-file:
+        description: "Path of the release-please config, for its changelog sections."
+        type: string
+        default: ".github/release-please-config.json"
+      release-branch:
+        description: "Head branch of the release-please PR."
+        type: string
+        default: "release-please--branches--main"
+    secrets:
+      APP_CLIENT_ID:
+        required: true
+      APP_PRIVATE_KEY:
+        required: true
+
+permissions: {}
+
+jobs:
+  release-pr-freshness:
+    name: Release PR Freshness
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Reads the PR, the compare range and the config; the disarm runs as the App.
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Fail a release PR built from an older main
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          GROUP_HEAD: ${{ github.event.merge_group.head_sha }}
+          CONFIG_FILE: ${{ inputs.config-file }}
+          RELEASE_BRANCH: ${{ inputs.release-branch }}
+        run: |
+          set -euo pipefail
+
+          # refs/heads/gh-readonly-queue/main/pr-581-<sha>
+          PR=${HEAD_REF##*/pr-}
+          PR=${PR%%-*}
+          case $PR in
+            ''|*[!0-9]*) echo "no PR number in '$HEAD_REF'; nothing to check"; exit 0 ;;
+          esac
+          export PR
+
+          gh api "repos/${REPO}/pulls/${PR}" > pr.json
+          if [ "$(jq -r .head.ref pr.json)" != "$RELEASE_BRANCH" ]; then
+            echo "#${PR} is not a release PR"
+            exit 0
+          fi
+          echo "node_id=$(jq -r .node_id pr.json)" >> "$GITHUB_OUTPUT"
+
+          base=$(gh api "repos/${REPO}/commits/$(jq -r .head.sha pr.json)" --jq '.parents[0].sha')
+          gh api "repos/${REPO}/compare/${base}...${GROUP_HEAD}" > compare.json
+          gh api "repos/${REPO}/contents/${CONFIG_FILE}?ref=${GROUP_HEAD}" --jq .content \
+            | base64 -d > config.json
+          export BASE=$base
+
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+
+          # release-please's defaults when the config names no sections.
+          DEFAULT_TYPES = {"feat", "fix", "perf", "revert"}
+          HEADER = re.compile(r"^(?P<type>[A-Za-z]+)(?:\([^)]*\))?(?P<bang>!)?: ")
+
+          pr = os.environ["PR"]
+          with open("compare.json") as fh:
+              compare = json.load(fh)
+          with open("config.json") as fh:
+              config = json.load(fh)
+
+          sections = config.get("changelog-sections")
+          visible = ({s["type"] for s in sections if not s.get("hidden")}
+                     if sections else DEFAULT_TYPES)
+
+          if compare["status"] not in ("ahead", "identical"):
+              print(f"::error::Release PR #{pr} was cut from {os.environ['BASE'][:9]}, "
+                    f"which is not an ancestor of the merge group ({compare['status']}).")
+              sys.exit(1)
+
+          missed = []
+          for commit in compare["commits"]:
+              message = commit["commit"]["message"]
+              subject = message.splitlines()[0]
+              if subject.endswith(f"(#{pr})"):
+                  continue
+              match = HEADER.match(subject)
+              if match and (match["type"] in visible or match["bang"]
+                            or "BREAKING CHANGE" in message):
+                  missed.append(f"{commit['sha'][:9]} {subject}")
+
+          if not missed:
+              print(f"Release PR #{pr} covers every releasable commit in the merge group.")
+              sys.exit(0)
+
+          print(f"::error::Release PR #{pr} was cut from {os.environ['BASE'][:9]} and its "
+                f"changelog misses {len(missed)} commit(s) ahead of it in the merge group. "
+                "release-please refreshes it after CI on main and re-arms auto-merge.")
+          for line in missed:
+              print(f"  {line}")
+          sys.exit(1)
+          PY
+
+      - name: Mint GitHub App token
+        id: app-token
+        if: failure() && steps.check.outputs.node_id != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.APP_CLIENT_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-pull-requests: write
+
+      # Without this the armed PR re-enters the queue with the same stale head
+      # until release-please refreshes it, and merge-queue-ejection's limit
+      # stops it. release-please re-arms it after the refresh. As the App: the
+      # job's GITHUB_TOKEN is refused auto-merge mutations.
+      - name: Disable auto-merge until release-please refreshes the PR
+        if: failure() && steps.app-token.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          PR_ID: ${{ steps.check.outputs.node_id }}
+          QUERY: 'mutation($id: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $id}) { clientMutationId } }'
+        run: gh api graphql -F id="$PR_ID" -f query="$QUERY"
