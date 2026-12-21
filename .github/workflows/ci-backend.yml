@@ -88,10 +88,12 @@ on:
         required: false
         default: false
       golangci-lint-version:
-        description: golangci-lint version passed to golangci-lint-action.
+        description: >-
+          golangci-lint version passed to golangci-lint-action. Required: the
+          caller's ci.yml line is the repo's one pin, which Renovate bumps and
+          the repo's Makefile reads. A default here was a second pin that drifted.
         type: string
-        required: false
-        default: v2.15.0
+        required: true
       golangci-lint-args:
         description: Extra arguments for the Linux golangci-lint run.
         type: string
