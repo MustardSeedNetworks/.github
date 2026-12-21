@@ -1,0 +1,191 @@
+# Fleet-shared UI visual gate (UI-C-GATE-2, fleet UI consistency 2026-12-21).
+#
+# Builds the product's Storybook and runs the product's own Playwright spec
+# over it: ui-shared's e2e/controlScale checks on every story, and
+# toHaveScreenshot on a handful of key page stories at desktop and 390 px.
+# The spec, its story list and its ceilings live in the product; this file
+# only fixes where and when it runs.
+#
+# It runs in the merge queue and on workflow_dispatch, never on a pull
+# request: one job of about 2-3 minutes per queued PR, nothing on PR CI. A
+# caller that wires it under pull_request gets a skipped job.
+#
+# Screenshot baselines come only from this job's pinned Playwright image, so
+# a Mac never writes one: dispatch the caller's workflow with
+# update-snapshots: true and commit the snapshot artifact it uploads.
+#
+#   ui-visual:
+#     permissions:
+#       contents: read
+#     uses: MustardSeedNetworks/.github/.github/workflows/ui-visual.yml@<sha> # vX.Y.Z
+#     with:
+#       playwright-image: <the same value the e2e job passes>
+#       update-snapshots: ${{ github.event_name == 'workflow_dispatch' && inputs.update-snapshots }}
+#
+# and add `ui-visual` to ci-complete's `needs:` so it can block a merge.
+name: UI Visual (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      ui-dir:
+        description: Directory the UI commands run in.
+        type: string
+        required: false
+        default: ui
+      node-version-file:
+        description: File setup-node reads the Node version from.
+        type: string
+        required: false
+        default: .nvmrc
+      npm-version:
+        description: npm installed globally after setup-node. The fleet pin.
+        type: string
+        required: false
+        default: "12.2.3"
+      install-command:
+        description: Dependency install. Runs in ui-dir.
+        type: string
+        required: false
+        default: npm ci
+      playwright-image:
+        description: >-
+          Playwright container image, tag and digest: the same value the
+          caller passes ci-e2e. Must match the @playwright/test the repo
+          installs; the job checks it before any test runs.
+        type: string
+        required: true
+      playwright-container-options:
+        description: Options passed to the job container. `--ipc=host` keeps Chromium from exhausting /dev/shm.
+        type: string
+        required: false
+        default: --ipc=host
+      build-command:
+        description: Builds the static Storybook the spec serves.
+        type: string
+        required: false
+        default: npm run build-storybook -- --quiet
+      test-command:
+        description: The control-scale and screenshot spec.
+        type: string
+        required: false
+        default: npm run test:ui-visual
+      update-snapshots:
+        description: >-
+          Rewrite the screenshot baselines instead of comparing against them,
+          and upload them as the ui-visual-snapshots artifact. Honoured only
+          on workflow_dispatch.
+        type: boolean
+        required: false
+        default: false
+      update-command:
+        description: The spec in baseline-writing mode.
+        type: string
+        required: false
+        default: npm run test:ui-visual -- --update-snapshots
+      snapshot-dir:
+        description: Screenshot baselines, relative to ui-dir.
+        type: string
+        required: false
+        default: e2e/__screenshots__
+      report-dir:
+        description: Playwright output (diffs, traces), relative to ui-dir. Uploaded when the spec fails.
+        type: string
+        required: false
+        default: test-results
+      timeout-minutes:
+        description: Job timeout.
+        type: number
+        required: false
+        default: 15
+
+permissions: {}
+
+jobs:
+  ui-visual:
+    name: UI control scale and screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    if: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' }}
+    container:
+      image: ${{ inputs.playwright-image }} # zizmor: ignore[unpinned-images] callers pass a tag and digest; required input
+      options: ${{ inputs.playwright-container-options }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.ui-dir }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ${{ inputs.node-version-file }}
+          package-manager-cache: false
+
+      - name: Install npm
+        env:
+          NPM_VERSION: ${{ inputs.npm-version }}
+        run: npm install -g "npm@${NPM_VERSION}"
+
+      - name: Install dependencies
+        env:
+          INSTALL_COMMAND: ${{ inputs.install-command }}
+        run: sh -euc "$INSTALL_COMMAND"
+
+      - name: Assert Playwright matches the container image
+        env:
+          PLAYWRIGHT_IMAGE: ${{ inputs.playwright-image }}
+        run: |
+          set -euo pipefail
+          want=$(printf '%s\n' "$PLAYWRIGHT_IMAGE" | sed -nE 's|.*playwright:v([0-9]+\.[0-9]+\.[0-9]+).*|\1|p' | head -1)
+          if [ -z "$want" ]; then
+            echo "::error::playwright-image has no vX.Y.Z tag: ${PLAYWRIGHT_IMAGE}"
+            exit 1
+          fi
+          got=$(npx playwright --version | awk '{print $NF}')
+          if [ "$got" != "$want" ]; then
+            echo "::error::Playwright ${got} does not match the container image (${want}) — bump playwright-image together with @playwright/test"
+            exit 1
+          fi
+          echo "Playwright ${got} matches the image"
+
+      - name: Build Storybook
+        env:
+          BUILD_COMMAND: ${{ inputs.build-command }}
+          STORYBOOK_DISABLE_TELEMETRY: "1"
+        run: sh -euc "$BUILD_COMMAND"
+
+      - name: Check control scale and screenshots
+        if: ${{ !(inputs.update-snapshots && github.event_name == 'workflow_dispatch') }}
+        env:
+          TEST_COMMAND: ${{ inputs.test-command }}
+        run: sh -euc "$TEST_COMMAND"
+
+      - name: Upload the failure report
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-visual-report
+          path: ${{ inputs.ui-dir }}/${{ inputs.report-dir }}
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Write screenshot baselines
+        if: ${{ inputs.update-snapshots && github.event_name == 'workflow_dispatch' }}
+        env:
+          UPDATE_COMMAND: ${{ inputs.update-command }}
+        run: sh -euc "$UPDATE_COMMAND"
+
+      - name: Upload screenshot baselines
+        if: ${{ inputs.update-snapshots && github.event_name == 'workflow_dispatch' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-visual-snapshots
+          path: ${{ inputs.ui-dir }}/${{ inputs.snapshot-dir }}
+          retention-days: 7
+          if-no-files-found: error
