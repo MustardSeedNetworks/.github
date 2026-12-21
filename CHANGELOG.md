@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.23.2](https://github.com/MustardSeedNetworks/.github/compare/v1.23.1...v1.23.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **apt-install:** set aside the packages.microsoft.com source before apt runs ([#473](https://github.com/MustardSeedNetworks/.github/issues/473)) ([e37e835](https://github.com/MustardSeedNetworks/.github/commit/e37e83534b559ab9b225adb89868c866c8d541dc))
+
 ## [1.23.1](https://github.com/MustardSeedNetworks/.github/compare/v1.23.0...v1.23.1) (2026-12-21)
 
 
