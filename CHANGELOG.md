@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.22.1](https://github.com/MustardSeedNetworks/.github/compare/v1.22.0...v1.22.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **release:** fail a release PR in the merge queue whose changelog is behind (G-69) ([#465](https://github.com/MustardSeedNetworks/.github/issues/465)) ([d68c4da](https://github.com/MustardSeedNetworks/.github/commit/d68c4dae40d864b92c487310dcdd9f7efd16f95f))
+
 ## [1.22.0](https://github.com/MustardSeedNetworks/.github/compare/v1.21.0...v1.22.0) (2026-12-21)
 
 
