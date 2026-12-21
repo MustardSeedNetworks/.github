@@ -10,8 +10,9 @@ description: >-
   across every uninstall and reinstall, which must still need no reboot; with
   runtime directories it checks their ACL, plants a stale file, a stale
   socket and a wrong-ACL directory before the reinstall, checks the reinstall
-  fixes the ACL, clears the file and starts the service beside the socket, and
-  checks every uninstall removes the directories.
+  fixes the ACL, clears the file and starts the service beside the socket. The
+  first uninstall must remove the directories; the purge after the planted
+  crash must leave only the socket and the directories above it.
 
 inputs:
   msi:

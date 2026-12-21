@@ -45,7 +45,7 @@ function Compare-HostState($before, $after, [string]$when) {
     Write-Host "$when, trust store, firewall, services, tasks, PATH and Run values match the pre-install state."
 }
 
-function Assert-Removed([string]$when) {
+function Assert-Removed([string]$when, [switch]$KeepRuntimeDirs) {
     foreach ($name in $helpers) {
         if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($name)) -ErrorAction SilentlyContinue) {
             throw "$when, $name is still running"
@@ -55,6 +55,7 @@ function Assert-Removed([string]$when) {
         $left = @(Get-ChildItem -LiteralPath $installDir -Recurse -Force | ForEach-Object FullName)
         throw "$when, $installDir is still there: $($left -join ', ')"
     }
+    if ($KeepRuntimeDirs) { return }
     foreach ($name in $runtimeDirs.Keys) {
         if (Test-Path -LiteralPath (Join-Path $dataDir $name)) { throw "$when, runtime directory $name is still there" }
     }
@@ -216,12 +217,28 @@ if ($helpers.Count) {
     Invoke-Msi @('/fa', "`"$msi`"") (Join-Path $logs 'repair.log')
     Assert-Installed $before
 }
-# Windows Installer cannot delete the planted socket, and the product only
-# replaces its own, so the test takes back what it planted.
-foreach ($name in $runtimeDirs.Keys) { Remove-Item -LiteralPath (Join-Path $dataDir $name 'stale.sock') -Force }
 Start-Helpers
 Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log')
 Compare-HostState $before (Get-HostState) 'After a purge'
-Assert-Removed 'After a purge'
-if (Test-Path -LiteralPath $dataDir) { throw "PURGE=1 left $dataDir behind" }
-Write-Host "PURGE=1 removed $dataDir."
+# The planted socket stands for one a crashed service leaves. Windows Installer
+# cannot delete a socket, so a purge after a crash leaves exactly that file and
+# the directories above it, which the product's uninstall docs tell the
+# operator to delete. Anything else left is a defect.
+if ($runtimeDirs.Count) {
+    Assert-Removed 'After a purge' -KeepRuntimeDirs
+    $want = @($dataDir) + @($runtimeDirs.Keys | ForEach-Object {
+        $dir = Join-Path $dataDir $_
+        $dir
+        Join-Path $dir 'stale.sock'
+    }) | Sort-Object
+    $left = @(Get-Item -LiteralPath $dataDir -Force) + @(Get-ChildItem -LiteralPath $dataDir -Recurse -Force) |
+        ForEach-Object FullName | Sort-Object
+    if (Compare-Object $want $left) {
+        throw "after a crash, PURGE=1 must leave only each runtime directory's stale socket; left: $($left -join ', ')"
+    }
+    Write-Host "PURGE=1 left only the crashed service's socket: $(@($left | Where-Object { $_ -like '*.sock' }) -join ', ')."
+} else {
+    Assert-Removed 'After a purge'
+    if (Test-Path -LiteralPath $dataDir) { throw "PURGE=1 left $dataDir behind" }
+    Write-Host "PURGE=1 removed $dataDir."
+}
