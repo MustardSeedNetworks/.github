@@ -4,8 +4,9 @@ description: >-
   service, the data directory's ACL, a Domain/Private firewall rule, the
   certificate trusted in LocalMachine\Root, the first-run page opened in the
   console user's browser, Npcap fetched from npcap.com when the product needs
-  it, and a clean uninstall that keeps data unless PURGE=1. Runs on a Windows
-  runner. Unsigned unless `sign` is 'true'.
+  it, optional helper binaries, a per-user sign-in Run value and runtime
+  directories with their own ACL, and a clean uninstall that keeps data unless
+  PURGE=1. Runs on a Windows runner. Unsigned unless `sign` is 'true'.
 
 # WiX is pinned to v5: v6 and later require the Open Source Maintenance Fee
 # for revenue-generating use, an owner decision this action does not make.
@@ -71,6 +72,40 @@ inputs:
     description: 'Arguments the update task passes the binary, e.g. "update --scheduled".'
     required: false
     default: ''
+  extra-binaries:
+    description: >-
+      Helper executables installed beside the binary, one `path=name` per line,
+      e.g. `dist/trellis-scanhelper.exe=trellis-scanhelper.exe`. Every user's
+      running copy is stopped before files are replaced or removed (install,
+      upgrade, repair, uninstall), so a helper never forces a reboot.
+    required: false
+    default: ''
+  run-key-name:
+    description: >-
+      Value name under HKLM\Software\Microsoft\Windows\CurrentVersion\Run that
+      starts `run-key-target` in every user's session at sign-in. A full-UI
+      install also starts it once, unelevated, for the operator; a silent install
+      leaves that to the next sign-in. Uninstall removes the value. Empty: none.
+    required: false
+    default: ''
+  run-key-target:
+    description: 'The installed file name the Run value starts: one of the extra-binaries names. Required with run-key-name.'
+    required: false
+    default: ''
+  extra-dirs:
+    description: >-
+      Runtime directories directly under the data directory, one `name=SDDL` per
+      line, e.g. `run=O:BAD:P(A;OI;FA;;;SY)...`. Each is created with exactly
+      that security descriptor (applied again when it already exists), emptied
+      of stale files before the service starts, and removed on every uninstall,
+      PURGE or not. Only for disposable runtime state (sockets, pid files):
+      every install, upgrade and repair empties it. A Unix socket is the
+      exception: Windows Installer cannot delete one, so the product must remove a
+      stale socket itself before it listens. Never list a directory that
+      holds persistent data (credentials, keys, a database, user files); the
+      product creates and secures those itself.
+    required: false
+    default: ''
   output:
     description: 'Path of the MSI to write.'
     required: true
@@ -127,6 +162,10 @@ runs:
         NPCAP_VERSION: ${{ inputs.npcap-version }}
         UPDATE_TASK: ${{ inputs.update-task-name }}
         UPDATE_ARGS: ${{ inputs.update-task-args }}
+        EXTRA_BINARIES: ${{ inputs.extra-binaries }}
+        RUN_KEY_NAME: ${{ inputs.run-key-name }}
+        RUN_KEY_TARGET: ${{ inputs.run-key-target }}
+        EXTRA_DIRS: ${{ inputs.extra-dirs }}
         OUTPUT: ${{ inputs.output }}
       run: |
         $ErrorActionPreference = 'Stop'
@@ -148,8 +187,13 @@ runs:
         }
         if (-not (Test-Path -LiteralPath $env:BINARY -PathType Leaf)) { throw "binary '$env:BINARY' not found" }
 
+        $extras = Join-Path $env:RUNNER_TEMP 'windows-msi-extras.wxs'
+        & (Join-Path $env:GITHUB_ACTION_PATH 'extras.ps1') -Output $extras -BinaryName $env:BINARY_NAME `
+          -ExtraBinaries $env:EXTRA_BINARIES -RunKeyName $env:RUN_KEY_NAME -RunKeyTarget $env:RUN_KEY_TARGET `
+          -ExtraDirs $env:EXTRA_DIRS
+
         $arguments = @(
-          'build', (Join-Path $env:GITHUB_ACTION_PATH 'product.wxs'), '-arch', 'x64',
+          'build', (Join-Path $env:GITHUB_ACTION_PATH 'product.wxs'), $extras, '-arch', 'x64',
           '-ext', 'WixToolset.Util.wixext', '-ext', 'WixToolset.Firewall.wixext',
           '-d', "ProductName=$env:PRODUCT",
           '-d', "Manufacturer=$env:MANUFACTURER",

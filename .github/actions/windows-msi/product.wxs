@@ -12,6 +12,10 @@
     Npcap (yes|no), NpcapScript (path, used when Npcap=yes), NpcapVersion,
     UpdateTaskName (empty: none), UpdateTaskArgs.
 
+  The action's optional helper binaries, sign-in Run value and runtime
+  directories come from extras.ps1, which writes the Extras component group
+  this file references; with none of them it is empty.
+
   Public properties (msiexec PROPERTY=value; /qn takes the defaults):
     TRUSTCERT=1   trust the service's certificate in LocalMachine\Root
     FIREWALL=1    allow the HTTPS port inbound on Domain and Private networks
@@ -85,6 +89,7 @@
         <File Id="NpcapScript" Name="install-npcap.ps1" Source="$(var.NpcapScript)" KeyPath="yes" />
       </Component>
 <?endif?>
+      <ComponentGroupRef Id="Extras" />
     </Feature>
 
 <?if $(var.Npcap) = "yes" ?>

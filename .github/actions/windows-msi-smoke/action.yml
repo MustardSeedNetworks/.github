@@ -6,7 +6,12 @@ description: >-
   checks the service, firewall rule, data-directory ACL, certificate trust
   and first-run link, uninstalls, and fails unless everything it recorded is
   back as it was and the data directory is kept; then repeats with PURGE=1,
-  which must remove the data directory.
+  which must remove the data directory. With helper binaries it runs them
+  across every uninstall and reinstall, which must still need no reboot; with
+  runtime directories it checks their ACL, plants a stale file, a stale
+  socket and a wrong-ACL directory before the reinstall, checks the reinstall
+  fixes the ACL, clears the file and starts the service beside the socket, and
+  checks every uninstall removes the directories.
 
 inputs:
   msi:
@@ -34,6 +39,22 @@ inputs:
     description: 'The update-task-name the MSI was built with; empty if none.'
     required: false
     default: ''
+  extra-binaries:
+    description: 'The extra-binaries the MSI was built with (only the names are used); empty if none.'
+    required: false
+    default: ''
+  run-key-name:
+    description: 'The run-key-name the MSI was built with; empty if none.'
+    required: false
+    default: ''
+  run-key-target:
+    description: 'The run-key-target the MSI was built with.'
+    required: false
+    default: ''
+  extra-dirs:
+    description: 'The extra-dirs the MSI was built with; empty if none.'
+    required: false
+    default: ''
 
 runs:
   using: composite
@@ -49,5 +70,9 @@ runs:
         SERVICE: ${{ inputs.service-name }}
         PORT: ${{ inputs.port }}
         UPDATE_TASK: ${{ inputs.update-task-name }}
+        EXTRA_BINARIES: ${{ inputs.extra-binaries }}
+        RUN_KEY_NAME: ${{ inputs.run-key-name }}
+        RUN_KEY_TARGET: ${{ inputs.run-key-target }}
+        EXTRA_DIRS: ${{ inputs.extra-dirs }}
       run: |
         & (Join-Path $env:GITHUB_ACTION_PATH 'smoke.ps1')
