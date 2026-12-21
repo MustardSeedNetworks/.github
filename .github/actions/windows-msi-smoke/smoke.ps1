@@ -68,6 +68,29 @@ function Start-Helpers {
     }
 }
 
+# A socket file whose owner is gone, as a crashed service leaves it. .NET 11
+# deletes the file when the socket that bound it is disposed, so a child binds
+# it and is killed: termination runs no cleanup, and the file stays.
+function New-StaleSocket([string]$path) {
+    $bind = '$s = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::Unix, [Net.Sockets.SocketType]::Stream, ' +
+        '[Net.Sockets.ProtocolType]::Unspecified); $s.Bind([Net.Sockets.UnixDomainSocketEndPoint]::new($env:STALE_SOCKET)); ' +
+        'Start-Sleep -Seconds 300'
+    $env:STALE_SOCKET = $path
+    $binder = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', $bind -PassThru
+    Remove-Item Env:STALE_SOCKET
+    try {
+        $deadline = (Get-Date).AddSeconds(30)
+        while (-not (Test-Path -LiteralPath $path)) {
+            if ($binder.HasExited -or (Get-Date) -gt $deadline) { throw "could not leave a stale socket at $path" }
+            Start-Sleep -Milliseconds 100
+        }
+    } finally {
+        Stop-Process -Id $binder.Id -Force -ErrorAction SilentlyContinue
+        $binder.WaitForExit()
+    }
+    if (-not (Test-Path -LiteralPath $path)) { throw "the stale socket at $path went with its binder" }
+}
+
 # A directory left with the wrong ACL and a stale socket and file in it, which
 # the reinstall must correct and clear before the service starts.
 function Set-StaleRuntimeDirs {
@@ -78,11 +101,7 @@ function Set-StaleRuntimeDirs {
         $acl.SetAccessRuleProtection($false, $false)
         Set-Acl -LiteralPath $dir -AclObject $acl
         Set-Content -LiteralPath (Join-Path $dir 'stale.txt') -Value 'stale'
-        $sock = Join-Path $dir 'stale.sock'
-        $socket = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::Unix, [Net.Sockets.SocketType]::Stream,
-            [Net.Sockets.ProtocolType]::Unspecified)
-        try { $socket.Bind([Net.Sockets.UnixDomainSocketEndPoint]::new($sock)) } finally { $socket.Dispose() }
-        if (-not (Test-Path -LiteralPath $sock)) { throw "could not leave a stale socket at $sock" }
+        New-StaleSocket (Join-Path $dir 'stale.sock')
     }
 }
 
