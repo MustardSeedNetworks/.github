@@ -3,10 +3,11 @@
 
 The lint-cross job lints GOOS=darwin and GOOS=windows on Linux with
 CGO_ENABLED=0, so it must leave out exactly the packages that cannot be
-type-checked there: a module package that needs cgo, and any package whose
-code or tests (under the lint config's build tags) import a cgo-only package
-from outside the module, as niac-go's tests import gopacket/pcap. The step's
-real script runs against a small module that has one of each.
+type-checked there: any package that, with its tests under the lint config's
+build tags, does not build without cgo, whether the cgo is its own, a module
+package it imports, or a dependency outside the module (niac-go's tests import
+gopacket/pcap). The step's real script runs against a small module that has
+one of each.
 """
 
 from __future__ import annotations
@@ -55,7 +56,7 @@ def step_script() -> str:
 
 
 class LintCrossPackages(unittest.TestCase):
-    def test_cgo_packages_and_their_external_importers_are_left_out(self) -> None:
+    def test_only_packages_that_build_without_cgo_are_linted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             module = root / "m"
@@ -75,10 +76,10 @@ class LintCrossPackages(unittest.TestCase):
             proc = subprocess.run(["bash", "-e", "-c", step_script()], cwd=module, env=env,
                                   capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            self.assertEqual(output.read_text(), "list=./clean ./usesa\n", proc.stdout)
-            for skipped in ("cgoonly", "usesext", "testext", "tagged"):
+            self.assertEqual(output.read_text(), "list=./clean\n", proc.stdout)
+            for skipped in ("cgoonly", "usesa", "usesext", "testext", "tagged"):
                 self.assertIn(f"example.com/m/{skipped}\n", proc.stdout)
-            self.assertIn("left out as needing cgo: 4", proc.stdout)
+            self.assertIn("left out as needing cgo: 5", proc.stdout)
 
 
 if __name__ == "__main__":

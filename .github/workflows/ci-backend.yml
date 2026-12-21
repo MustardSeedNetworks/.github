@@ -408,11 +408,11 @@ jobs:
   # funcorder finding that only `make lint` on a Mac saw (support plan G-68).
   # golangci-lint type-checks for GOOS, so both trees lint here on one cheap
   # runner each. CGO_ENABLED=0 because there is no darwin or Windows C
-  # toolchain on Linux. A package that does not compile without cgo (seed's
-  # darwin dhcp, anything importing gopacket/pcap) cannot be type-checked
-  # here, so it is left out, with every package whose code or tests import
-  # one from outside the module; the step logs the list. Those stay covered
-  # by the native macOS and Windows build jobs, not by a linter.
+  # toolchain on Linux, so a package that does not build without cgo cannot
+  # be type-checked here: seed's darwin dhcp and Wi-Fi, anything importing
+  # gopacket/pcap. Those, and every package whose code or tests import one,
+  # are left out, exactly as a CGO_ENABLED=0 build leaves them out, and the
+  # step logs the list. The native macOS and Windows jobs still build them.
   lint-cross:
     name: Lint (GOOS=${{ matrix.goos }})
     runs-on: ubuntu-latest
@@ -452,37 +452,28 @@ jobs:
               break
             fi
           done
-          export TAGS=$tags OUT=$RUNNER_TEMP
-          # A dependency that fails to compile is reported by -export as the
-          # package's .Error; -e keeps go list going past it.
-          go list -e -export -deps -test -tags "$TAGS" -f '{{if .Error}}{{.ImportPath}}{{end}}' ./... \
-            | sed '/^$/d' > "$OUT/broken.txt"
-          go list -e -test -tags "$TAGS" -f '{{.ImportPath}}|{{.ForTest}}|{{.Dir}}|{{join .Deps " "}}' ./... \
-            > "$OUT/packages.txt"
+          # -export compiles each package and its tests, so .Error and
+          # .DepsErrors say whether it builds for this GOOS without cgo.
+          go list -e -export -test -tags "$tags" \
+            -f '{{if or .Error .DepsErrors}}{{.ImportPath}}{{end}}' ./... > "$RUNNER_TEMP/nocgo.txt"
+          go list -e -tags "$tags" -f '{{.ImportPath}}|{{.Dir}}' ./... > "$RUNNER_TEMP/packages.txt"
           python3 - <<'PY'
           import os
 
-          out, root = os.environ["OUT"], os.getcwd()
-          broken = {line.split(" ")[0] for line in open(f"{out}/broken.txt").read().splitlines()}
-          dirs, deps = {}, {}
-          for line in open(f"{out}/packages.txt"):
-              path, for_test, directory, dep_list = line.rstrip("\n").split("|")
-              if path.endswith(".test"):
-                  continue
-              # "p [p.test]" and "p_test [p.test]" fold into p: a test that
-              # imports a cgo-only package keeps p out as well.
-              owner = for_test or path.split(" ")[0].removesuffix("_test")
-              dirs.setdefault(owner, directory)
-              deps.setdefault(owner, set()).update(dep_list.split())
-          external = broken - dirs.keys()
-          skipped = sorted(p for p in dirs if p in broken or external & deps[p])
-          keep = [p for p in sorted(dirs) if p not in skipped]
-          print(f"Linting {len(keep)} package(s); left out as needing cgo: {len(skipped)}")
-          for path in skipped:
+          temp, root = os.environ["RUNNER_TEMP"], os.getcwd()
+          # "p [p.test]" and "p_test [p.test]" are p's tests: they count against p.
+          skipped = {line.split(" ")[0].removesuffix("_test")
+                     for line in open(f"{temp}/nocgo.txt").read().splitlines()
+                     if line and not line.endswith(".test")}
+          dirs = dict(line.rstrip("\n").split("|") for line in open(f"{temp}/packages.txt"))
+          left_out = sorted(skipped & dirs.keys())
+          keep = [dirs[p] for p in sorted(dirs) if p not in skipped]
+          print(f"Linting {len(keep)} package(s); left out as needing cgo: {len(left_out)}")
+          for path in left_out:
               print(f"  {path}")
           rel = lambda d: "." if d == root else "./" + os.path.relpath(d, root)
           with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
-              fh.write(f"list={' '.join(rel(dirs[p]) for p in keep)}\n")
+              fh.write(f"list={' '.join(rel(d) for d in keep)}\n")
           PY
 
       - name: Run golangci-lint for GOOS=${{ matrix.goos }}
