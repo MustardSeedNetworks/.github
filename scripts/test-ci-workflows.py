@@ -38,7 +38,7 @@ NEW = {
         "ui-install",
         "golangci-lint-version",
         "golangci-lint-args",
-        "lint-windows",
+        "lint-cross",
         "skip-native-on-pull-request",
         "cgo-enabled-windows",
         "fetch-depth",
@@ -304,7 +304,10 @@ class ReusableWorkflows(unittest.TestCase):
         text = (WORKFLOWS / "ci-backend.yml").read_text()
         self.assertIn("runs-on: macos-latest", text)
         self.assertIn("runs-on: windows-latest", text)
-        self.assertIn("GOOS: windows", text)
+        # G-68: both cross trees lint on Linux without cgo.
+        self.assertIn("goos: [darwin, windows]", text)
+        self.assertIn("GOOS: ${{ matrix.goos }}", text)
+        self.assertIn('CGO_ENABLED: "0"', text)
 
     def test_changes_reads_the_pinned_script(self) -> None:
         text = (WORKFLOWS / "ci-changes.yml").read_text()

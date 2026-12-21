@@ -1,5 +1,5 @@
 # Fleet-shared Go backend jobs, modeled on seed's ci.yml: Linux, macOS, and
-# Windows, plus golangci-lint of the Windows tree on Linux.
+# Windows, plus golangci-lint of the darwin and Windows trees on Linux.
 #
 # Product gates (schema drift, route policy, the rest) are not in here. They
 # differ per repo and belong in `extra-command`, which runs at the repo root
@@ -97,8 +97,10 @@ on:
         type: string
         required: false
         default: --timeout=5m
-      lint-windows:
-        description: Lint the tree again with GOOS=windows on Linux.
+      lint-cross:
+        description: >-
+          Lint the tree again with GOOS=darwin and GOOS=windows (CGO_ENABLED=0)
+          on Linux, so *_darwin.go and *_windows.go get the same linters.
         type: boolean
         required: false
         default: true
@@ -274,8 +276,8 @@ jobs:
           version: ${{ inputs.golangci-lint-version }}
           args: ${{ inputs.golangci-lint-args }}
           # The action's cache key carries no GOOS, so this job and the
-          # Windows lint job would share one entry while analysing two trees.
-          # Seed #2511.
+          # cross-GOOS lint jobs would share one entry while analysing three
+          # trees. Seed #2511.
           skip-cache: true
 
       - name: Run go vet
@@ -401,13 +403,27 @@ jobs:
           TEST_COMMAND: ${{ inputs.windows-test-command }}
         run: sh -euc "$TEST_COMMAND"
 
-  lint-windows:
-    name: Lint (GOOS=windows)
+  # The Linux job never compiles a *_darwin.go or *_windows.go file, so those
+  # files escaped every linter: stem's darwin-only dataplane_stub.go carried a
+  # funcorder finding that only `make lint` on a Mac saw (support plan G-68).
+  # golangci-lint type-checks for GOOS, so both trees lint here on one cheap
+  # runner each. CGO_ENABLED=0 because there is no darwin or Windows C
+  # toolchain on Linux, so a package that does not build without cgo cannot
+  # be type-checked here: seed's darwin dhcp and Wi-Fi, anything importing
+  # gopacket/pcap. Those, and every package whose code or tests import one,
+  # are left out, exactly as a CGO_ENABLED=0 build leaves them out, and the
+  # step logs the list. The native macOS and Windows jobs still build them.
+  lint-cross:
+    name: Lint (GOOS=${{ matrix.goos }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: ${{ inputs.enabled && inputs.lint-windows }}
+    if: ${{ inputs.enabled && inputs.lint-cross }}
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [darwin, windows]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -419,10 +435,53 @@ jobs:
           go-version-file: ${{ inputs.go-version-file }}
           cache: false
 
-      - name: Run golangci-lint for GOOS=windows
+      # The package list uses the build tags the lint config sets, or a test
+      # file behind one (niac-go's integration tag) would import a package
+      # this left in.
+      - name: List the packages that build without cgo
+        id: packages
+        env:
+          GOOS: ${{ matrix.goos }}
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          tags=""
+          for config in .golangci.yml .golangci.yaml; do
+            if [ -f "$config" ]; then
+              tags=$(yq '.run."build-tags" // [] | join(",")' "$config")
+              break
+            fi
+          done
+          # -export compiles each package and its tests, so .Error and
+          # .DepsErrors say whether it builds for this GOOS without cgo.
+          go list -e -export -test -tags "$tags" \
+            -f '{{if or .Error .DepsErrors}}{{.ImportPath}}{{end}}' ./... > "$RUNNER_TEMP/nocgo.txt"
+          go list -e -tags "$tags" -f '{{.ImportPath}}|{{.Dir}}' ./... > "$RUNNER_TEMP/packages.txt"
+          python3 - <<'PY'
+          import os
+
+          temp, root = os.environ["RUNNER_TEMP"], os.getcwd()
+          # "p [p.test]" and "p_test [p.test]" are p's tests: they count against p.
+          skipped = {line.split(" ")[0].removesuffix("_test")
+                     for line in open(f"{temp}/nocgo.txt").read().splitlines()
+                     if line and not line.endswith(".test")}
+          dirs = dict(line.rstrip("\n").split("|") for line in open(f"{temp}/packages.txt"))
+          left_out = sorted(skipped & dirs.keys())
+          keep = [dirs[p] for p in sorted(dirs) if p not in skipped]
+          print(f"Linting {len(keep)} package(s); left out as needing cgo: {len(left_out)}")
+          for path in left_out:
+              print(f"  {path}")
+          rel = lambda d: "." if d == root else "./" + os.path.relpath(d, root)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as fh:
+              fh.write(f"list={' '.join(rel(d) for d in keep)}\n")
+          PY
+
+      - name: Run golangci-lint for GOOS=${{ matrix.goos }}
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         env:
-          GOOS: windows
+          GOOS: ${{ matrix.goos }}
+          CGO_ENABLED: "0"
         with:
           version: ${{ inputs.golangci-lint-version }}
+          args: ${{ inputs.golangci-lint-args }} ${{ steps.packages.outputs.list }}
           skip-cache: true

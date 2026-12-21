@@ -96,6 +96,12 @@ jobs:
       - name: Run the release PR freshness tests
         run: python3 scripts/test-release-pr-freshness.py
 
+      # ci-backend's cross-GOOS lint must leave out exactly the packages that
+      # need cgo; this runs its real step against a small module (Go comes
+      # with the runner image).
+      - name: Run the cross-GOOS lint package-list test
+        run: python3 scripts/test-ci-backend-lint-cross.py
+
       # check-pr-body.py reads its rules out of a repo's pr-hygiene.yml. These
       # cases run it against a pinned copy and assert it refuses a workflow
       # whose rules it can no longer find.
