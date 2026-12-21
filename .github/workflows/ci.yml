@@ -434,6 +434,15 @@ jobs:
           fi
           echo "Semgrep matched the fixture rule once"
 
+  # Calls the shared secret scan from THIS commit, so a change to gitleaks.yml
+  # runs here, merge queue included, before any product pins it. This repo has
+  # no .gitleaks.toml, so it scans with gitleaks' default rules.
+  gitleaks:
+    name: Gitleaks
+    permissions:
+      contents: read
+    uses: ./.github/workflows/gitleaks.yml
+
   ci-complete:
     name: CI Complete
     runs-on: ubuntu-latest
@@ -449,6 +458,7 @@ jobs:
       - actionable-errors-self-test
       - conformance-self-test
       - conformance-self-test-result
+      - gitleaks
     if: always()
     steps:
       - name: Verify upstream results
