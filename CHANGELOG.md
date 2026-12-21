@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.23.1](https://github.com/MustardSeedNetworks/.github/compare/v1.23.0...v1.23.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **shims:** stop a git hook's GIT_DIR from re-initialising the product repo ([#471](https://github.com/MustardSeedNetworks/.github/issues/471)) ([e5aebfd](https://github.com/MustardSeedNetworks/.github/commit/e5aebfdf9ebbf8ab21c367153513030e0f3c727d))
+
 ## [1.23.0](https://github.com/MustardSeedNetworks/.github/compare/v1.22.1...v1.23.0) (2026-12-21)
 
 
