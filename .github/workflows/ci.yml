@@ -91,6 +91,11 @@ jobs:
       - name: Run the merge-queue ejection tests
         run: python3 scripts/test-merge-queue-ejection.py
 
+      # The release PR freshness check runs in every product merge group; each
+      # case runs its real step against a fixture compare range.
+      - name: Run the release PR freshness tests
+        run: python3 scripts/test-release-pr-freshness.py
+
       # check-pr-body.py reads its rules out of a repo's pr-hygiene.yml. These
       # cases run it against a pinned copy and assert it refuses a workflow
       # whose rules it can no longer find.
