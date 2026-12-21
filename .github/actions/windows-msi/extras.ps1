@@ -89,9 +89,11 @@ if ($RunKeyName) {
     [void]$x.AppendLine('      </Component>')
 }
 # Removal is not recursive: RemoveFile deletes the files directly in the
-# directory (a stale socket is one, a reparse point deleted as itself) and the
-# directory itself goes when it is empty. Nothing below it is followed, so a
-# link planted there cannot point SYSTEM's delete at another tree.
+# directory and the directory itself goes when it is empty. Nothing below it is
+# followed, so a link planted there cannot point SYSTEM's delete at another
+# tree. RemoveFile cannot delete a Unix socket (msiexec logs error 1920 and
+# goes on), so the product removes a stale socket of its own before it listens,
+# and one left there keeps the directory after an uninstall.
 $i = 0
 foreach ($name in $dirs.Keys) {
     $i++

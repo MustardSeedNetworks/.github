@@ -91,8 +91,10 @@ function New-StaleSocket([string]$path) {
     if (-not (Test-Path -LiteralPath $path)) { throw "the stale socket at $path went with its binder" }
 }
 
-# A directory left with the wrong ACL and a stale socket and file in it, which
-# the reinstall must correct and clear before the service starts.
+# A directory left with the wrong ACL and a stale file and socket in it. The
+# reinstall must correct the ACL and clear the file before the service starts.
+# Windows Installer cannot delete the socket, so it stays, and the service must
+# start and listen beside it.
 function Set-StaleRuntimeDirs {
     foreach ($name in $runtimeDirs.Keys) {
         $dir = Join-Path $dataDir $name
@@ -123,9 +125,7 @@ function Assert-RuntimeDirs {
             (Get-AceSet $have) -ne (Get-AceSet $want)) {
             throw "runtime directory $name has $($have.GetSddlForm('Owner, Access')); want $($want.GetSddlForm('Owner, Access'))"
         }
-        foreach ($stale in 'stale.txt', 'stale.sock') {
-            if (Test-Path -LiteralPath (Join-Path $dir $stale)) { throw "the install left $stale in runtime directory $name" }
-        }
+        if (Test-Path -LiteralPath (Join-Path $dir 'stale.txt')) { throw "the install left stale.txt in runtime directory $name" }
     }
 }
 
@@ -204,12 +204,21 @@ Write-Host "Data kept in $dataDir."
 
 Set-StaleRuntimeDirs
 Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'reinstall.log')
+foreach ($name in $runtimeDirs.Keys) {
+    if (-not (Test-Path -LiteralPath (Join-Path $dataDir $name 'stale.sock'))) {
+        throw "the stale socket in runtime directory $name is gone, so the check below no longer starts the service beside one"
+    }
+}
 Assert-Installed $before
+Write-Host "Service started and listens beside a stale socket."
 if ($helpers.Count) {
     Start-Helpers
     Invoke-Msi @('/fa', "`"$msi`"") (Join-Path $logs 'repair.log')
     Assert-Installed $before
 }
+# Windows Installer cannot delete the planted socket, and the product only
+# replaces its own, so the test takes back what it planted.
+foreach ($name in $runtimeDirs.Keys) { Remove-Item -LiteralPath (Join-Path $dataDir $name 'stale.sock') -Force }
 Start-Helpers
 Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log')
 Compare-HostState $before (Get-HostState) 'After a purge'
