@@ -55,6 +55,14 @@ inputs:
     description: 'The extra-dirs the MSI was built with; empty if none.'
     required: false
     default: ''
+  shortcut-args:
+    description: 'The shortcut-args the MSI was built with; empty if none.'
+    required: false
+    default: ''
+  icon:
+    description: '''true'' if the MSI was built with an icon.'
+    required: false
+    default: 'false'
 
 runs:
   using: composite
@@ -74,5 +82,7 @@ runs:
         RUN_KEY_NAME: ${{ inputs.run-key-name }}
         RUN_KEY_TARGET: ${{ inputs.run-key-target }}
         EXTRA_DIRS: ${{ inputs.extra-dirs }}
+        SHORTCUT_ARGS: ${{ inputs.shortcut-args }}
+        ICON: ${{ inputs.icon }}
       run: |
         & (Join-Path $env:GITHUB_ACTION_PATH 'smoke.ps1')
