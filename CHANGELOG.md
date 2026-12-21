@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.23.0](https://github.com/MustardSeedNetworks/.github/compare/v1.22.1...v1.23.0) (2026-12-21)
+
+
+### Features
+
+* **ci-backend:** lint the darwin and Windows trees on Linux (G-68) ([#468](https://github.com/MustardSeedNetworks/.github/issues/468)) ([83bf2b2](https://github.com/MustardSeedNetworks/.github/commit/83bf2b22195cb79464312e546cb5f04e025295fd))
+
 ## [1.22.1](https://github.com/MustardSeedNetworks/.github/compare/v1.22.0...v1.22.1) (2026-12-21)
 
 
