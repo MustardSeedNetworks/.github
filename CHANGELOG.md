@@ -1,5 +1,40 @@
 # Changelog
 
+## [1.23.1](https://github.com/MustardSeedNetworks/.github/compare/v1.23.0...v1.23.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **shims:** stop a git hook's GIT_DIR from re-initialising the product repo ([#471](https://github.com/MustardSeedNetworks/.github/issues/471)) ([e5aebfd](https://github.com/MustardSeedNetworks/.github/commit/e5aebfdf9ebbf8ab21c367153513030e0f3c727d))
+
+## [1.23.0](https://github.com/MustardSeedNetworks/.github/compare/v1.22.1...v1.23.0) (2026-12-21)
+
+
+### Features
+
+* **ci-backend:** lint the darwin and Windows trees on Linux (G-68) ([#468](https://github.com/MustardSeedNetworks/.github/issues/468)) ([83bf2b2](https://github.com/MustardSeedNetworks/.github/commit/83bf2b22195cb79464312e546cb5f04e025295fd))
+
+## [1.22.1](https://github.com/MustardSeedNetworks/.github/compare/v1.22.0...v1.22.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **release:** fail a release PR in the merge queue whose changelog is behind (G-69) ([#465](https://github.com/MustardSeedNetworks/.github/issues/465)) ([d68c4da](https://github.com/MustardSeedNetworks/.github/commit/d68c4dae40d864b92c487310dcdd9f7efd16f95f))
+
+## [1.22.0](https://github.com/MustardSeedNetworks/.github/compare/v1.21.0...v1.22.0) (2026-12-21)
+
+
+### Features
+
+* reusable gitleaks workflow that scans only the commits under test ([#462](https://github.com/MustardSeedNetworks/.github/issues/462)) ([d108b97](https://github.com/MustardSeedNetworks/.github/commit/d108b971311437ae8ee1119ece17a03acbcb2cdf))
+
+## [1.21.0](https://github.com/MustardSeedNetworks/.github/compare/v1.20.0...v1.21.0) (2026-12-20)
+
+
+### Features
+
+* **repo-checks:** add the shared filename-policy check (G-46) ([#457](https://github.com/MustardSeedNetworks/.github/issues/457)) ([d8a7d15](https://github.com/MustardSeedNetworks/.github/commit/d8a7d150b97608fcfe79fd370912aba6ceb0f98e))
+
 ## [1.20.0](https://github.com/MustardSeedNetworks/.github/compare/v1.19.11...v1.20.0) (2026-12-20)
 
 
