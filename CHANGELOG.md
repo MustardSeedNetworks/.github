@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.24.0](https://github.com/MustardSeedNetworks/.github/compare/v1.23.2...v1.24.0) (2026-12-21)
+
+
+### Features
+
+* **windows-msi:** install helper binaries, a sign-in Run value and runtime directories (G-63) ([#456](https://github.com/MustardSeedNetworks/.github/issues/456)) ([a63f126](https://github.com/MustardSeedNetworks/.github/commit/a63f126cef4cd0959ea77fa5240c973f0c755929))
+
 ## [1.23.2](https://github.com/MustardSeedNetworks/.github/compare/v1.23.1...v1.23.2) (2026-12-21)
 
 
