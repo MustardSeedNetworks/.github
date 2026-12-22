@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.34.3](https://github.com/MustardSeedNetworks/.github/compare/v1.34.2...v1.34.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* **ci:** restart a Windows service that stops with an error ([#541](https://github.com/MustardSeedNetworks/.github/issues/541)) ([7ff12ce](https://github.com/MustardSeedNetworks/.github/commit/7ff12ce74871e134e3ad014e86ce0a6fc7cc0aac))
+
 ## [1.34.2](https://github.com/MustardSeedNetworks/.github/compare/v1.34.1...v1.34.2) (2026-12-22)
 
 
