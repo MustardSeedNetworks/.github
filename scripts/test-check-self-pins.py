@@ -118,6 +118,12 @@ class SelfPinGate(unittest.TestCase):
         self.assertNotEqual(code, 0, out)
         self.assertIn("pin a concrete version", out)
 
+    def test_version_arg_without_a_default_passes(self) -> None:
+        # lint-linux takes GOLANGCI_VERSION from the caller's ci.yml pin.
+        ok = GOOD_DOCKERFILE.replace("GOLANGCI_VERSION=v2.15.0", "GOLANGCI_VERSION")
+        code, out = self.run_checker(dockerfile=ok)
+        self.assertEqual(code, 0, out)
+
     def test_a_commented_out_violation_is_not_a_finding(self) -> None:
         bad = GOOD_WORKFLOW + "      # - run: go install example.com/tool@latest\n"
         code, out = self.run_checker(workflow=bad)

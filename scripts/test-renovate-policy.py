@@ -10,6 +10,7 @@ Monday morning.
 from __future__ import annotations
 
 import json
+import re
 import unittest
 from pathlib import Path
 
@@ -47,6 +48,24 @@ class RenovatePolicy(unittest.TestCase):
 
     def test_vulnerability_updates_are_not_on_the_weekly_schedule(self) -> None:
         self.assertEqual(self.config["vulnerabilityAlerts"]["schedule"], ["at any time"])
+
+    def test_golangci_lint_has_one_pin_per_repo_in_ci_yml(self) -> None:
+        managers = [
+            m for m in self.config["customManagers"]
+            if m.get("depNameTemplate") == "github.com/golangci/golangci-lint/v2"
+        ]
+        ci = [m for m in managers if any("ci\\.ya?ml$" in f for f in m["managerFilePatterns"])]
+        self.assertEqual(len(ci), 1, managers)
+        pattern = ci[0]["matchStrings"][0].replace("(?<", "(?P<")
+        match = re.search(pattern, "      golangci-lint-version: v2.16.0\n")
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group("currentValue"), "v2.16.0")
+        # The Makefile reads ci.yml's pin. A manager that bumps a Makefile pin
+        # is how the two drifted apart.
+        for m in managers:
+            for f in m["managerFilePatterns"]:
+                self.assertNotIn("Makefile", f)
+                self.assertNotIn("lint\\.mk", f)
 
     def test_shared_workflow_pins_are_one_group(self) -> None:
         rules = [

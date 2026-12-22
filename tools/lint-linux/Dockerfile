@@ -7,14 +7,14 @@
 # gopacket/pcap typecheck noise rather than findings.
 #
 # This image gives cgo a real Linux toolchain and the C headers those files need.
-# Both pins must track the fleet (CLAUDE.md "Required Versions"). A stale
-# golangci-lint here passes what CI rejects -- v2.13.1 added the embedlit
-# rule -- and a stale Go base reports stdlib-named errors that look like
-# code defects but are toolchain skew. Bump LINT_LINUX_TAG in the consuming
-# repo whenever either changes, so a rebuild is actually picked up.
+# golangci-lint has no default here: the consuming repo's `make lint-linux-image`
+# passes its ci.yml pin as GOLANGCI_VERSION, so the image cannot lint with a
+# version CI does not run (a default here sat behind CI more than once). A
+# stale Go base reports stdlib-named errors that look like code defects but are
+# toolchain skew, so keep it on the fleet's Go.
 FROM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f
 
-ARG GOLANGCI_VERSION=v2.15.0
+ARG GOLANGCI_VERSION
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libpcap-dev \
@@ -25,7 +25,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       cppcheck \
  && rm -rf /var/lib/apt/lists/*
 
-RUN go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_VERSION}
+RUN test -n "$GOLANGCI_VERSION" || { echo "pass --build-arg GOLANGCI_VERSION=<the repo's ci.yml golangci-lint-version>" >&2; exit 1; } \
+ && go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_VERSION}
 
 WORKDIR /src
 ENV CGO_ENABLED=1

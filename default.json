@@ -244,7 +244,7 @@
       "groupName": "markdownlint"
     },
     {
-      "description": "golangci-lint is pinned in ci.yml and in each repo's Makefile (GOLANGCI_LINT_VERSION). They must move together or the local run is a false clear against CI.",
+      "description": "golangci-lint is pinned once per repo, in ci.yml (the Makefile and the lint-linux image read it), plus this repo's conformance schedule. One group so they move in one PR.",
       "matchPackageNames": [
         "github.com/golangci/golangci-lint/v2",
         "golangci/golangci-lint"
@@ -337,27 +337,26 @@
     },
     {
       "customType": "regex",
-      "description": "Makefile / mk/lint.mk pin for the golangci-lint that make lint installs and runs. Keeps it in the golangci-lint group with the CI pin.",
+      "description": "A repo's one golangci-lint pin: the `golangci-lint-version:` input its ci.yml passes to ci-backend. The Makefile reads it from there, so `make lint` and CI cannot differ. It is a reusable-workflow input, which the github-actions manager does not read, so without this Renovate moved only the Makefile pins and left CI behind (v2.16.0 locally, v2.15.0 in CI, fleet-wide).",
       "matchStrings": [
-        "GOLANGCI_LINT_VERSION\\s*:=\\s*(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)"
+        "golangci-lint-version:\\s*(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)"
       ],
       "depNameTemplate": "github.com/golangci/golangci-lint/v2",
       "datasourceTemplate": "go",
       "managerFilePatterns": [
-        "/^Makefile$/",
-        "/^mk/lint\\.mk$/"
+        "/^\\.github/workflows/ci\\.ya?ml$/"
       ]
     },
     {
       "customType": "regex",
-      "description": "tools/lint-linux/Dockerfile pins the golangci-lint the fleet's only Linux lint pass installs. It is an ARG, so neither the dockerfile nor the gomod manager can see it, and it sat at v2.13.1 while CI ran v2.13.2 — a stale linter there passes exactly what CI rejects. Keeps it in the golangci-lint group with the ci.yml and Makefile pins.",
+      "description": "The scheduled conformance run's golangci-lint, which lists the linters the floor check compares. Kept in the golangci-lint group.",
       "matchStrings": [
-        "ARG GOLANGCI_VERSION=(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)"
+        "GOLANGCI_VERSION:\\s*(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)"
       ],
       "depNameTemplate": "github.com/golangci/golangci-lint/v2",
       "datasourceTemplate": "go",
       "managerFilePatterns": [
-        "/(^|/)tools/lint-linux/Dockerfile$/"
+        "/^\\.github/workflows/ci-conformance-schedule\\.ya?ml$/"
       ]
     },
     {
@@ -382,18 +381,6 @@
       "datasourceTemplate": "npm",
       "managerFilePatterns": [
         "/^\\.github/workflows/ci-(?:backend|frontend|storybook|e2e|race)\\.ya?ml$/"
-      ]
-    },
-    {
-      "customType": "regex",
-      "description": "ci-backend.yml defaults the golangci-lint version the reusable backend and Windows lint jobs run. It is a workflow input default, so neither the github-actions manager nor the Makefile regex sees it. Keeps it in the golangci-lint group with the product Makefile pins.",
-      "matchStrings": [
-        "golangci-lint-version:[\\s\\S]*?default:\\s*\"(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)\""
-      ],
-      "depNameTemplate": "github.com/golangci/golangci-lint/v2",
-      "datasourceTemplate": "go",
-      "managerFilePatterns": [
-        "/^\\.github/workflows/ci-backend\\.ya?ml$/"
       ]
     },
     {
