@@ -11,6 +11,10 @@
 # grants it an accepted maximum, and a granted file may not grow past it. That
 # is the whole rule: debt is explicit, reviewed, and shrink-only.
 #
+# The line limits only read source, so a compiled program slipped past them
+# twice: trellis tracked its own daemon (21 MB, then 24 MB) after a local `go
+# build`. Any tracked executable fails, and no baseline can grant one.
+#
 # There used to be two tiers -- an advisory warning at 600 Go / 400 TS lines
 # and a failing "red flag" at 1200 / 800. The warning tier changed nothing
 # between January and September 2026: it printed on every run, blocked nothing,
@@ -21,6 +25,7 @@
 
 set -euo pipefail
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCAN_ROOT=${SCAN_ROOT:-.}
 MAX_GO_LINES=${MAX_GO_LINES:-900}
 MAX_TEST_LINES=${MAX_TEST_LINES:-1000}
@@ -58,6 +63,8 @@ validate_baseline() {
 }
 
 validate_baseline
+
+executables=$(python3 "$HERE/find-executables.py")
 
 baseline_limit() {
     local file=$1
@@ -114,6 +121,13 @@ if [ -d "ui/src" ]; then
 fi
 
 echo "==========================================================================="
+
+if [ -n "$executables" ]; then
+    echo "❌ Compiled executables are tracked:"
+    echo "$executables"
+    echo "Remove them with git rm --cached and add them to .gitignore."
+    exit 1
+fi
 
 if [ "$VIOLATIONS" -gt 0 ]; then
     echo "❌ $VIOLATIONS file(s) failed the size gate"
