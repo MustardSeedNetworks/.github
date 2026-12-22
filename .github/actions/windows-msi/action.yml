@@ -72,6 +72,16 @@ inputs:
     description: 'Arguments the update task passes the binary, e.g. "update --scheduled".'
     required: false
     default: ''
+  boot-task-name:
+    description: >-
+      Scheduled task the MSI registers to run once, two minutes after every start
+      of the host, as SYSTEM, and removes on uninstall. Empty: none.
+    required: false
+    default: ''
+  boot-task-args:
+    description: 'Arguments the boot task passes the binary, e.g. "update --settle". Required with boot-task-name.'
+    required: false
+    default: ''
   extra-binaries:
     description: >-
       Helper executables installed beside the binary, one `path=name` per line,
@@ -176,6 +186,8 @@ runs:
         NPCAP_VERSION: ${{ inputs.npcap-version }}
         UPDATE_TASK: ${{ inputs.update-task-name }}
         UPDATE_ARGS: ${{ inputs.update-task-args }}
+        BOOT_TASK: ${{ inputs.boot-task-name }}
+        BOOT_ARGS: ${{ inputs.boot-task-args }}
         EXTRA_BINARIES: ${{ inputs.extra-binaries }}
         RUN_KEY_NAME: ${{ inputs.run-key-name }}
         RUN_KEY_TARGET: ${{ inputs.run-key-target }}
@@ -228,6 +240,8 @@ runs:
           '-d', "NpcapVersion=$env:NPCAP_VERSION",
           '-d', "UpdateTaskName=$env:UPDATE_TASK",
           '-d', "UpdateTaskArgs=$env:UPDATE_ARGS",
+          '-d', "BootTaskName=$env:BOOT_TASK",
+          '-d', "BootTaskArgs=$env:BOOT_ARGS",
           '-o', $env:OUTPUT
         )
         & wix @arguments

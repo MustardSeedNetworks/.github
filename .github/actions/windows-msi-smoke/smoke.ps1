@@ -314,8 +314,28 @@ function Assert-Installed($before) {
     Assert-Shortcut
     Assert-ArpIcon
 
-    if ($env:UPDATE_TASK -and -not (Get-ScheduledTask -TaskName $env:UPDATE_TASK -ErrorAction SilentlyContinue)) {
-        throw "scheduled task '$env:UPDATE_TASK' was not registered"
+    foreach ($name in @($env:UPDATE_TASK, $env:BOOT_TASK) | Where-Object { $_ }) {
+        $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+        if (-not $task) { throw "scheduled task '$name' was not registered" }
+        # On a laptop it has to start, and to go on, without mains power.
+        if ($task.Settings.DisallowStartIfOnBatteries -or $task.Settings.StopIfGoingOnBatteries) {
+            throw "scheduled task '$name' depends on mains power"
+        }
+    }
+    if ($env:BOOT_TASK) {
+        $trigger = @((Get-ScheduledTask -TaskName $env:BOOT_TASK).Triggers)
+        if ($trigger.Count -ne 1 -or $trigger[0].CimClass.CimClassName -ne 'MSFT_TaskBootTrigger' -or $trigger[0].Delay -ne 'PT2M') {
+            throw "scheduled task '$env:BOOT_TASK' does not run two minutes after a start: $($trigger | Out-String)"
+        }
+        # With nothing to finish it has to succeed, and quietly.
+        Start-ScheduledTask -TaskName $env:BOOT_TASK
+        $end = (Get-Date).AddSeconds(60)
+        do {
+            Start-Sleep -Seconds 1
+            $state = (Get-ScheduledTask -TaskName $env:BOOT_TASK).State
+        } while ($state -eq 'Running' -and (Get-Date) -lt $end)
+        $result = (Get-ScheduledTaskInfo -TaskName $env:BOOT_TASK).LastTaskResult
+        if ($state -eq 'Running' -or $result -ne 0) { throw "scheduled task '$env:BOOT_TASK' is $state and returned $result" }
     }
 
     $added = @(Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $before.root -notcontains $_.Thumbprint })
