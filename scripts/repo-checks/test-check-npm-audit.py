@@ -18,10 +18,15 @@ OUTAGE = {"error": {"summary": "audit endpoint returned an error"}}
 def report(high: int = 0, critical: int = 0, **packages: str) -> dict:
     return {
         "metadata": {
-            "vulnerabilities": {"high": high, "critical": critical, "total": high + critical}
+            "vulnerabilities": {
+                "high": high,
+                "critical": critical,
+                "total": high + critical,
+            }
         },
         "vulnerabilities": {
-            name: {"severity": severity, "range": "<1.0.0"} for name, severity in packages.items()
+            name: {"severity": severity, "range": "<1.0.0"}
+            for name, severity in packages.items()
         },
     }
 
@@ -45,7 +50,9 @@ class NpmAuditTest(unittest.TestCase):
         target.write_text("{}\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=self.root, check=True)
 
-    def check(self, *replies: object) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    def check(
+        self, *replies: object
+    ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         """Run the check; npm's nth call prints the nth reply, then the last."""
         for old in self.stub.iterdir():
             old.unlink()
@@ -117,7 +124,9 @@ class NpmAuditTest(unittest.TestCase):
     def test_every_lockfile_is_audited(self) -> None:
         self.lock(".")
         result, calls = self.check(report(high=1, foo="high"), report())
-        self.assertEqual(result.returncode, 1, "a clean second lockfile must not hide the first")
+        self.assertEqual(
+            result.returncode, 1, "a clean second lockfile must not hide the first"
+        )
         self.assertEqual(len(calls), 2)
 
 

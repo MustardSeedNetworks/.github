@@ -1,0 +1,117 @@
+# Fleet-shared security gate: govulncheck, npm audit and Trivy fail the build;
+# gosec only reports to code scanning, because the gosec that gates is the one
+# inside golangci-lint. Secrets are scanned by gitleaks.yml.
+#
+#   security:
+#     permissions:
+#       contents: read
+#       security-events: write
+#       actions: read
+#     uses: MustardSeedNetworks/.github/.github/workflows/ci-security.yml@<sha> # vX.Y.Z
+#     with:
+#       apt-packages: libpcap-dev   # headers the Go build needs, if any
+#       gosec: true                 # product code; off for a library
+#
+# Call it without an `if:`. A vulnerability is published without a change to
+# the repo, so a path filter would leave it unseen until the next Go change.
+#
+# The gates run last and each runs even if another failed, so one run reports
+# everything. The SARIF uploads come first because they are skipped after a
+# failure, and in a merge group, where code scanning rejects the ref.
+name: CI Security (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      apt-packages:
+        description: Space-separated packages the Go build needs. Empty installs none.
+        type: string
+        required: false
+        default: ""
+      gosec:
+        description: Upload gosec findings to code scanning. Never fails the job.
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    name: Security Scanning
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: MustardSeedNetworks/.github/.github/actions/setup-go@cb4048a1d04b7807a35fa0c03f5d692d8ad255f4 # cb4048a
+        with:
+          save: 'false'
+
+      - name: Set up Node.js
+        uses: MustardSeedNetworks/.github/.github/actions/setup-node@cb4048a1d04b7807a35fa0c03f5d692d8ad255f4 # cb4048a
+
+      - name: Install build packages
+        if: inputs.apt-packages != ''
+        timeout-minutes: 10
+        uses: MustardSeedNetworks/.github/.github/actions/apt-install@21fb8e637eacffe08ebd833cbe0da2a859636c1b # v1.27.0
+        with:
+          packages: ${{ inputs.apt-packages }}
+
+      # exit-code 0: the gate below reads the report, so that it is uploaded
+      # even when it has findings.
+      - name: Run Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH
+          exit-code: '0'
+
+      - name: Upload Trivy results
+        if: success() && github.event_name != 'merge_group' && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/')
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy
+
+      - name: Run gosec
+        if: inputs.gosec
+        uses: securego/gosec@5eb1d104ef85ff2c905c877eb600e8c1dee33a22 # v2.30.0
+        with:
+          args: -no-fail -fmt sarif -out gosec-results.sarif ./...
+
+      - name: Upload gosec results
+        if: success() && inputs.gosec && github.event_name != 'merge_group' && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/')
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: gosec-results.sarif
+          category: gosec
+
+      # The scan reports only CRITICAL and HIGH, so any result fails. A missing
+      # or unreadable report fails too: jq exits non-zero on both.
+      - name: Fail on Trivy findings
+        if: ${{ !cancelled() }}
+        run: |
+          count=$(jq '[.runs[].results[]?] | length' trivy-results.sarif)
+          jq -r '.runs[].results[]? | "\(.ruleId): \(.message.text)"' trivy-results.sarif
+          if [ "$count" -ne 0 ]; then
+            echo "::error::Trivy reported $count CRITICAL or HIGH finding(s)"
+            exit 1
+          fi
+
+      - name: Run govulncheck and npm audit
+        if: ${{ !cancelled() }}
+        uses: MustardSeedNetworks/.github/.github/actions/repo-checks@829ade780803101e5af9663013821ccf989453d0 # 829ade7
+        with:
+          checks: govulncheck npm-audit

@@ -65,7 +65,9 @@ class UntrackedTodoTest(unittest.TestCase):
             "// XXXX-XXXX is the key format\n"
             "var ctx = context.TODO()\n",
         )
-        self.write("a.tsx", 'export const F = () => <input placeholder="XXXX-XXXX" />;\n')
+        self.write(
+            "a.tsx", 'export const F = () => <input placeholder="XXXX-XXXX" />;\n'
+        )
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
 
