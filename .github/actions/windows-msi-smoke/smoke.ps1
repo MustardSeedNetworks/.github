@@ -47,6 +47,7 @@ function Compare-HostState($before, $after, [string]$when) {
 }
 
 function Assert-Removed([string]$when) {
+    if (Get-Process | Where-Object Path -EQ $binary) { throw "$when, a copy of $binary is still running" }
     foreach ($name in $helpers) {
         if (Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($name)) -ErrorAction SilentlyContinue) {
             throw "$when, $name is still running"
@@ -103,9 +104,44 @@ function Assert-ArpIcon {
     }
 }
 
-# Each helper running, as it would be in a signed-in user's session, so the
-# MSI has to stop it before it can replace or remove the file.
-function Start-Helpers {
+Add-Type -Namespace Smoke -Name Native -MemberDefinition @'
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+public struct StartupInfo {
+    public int cb; public string reserved; public string desktop; public string title;
+    public int x, y, xSize, ySize, xChars, yChars, fill, flags;
+    public short show, reserved2; public IntPtr reserved3, stdin, stdout, stderr;
+}
+[StructLayout(LayoutKind.Sequential)]
+public struct ProcessInfo { public IntPtr process, thread; public int pid, tid; }
+[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+public static extern bool CreateProcess(string app, System.Text.StringBuilder line, IntPtr pa, IntPtr ta,
+    bool inherit, uint flags, IntPtr env, string dir, ref StartupInfo si, out ProcessInfo pi);
+[DllImport("kernel32.dll")]
+public static extern bool CloseHandle(IntPtr handle);
+'@
+
+# A second copy of the product, as a console or the Start-menu shortcut runs
+# one. Created suspended, so it holds the executable open whatever the
+# product's commands do, and starts in the data directory, so it holds that too.
+function Start-SecondCopy {
+    $si = New-Object Smoke.Native+StartupInfo
+    $si.cb = [Runtime.InteropServices.Marshal]::SizeOf($si)
+    $pi = New-Object Smoke.Native+ProcessInfo
+    $line = [Text.StringBuilder]::new("`"$binary`" open")
+    $suspended = 0x4
+    if (-not [Smoke.Native]::CreateProcess($binary, $line, [IntPtr]::Zero, [IntPtr]::Zero, $false, $suspended,
+            [IntPtr]::Zero, $dataDir, [ref]$si, [ref]$pi)) {
+        throw "could not start a second copy of $binary (error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
+    }
+    [void][Smoke.Native]::CloseHandle($pi.thread)
+    [void][Smoke.Native]::CloseHandle($pi.process)
+    Write-Host "A second copy of $env:BINARY_NAME runs as pid $($pi.pid)."
+}
+
+# The product and each helper running, as they would be in a signed-in user's
+# session, so the MSI has to stop them before it can replace or remove a file.
+function Start-Copies {
+    Start-SecondCopy
     foreach ($name in $helpers) {
         Start-Process -FilePath (Join-Path $installDir $name) | Out-Null
     }
@@ -172,17 +208,46 @@ function Assert-RuntimeDirs {
     }
 }
 
-# With helpers running, 3010 would mean a file in use waits for a reboot: the
-# MSI must stop them instead, so only 0 passes. /norestart: under /qn a pending
-# reboot otherwise restarts the machine at once, which takes the runner down
-# mid-step with no log (G-72).
+# 3010 means a file in use waits for a restart: the MSI must stop what holds it
+# instead, so only 0 passes. No /norestart here: the MSI itself must never
+# restart the machine, and Assert-NoRestart checks that it says so.
 function Invoke-Msi([string[]]$arguments, [string]$log) {
-    $p = Start-Process -FilePath msiexec.exe -ArgumentList ($arguments + @('/qn', '/norestart', '/l*v', "`"$log`"")) -Wait -PassThru
-    $ok = if ($helpers.Count) { @(0) } else { @(0, 3010) }
-    if ($p.ExitCode -notin $ok) {
+    $p = Start-Process -FilePath msiexec.exe -ArgumentList ($arguments + @('/qn', '/l*v', "`"$log`"")) -Wait -PassThru
+    if ($p.ExitCode -ne 0) {
         Get-Content -LiteralPath $log -Tail 80 | Write-Host
+        # 1903 and 1904 name what waits for the restart, 1603 what held it.
+        $held = @(Select-String -LiteralPath $log -Pattern 'Info 190[34]\.', 'Info 1603\.', 'in use' | ForEach-Object Line | Select-Object -Unique)
+        if ($held) { Write-Host "::error::files waiting for a restart: $($held -join '; ')" }
         throw "msiexec $($arguments -join ' ') exited $($p.ExitCode)"
     }
+    $pending = @(Get-PendingRenames)
+    if ($pending) { throw "msiexec $($arguments -join ' ') left files to a restart: $($pending -join ', ')" }
+}
+
+# What Windows will delete or replace at the next start, of the product's own
+# files or of Windows Installer's copies of them. The machine may have others.
+function Get-PendingRenames {
+    $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
+    $names = (Get-ItemProperty -LiteralPath $key -Name PendingFileRenameOperations -ErrorAction SilentlyContinue).PendingFileRenameOperations
+    $names | Where-Object { $_ -and ($_.Contains($installDir) -or $_.Contains($dataDir) -or $_ -match '\\Config\.Msi\\') -and $pendingBefore -notcontains $_ }
+}
+
+function Assert-NoRestart {
+    # Windows Installer's objects carry no type information, so PowerShell can
+    # only reach their members by name.
+    $call = { param($on, $member, $kind, $with) $on.GetType().InvokeMember($member, $kind, $null, $on, $with) }
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $database = & $call $installer 'OpenDatabase' 'InvokeMethod' @($msi, 0)
+    $view = & $call $database 'OpenView' 'InvokeMethod' @("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'REBOOT'")
+    & $call $view 'Execute' 'InvokeMethod' $null | Out-Null
+    $row = & $call $view 'Fetch' 'InvokeMethod' $null
+    $value = if ($row) { & $call $row 'StringData' 'GetProperty' @(1) }
+    & $call $view 'Close' 'InvokeMethod' $null | Out-Null
+    # An open database would lock the MSI against the install that follows.
+    foreach ($object in $row, $view, $database, $installer) {
+        if ($object) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
+    }
+    if ($value -ne 'ReallySuppress') { throw "the MSI's REBOOT property is '$value'; want ReallySuppress, or a silent run can restart the machine" }
 }
 
 function Assert-Installed($before) {
@@ -243,11 +308,14 @@ function Assert-Installed($before) {
     Write-Host "Service running, rule Domain+Private on $env:PORT, data directory private, certificate trusted (TLS verified), setup link printed."
 }
 
+$pendingBefore = @()
+$pendingBefore = @(Get-PendingRenames)
 $before = Get-HostState
 
+Assert-NoRestart
 Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'install.log')
 Assert-Installed $before
-Start-Helpers
+Start-Copies
 Invoke-Msi @('/x', "`"$msi`"") (Join-Path $logs 'uninstall.log')
 Compare-HostState $before (Get-HostState) 'After uninstall'
 Assert-Removed 'After uninstall'
@@ -263,15 +331,13 @@ foreach ($name in $runtimeDirs.Keys) {
 }
 Assert-Installed $before
 Write-Host "Service started and listens beside a stale socket."
-if ($helpers.Count) {
-    Start-Helpers
-    Invoke-Msi @('/fa', "`"$msi`"") (Join-Path $logs 'repair.log')
-    Assert-Installed $before
-}
+Start-Copies
+Invoke-Msi @('/fa', "`"$msi`"") (Join-Path $logs 'repair.log')
+Assert-Installed $before
 # Windows Installer cannot delete the planted socket, and the product only
 # replaces its own, so the test takes back what it planted.
 foreach ($name in $runtimeDirs.Keys) { Remove-Item -LiteralPath (Join-Path $dataDir $name 'stale.sock') -Force }
-Start-Helpers
+Start-Copies
 Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log')
 Compare-HostState $before (Get-HostState) 'After a purge'
 Assert-Removed 'After a purge'
