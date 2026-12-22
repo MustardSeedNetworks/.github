@@ -229,6 +229,25 @@ class Acceptance(Report):
     def snapshot(self) -> set[str]:
         return set(self.sh(SNAPSHOT).stdout.splitlines())
 
+    def mark(self, product: Product) -> str:
+        """Leaves a file in each folder the product keeps, and returns the check that all of them survived."""
+        files = f"$(ls -d {product.data} /etc/{product.name} /var/log/{product.name} 2>/dev/null)"
+        self.sh(f"for d in {files}; do echo {product.name} > $d/keep-me; chown {product.name} $d/keep-me; done")
+        kept = self.sh(f"ls {product.data}/keep-me /etc/{product.name}/keep-me /var/log/{product.name}/keep-me 2>/dev/null").stdout.split()
+        return " && ".join(f"[ \"$(cat {f})\" = {product.name} ]" for f in kept) + f" && [ $(stat -c %U {product.data}/keep-me) = {product.name} ]"
+
+    def reinstall(self, marks: dict[str, str]) -> None:
+        for product in PRODUCTS:
+            self.install([product], 1)
+            self.wait_up(product)
+            self.check(self.sh(marks[product.name]).returncode == 0, f"{product.name}: a reinstall keeps its data, settings and logs")
+            self.sign_in(product, "after a reinstall")
+            plain = self.sh(f"curl -s https://localhost:{product.port}/__version")
+            self.check(plain.returncode == 60, f"{product.name}: the uninstall took its certificate's trust out", f"curl exited {plain.returncode}")
+        for product in PRODUCTS:
+            run = self.sh(f"{self.spec['remove']} {product.package} 2>&1")
+            self.check(run.returncode == 0, f"{product.name}: uninstall after a reinstall", run.stdout[-1500:])
+
     def clean_install(self) -> None:
         self.start()
         before = self.snapshot()
@@ -260,6 +279,7 @@ class Acceptance(Report):
             self.check(self.wait_up(product), f"{product.name}: it is back after a reboot")
             self.sign_in(product, "after a reboot")
 
+        marks = {product.name: self.mark(product) for product in PRODUCTS}
         gone, kept = PRODUCTS[3], PRODUCTS[:3]
         run = self.sh(f"{self.spec['remove']} {gone.package} 2>&1")
         self.check(run.returncode == 0, f"{gone.name}: uninstall", run.stdout[-1500:])
@@ -270,8 +290,10 @@ class Acceptance(Report):
         for product in kept:
             run = self.sh(f"{self.spec['remove']} {product.package} 2>&1")
             self.check(run.returncode == 0, f"{product.name}: uninstall", run.stdout[-1500:])
+            self.check(product.data in run.stdout, f"{product.name}: the uninstall says where the data is", run.stdout[-600:])
         for product in PRODUCTS:
-            self.check(self.sh(f"[ -n \"$(ls -A {product.data})\" ]").returncode == 0, f"{product.name}: an uninstall keeps its data")
+            self.check(self.sh(marks[product.name]).returncode == 0, f"{product.name}: an uninstall keeps its data, settings and logs")
+        self.reinstall(marks)
         if self.distro == "ubuntu":
             names = " ".join(p.package for p in PRODUCTS)
             run = self.sh(f"{self.spec['purge']} {names} 2>&1")
@@ -280,7 +302,10 @@ class Acceptance(Report):
                 self.check(self.sh(f"[ ! -e {product.data} ]").returncode == 0, f"{product.name}: a purge removes its data")
             self.compare(before, self.snapshot(), "After a purge")
         else:
-            self.compare(before, self.snapshot(), "After an uninstall")
+            # rpm has no purge; the docs give this command instead.
+            for product in PRODUCTS:
+                self.sh(f"rm -rf {product.data} /etc/{product.name} /etc/{product.name}-policy /var/log/{product.name}; userdel {product.name}")
+            self.compare(before, self.snapshot(), "After an uninstall and deleting the data")
 
     def upgrade(self) -> None:
         self.start()
@@ -288,11 +313,13 @@ class Acceptance(Report):
             old, new = self.versions[product.name]
             output = self.install([product], 0)
             self.first_run(product, output)
+            marked = self.mark(product)
             output = self.install([product], 1)
             self.wait_up(product)
             version = self.sh(f"curl -sk https://localhost:{product.port}/__version").stdout
             self.check(new.lstrip("v") in version, f"{product.name}: the upgrade from {old} runs {new}", version)
             self.check("/setup#code=" not in output, f"{product.name}: an upgrade offers no new setup link")
+            self.check(self.sh(marked).returncode == 0, f"{product.name}: an upgrade keeps its data, settings and logs")
             self.sign_in(product, "after the upgrade")
 
 
