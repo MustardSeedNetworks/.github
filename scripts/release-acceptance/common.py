@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -67,3 +68,32 @@ def download(repo: str, tag: str, patterns: list[str], into: Path) -> None:
 def pairs(values: list[str]) -> dict[str, str]:
     """PRODUCT=VALUE arguments."""
     return dict(value.split("=", 1) for value in values)
+
+
+def packages_under_test(name: str, repo: str, tags: tuple[str, str], run_id: str | None, pattern: str, artifact: str,
+                        work: Path) -> tuple[Path, Path]:
+    """The package to upgrade from and the one under test: two releases, or the
+    latest release and what the release dry run run_id built."""
+    found = []
+    for tag in tags[1:] if run_id else tags:
+        into = work / "packages" / name / tag
+        download(repo, tag, [pattern], into)
+        found.append(next(into.glob(pattern)))
+    if run_id:
+        into = work / "packages" / name / run_id
+        subprocess.run(["gh", "run", "download", run_id, "-R", f"MustardSeedNetworks/{repo}", "-p", artifact, "-D", str(into)], check=True)
+        found.append(next(path for path in into.rglob("*") if path.suffix == Path(pattern).suffix))
+    print(f"{name}: {found[0].name} -> {found[1].name}", flush=True)
+    return found[0], found[1]
+
+
+def prepare_browser(work: Path) -> Path:
+    """A directory with browser.ts, its locked Playwright and Chromium."""
+    browser = work / "browser"
+    browser.mkdir(parents=True, exist_ok=True)
+    for name in BROWSER_FILES:
+        (browser / name).write_bytes((HERE / name).read_bytes())
+    # npm and npx are .cmd files on Windows, which only which() resolves.
+    subprocess.run([str(shutil.which("npm")), "ci", "--silent"], cwd=browser, check=True)
+    subprocess.run([str(shutil.which("npx")), "--no", "playwright", "install", "chromium"], cwd=browser, check=True, stdout=subprocess.DEVNULL)
+    return browser

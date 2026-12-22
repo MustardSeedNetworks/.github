@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""Release acceptance on Windows (LS-ACCEPT, FR-ACCEPT): the published packages.
+
+Installs, upgrades and removes the products' .msi files on this machine, and
+checks what an operator meets on the way: the first-run setup, the Start-menu
+shortcut, opening it again while the service runs, the certificate trust, the
+app switcher, a service restart, and what an uninstall leaves.
+
+    windows.py [--product seed ...] [--version seed=v0.305.0 ...] [--build seed=RUN_ID ...]
+
+It changes the machine it runs on, so it refuses to run outside GitHub Actions
+without --this-machine-is-disposable. Needs an elevated prompt, Node and a
+signed-in gh. Nothing it prints holds a setup code or a password.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from common import SETUP_LINK, Report, browser_result, last_two_releases, packages_under_test, pairs, prepare_browser
+
+
+@dataclass(frozen=True)
+class Product:
+    name: str
+    repo: str
+    port: int
+    title: str
+    binary: str
+    service: str
+    data: str
+
+
+PROGRAMS = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
+DATA = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
+PRODUCTS = [
+    Product("seed", "seed", 8443, "Seed", r"Seed\seed.exe", "SeedNetworkDiagnostics", "Seed"),
+    Product("stem", "stem", 8444, "Stem", r"Stem\stem.exe", "Stem", "stem"),
+    Product("niac", "niac-go", 8445, "NiAC", r"NiAC\niac.exe", "NiACSimulator", "NiAC"),
+    Product("trellis", "trellis", 8446, "Trellis", r"Trellis\trellisd.exe", "Trellis", "Trellis"),
+]
+
+# What an uninstall must give back.
+SNAPSHOT = r"""
+Get-ChildItem Cert:\LocalMachine\Root | ForEach-Object { "trusted $($_.Thumbprint) $($_.Subject)" }
+Get-NetFirewallRule | Where-Object DisplayName -Match 'seed|stem |niac|trellis' | ForEach-Object { "firewall $($_.DisplayName)" }
+Get-Service | Where-Object Name -Match 'seed|^stem$|niac|trellis' | ForEach-Object { "service $($_.Name)" }
+Get-ScheduledTask | Where-Object TaskName -Match 'seed|stem update|niac|trellis' | ForEach-Object { "task $($_.TaskName)" }
+Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -In 'Seed','Stem','NiAC','NIAC','Trellis' |
+  ForEach-Object { "installed $($_.DisplayName)" }
+Get-ChildItem ([Environment]::GetFolderPath('CommonPrograms')) -Recurse -Filter *.lnk | Where-Object BaseName -In 'Seed','Stem','NiAC','Trellis' |
+  ForEach-Object { "shortcut $($_.Name)" }
+foreach ($name in 'Seed','Stem','NiAC','Trellis') {
+  foreach ($root in $env:ProgramFiles, $env:ProgramData) { if (Test-Path "$root\$name") { "folder $root\$name" } }
+}
+"path $([Environment]::GetEnvironmentVariable('Path', 'Machine'))"
+"""
+
+BROWSERS = "'msedge.exe','chrome.exe','firefox.exe','iexplore.exe'"
+
+
+class Acceptance(Report):
+    def __init__(self, packages: dict[str, tuple[Path, Path]], browser: Path):
+        super().__init__("Windows")
+        self.packages = packages
+        self.browser_dir = browser
+        self.usernames: dict[str, str] = {}
+        self.logs = Path(tempfile.mkdtemp(prefix="acceptance-msi-"))
+
+    def ps(self, script: str, timeout: int = 300) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", script],
+                              capture_output=True, text=True, timeout=timeout, check=False)
+
+    def browser(self, product: Product, mode: str, **request: object) -> dict[str, object]:
+        # Chromium reads the Windows trust store, so an untrusted certificate fails here.
+        body = {"mode": mode, "origin": f"https://localhost:{product.port}", "username": self.usernames.get(product.name, "admin"),
+                "password": self.password, "ignoreCertificate": False, **request}
+        return browser_result(subprocess.run(["node", "browser.ts"], cwd=self.browser_dir, input=json.dumps(body),
+                                             capture_output=True, text=True, encoding="utf-8", timeout=400, check=False))
+
+    def snapshot(self) -> set[str]:
+        return set(self.ps(SNAPSHOT).stdout.splitlines())
+
+    def version(self, product: Product) -> str:
+        run = subprocess.run(["curl.exe", "-sk", "--max-time", "3", f"https://localhost:{product.port}/__version"],
+                             capture_output=True, text=True, check=False)
+        found = re.search(r'"version":\s*"([^"]*)"', run.stdout)
+        return found.group(1) if found else ""
+
+    def wait_up(self, product: Product) -> bool:
+        for _ in range(90):
+            if self.version(product):
+                return True
+            time.sleep(1)
+        return False
+
+    def pid(self, product: Product) -> str:
+        return self.ps(f"(Get-CimInstance Win32_Service -Filter \"Name='{product.service}'\").ProcessId").stdout.strip()
+
+    def msi(self, action: str, package: Path, *properties: str) -> tuple[bool, str]:
+        log = self.logs / f"{package.stem}{action.replace('/', '-')}.log"
+        run = subprocess.run(["msiexec.exe", action, str(package), *properties, "/qn", "/l*v", str(log)], check=False, timeout=900)
+        tail = log.read_text(encoding="utf-16", errors="replace")[-1200:] if run.returncode and log.exists() else ""
+        return run.returncode == 0, f"msiexec exited {run.returncode}\n{tail}"
+
+    def install(self, product: Product, package: Path, what: str) -> None:
+        ok, detail = self.msi("/i", package)
+        self.check(ok, f"{product.name}: install the {what}", detail)
+        self.check(self.wait_up(product), f"{product.name}: the {what} answers")
+
+    def set_up(self, product: Product) -> None:
+        run = subprocess.run([str(PROGRAMS / product.binary), "setup", "link", "--wait", "60s"], capture_output=True, text=True, check=False)
+        links = re.findall(SETUP_LINK.format(port=product.port), run.stdout)
+        if self.check(len(links) == 1, f"{product.name}: a default install offers one first-run link", (run.stdout + run.stderr)[-400:]):
+            done = self.browser(product, "setup", link=links[0], updates="off")
+            self.check(bool(done["ok"]), f"{product.name}: setup finishes with no certificate warning", json.dumps(done))
+            self.usernames[product.name] = str(done.get("username", "admin"))
+
+    def sign_in(self, product: Product, when: str) -> None:
+        got = self.browser(product, "signin")
+        self.check(bool(got["ok"]), f"{product.name}: sign-in works {when}", json.dumps(got))
+
+    def open_shortcut(self, product: Product) -> str:
+        """Runs the Start-menu shortcut; returns the page a browser was started with."""
+        run = self.ps(rf"""
+Get-CimInstance Win32_Process | Where-Object Name -In {BROWSERS} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}
+$link = Get-ChildItem ([Environment]::GetFolderPath('CommonPrograms')) -Recurse -Filter '{product.title}.lnk'
+if (-not $link) {{ 'no shortcut'; return }}
+Start-Process -FilePath $link.FullName
+foreach ($try in 1..60) {{
+  $seen = Get-CimInstance Win32_Process | Where-Object {{ $_.Name -In {BROWSERS} -and $_.CommandLine -match 'https://localhost:\d+/' }}
+  if ($seen) {{ [regex]::Match(@($seen)[0].CommandLine, 'https://localhost:\d+/').Value; return }}
+  Start-Sleep -Seconds 1
+}}
+'no browser opened'
+""")
+        return run.stdout.strip() or run.stderr.strip()[-300:]
+
+    def menu(self, product: Product) -> None:
+        page, before = f"https://localhost:{product.port}/", self.pid(product)
+        first, again = self.open_shortcut(product), self.open_shortcut(product)
+        self.check(first == page, f"{product.name}: the Start-menu shortcut opens its page", first)
+        self.check(again == page and self.pid(product) == before, f"{product.name}: opening it again reuses the running service",
+                   f"{again}; {before} then {self.pid(product)}")
+
+    def restart(self, product: Product) -> None:
+        old = self.pid(product)
+        stopped = self.ps(f"Stop-Service {product.service} -ErrorAction Stop; (Get-Service {product.service}).Status")
+        self.check(stopped.stdout.strip() == "Stopped", f"{product.name}: the service stops", stopped.stdout + stopped.stderr)
+        code = self.ps(f"(Get-CimInstance Win32_Service -Filter \"Name='{product.service}'\").ExitCode").stdout.strip()
+        self.check(code == "0", f"{product.name}: it stops cleanly", f"exit code {code}")
+        started = self.ps(f"Start-Service {product.service} -ErrorAction Stop")
+        up = self.wait_up(product)
+        self.check(up and self.pid(product) not in ("0", old), f"{product.name}: it is back after a restart", started.stderr)
+        self.sign_in(product, "after a restart")
+
+    def crash(self, product: Product) -> None:
+        """Windows must bring back a service that died."""
+        old = self.pid(product)
+        self.ps(f"Stop-Process -Id {old} -Force")
+        for _ in range(120):
+            time.sleep(1)
+            if self.pid(product) not in ("0", "", old):
+                break
+        self.check(self.wait_up(product) and self.pid(product) != old, f"{product.name}: Windows restarts it after a crash")
+
+    def switcher(self, product: Product, siblings: list[Product]) -> None:
+        got = self.browser(product, "switcher")
+        want = {f"https://localhost:{p.port}" for p in siblings}
+        links = got.get("detail", [])
+        have = {str(link).rstrip("/") for link in links} if got["ok"] and isinstance(links, list) else set()
+        self.check(have == want, f"{product.name}: the app switcher lists {', '.join(p.name for p in siblings)}", json.dumps(got))
+
+    def uninstall(self, product: Product, package: Path, purge: bool) -> None:
+        ok, detail = self.msi("/x", package, *(["PURGE=1"] if purge else []))
+        self.check(ok, f"{product.name}: uninstall{' and delete the data' if purge else ''}", detail)
+        kept = (DATA / product.data).exists()
+        self.check(kept != purge, f"{product.name}: {'a purge removes' if purge else 'an uninstall keeps'} its data")
+
+    def upgrade(self, products: list[Product]) -> None:
+        for product in products:
+            old, new = self.packages[product.name]
+            before = self.snapshot()
+            self.install(product, old, "previous release")
+            was = self.version(product)
+            self.set_up(product)
+            self.install(product, new, "new release over it")
+            self.check(self.version(product) != was, f"{product.name}: the upgrade from {was} runs {self.version(product)}")
+            self.sign_in(product, "after the upgrade")
+            self.uninstall(product, new, purge=True)
+            self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and a purge")
+
+    def clean_install(self, products: list[Product]) -> None:
+        before = self.snapshot()
+        for product in products:
+            self.install(product, self.packages[product.name][1], "new release")
+            self.set_up(product)
+            self.menu(product)
+        for product in products if len(products) > 1 else []:
+            self.switcher(product, [p for p in products if p != product])
+        for product in products:
+            self.restart(product)
+            self.crash(product)
+        gone, kept = products[-1], products[:-1]
+        self.uninstall(gone, self.packages[gone.name][1], purge=False)
+        if len(kept) > 1:
+            time.sleep(30)
+            self.switcher(kept[0], kept[1:])
+        for product in kept:
+            self.uninstall(product, self.packages[product.name][1], purge=False)
+        for product in products:
+            shutil.rmtree(DATA / product.data, ignore_errors=True)
+        self.compare(before, self.snapshot(), "After removing everything")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--product", action="append", choices=[p.name for p in PRODUCTS], help="only this product; repeat for more")
+    parser.add_argument("--version", action="append", default=[], metavar="PRODUCT=TAG", help="test this release instead of the latest")
+    parser.add_argument("--build", action="append", default=[], metavar="PRODUCT=RUN_ID",
+                        help="test the .msi this release dry run built, upgrading from the latest release")
+    parser.add_argument("--work", type=Path, default=Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "release-acceptance")
+    parser.add_argument("--this-machine-is-disposable", action="store_true")
+    args = parser.parse_args()
+    if os.environ.get("GITHUB_ACTIONS") != "true" and not args.this_machine_is_disposable:
+        parser.error("this installs and removes software on this machine; run it on a GitHub runner")
+
+    products = [p for p in PRODUCTS if not args.product or p.name in args.product]
+    chosen, builds = pairs(args.version), pairs(args.build)
+    packages = {p.name: packages_under_test(p.name, p.repo, last_two_releases(p.repo, chosen.get(p.name)), builds.get(p.name),
+                                            "*-windows-amd64.msi", "windows-msi", args.work) for p in products}
+    run = Acceptance(packages, prepare_browser(args.work))
+    run.upgrade(products)
+    run.clean_install(products)
+    return 1 if run.finish() else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -25,7 +25,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from common import BROWSER_FILES, HERE, SETUP_LINK, Report, browser_result, download, last_two_releases, pairs
+from common import SETUP_LINK, Report, browser_result, last_two_releases, packages_under_test, pairs, prepare_browser
 
 
 @dataclass(frozen=True)
@@ -67,7 +67,7 @@ pgrep -lf '/(seed|stem|niac|trellisd)( |$)' | sed 's/^[0-9]* /running /'
 
 
 class Acceptance(Report):
-    def __init__(self, packages: dict[str, tuple[Path | None, Path]], browser: Path):
+    def __init__(self, packages: dict[str, tuple[Path, Path]], browser: Path):
         super().__init__("macOS")
         self.packages = packages
         self.browser_dir = browser
@@ -177,8 +177,6 @@ class Acceptance(Report):
     def upgrade(self, products: list[Product]) -> None:
         for product in products:
             old, new = self.packages[product.name]
-            if old is None:
-                continue
             before = self.snapshot()
             self.install(product, old, "previous release")
             was = self.version(product)
@@ -236,31 +234,9 @@ def main() -> int:
 
     products = [p for p in PRODUCTS if not args.product or p.name in args.product]
     chosen, builds = pairs(args.version), pairs(args.build)
-    packages: dict[str, tuple[Path | None, Path]] = {}
-    for product in products:
-        old, new = last_two_releases(product.repo, chosen.get(product.name))
-        run_id = builds.get(product.name)
-        found = []
-        for tag in [new] if run_id else [old, new]:
-            into = args.work / "packages" / product.name / tag
-            download(product.repo, tag, ["*-darwin-arm64.pkg"], into)
-            found.append(next(into.glob("*.pkg")))
-        if run_id:
-            into = args.work / "packages" / product.name / run_id
-            subprocess.run(["gh", "run", "download", run_id, "-R", f"MustardSeedNetworks/{product.repo}",
-                            "-n", f"macos-pkg-dryrun-{run_id}", "-D", str(into)], check=True)
-            found.append(next(into.glob("*.pkg")))
-        packages[product.name] = (found[0], found[1])
-        print(f"{product.name}: {found[0].name} -> {found[1].name}")
-
-    browser = args.work / "browser"
-    browser.mkdir(parents=True, exist_ok=True)
-    for name in BROWSER_FILES:
-        (browser / name).write_bytes((HERE / name).read_bytes())
-    subprocess.run(["npm", "ci", "--silent"], cwd=browser, check=True)
-    subprocess.run(["npx", "--no", "playwright", "install", "chromium"], cwd=browser, check=True, stdout=subprocess.DEVNULL)
-
-    run = Acceptance(packages, browser)
+    packages = {p.name: packages_under_test(p.name, p.repo, last_two_releases(p.repo, chosen.get(p.name)), builds.get(p.name),
+                                            "*-darwin-arm64.pkg", "macos-pkg-dryrun-*", args.work) for p in products}
+    run = Acceptance(packages, prepare_browser(args.work))
     run.upgrade(products)
     run.clean_install(products)
     return 1 if run.finish() else 0

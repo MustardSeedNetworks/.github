@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       products:
-        description: "macOS: only these products, separated by spaces (default: all four)"
+        description: "macOS and Windows: only these products, separated by spaces (default: all four)"
         type: string
         default: ""
       versions:
@@ -20,7 +20,7 @@ on:
         type: string
         default: ""
       builds:
-        description: "macOS: release dry runs to test instead, such as: seed=51130928324"
+        description: "macOS and Windows: release dry runs to test instead, such as: seed=51130928324"
         type: string
         default: ""
   pull_request:
@@ -80,3 +80,23 @@ jobs:
           for version in $VERSIONS; do args+=(--version "$version"); done
           for build in $BUILDS; do args+=(--build "$build"); done
           python3 scripts/release-acceptance/macos.py ${args[@]+"${args[@]}"}
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.14.0"
+      - name: Install, use, upgrade and remove the packages
+        shell: bash
+        run: |
+          args=()
+          for product in $PRODUCTS; do args+=(--product "$product"); done
+          for version in $VERSIONS; do args+=(--version "$version"); done
+          for build in $BUILDS; do args+=(--build "$build"); done
+          python scripts/release-acceptance/windows.py "${args[@]}"
