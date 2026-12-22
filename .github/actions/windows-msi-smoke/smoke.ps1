@@ -173,9 +173,11 @@ function Assert-RuntimeDirs {
 }
 
 # With helpers running, 3010 would mean a file in use waits for a reboot: the
-# MSI must stop them instead, so only 0 passes.
+# MSI must stop them instead, so only 0 passes. /norestart: under /qn a pending
+# reboot otherwise restarts the machine at once, which takes the runner down
+# mid-step with no log (G-72).
 function Invoke-Msi([string[]]$arguments, [string]$log) {
-    $p = Start-Process -FilePath msiexec.exe -ArgumentList ($arguments + @('/qn', '/l*v', "`"$log`"")) -Wait -PassThru
+    $p = Start-Process -FilePath msiexec.exe -ArgumentList ($arguments + @('/qn', '/norestart', '/l*v', "`"$log`"")) -Wait -PassThru
     $ok = if ($helpers.Count) { @(0) } else { @(0, 3010) }
     if ($p.ExitCode -notin $ok) {
         Get-Content -LiteralPath $log -Tail 80 | Write-Host
