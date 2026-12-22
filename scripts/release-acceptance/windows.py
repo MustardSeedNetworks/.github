@@ -154,6 +154,15 @@ foreach ($try in 1..60) {{
         self.check(again == page and self.pid(product) == before, f"{product.name}: opening it again reuses the running service",
                    f"{again}; {before} then {self.pid(product)}")
 
+    def service(self, product: Product) -> None:
+        mode = self.ps(f"(Get-CimInstance Win32_Service -Filter \"Name='{product.service}'\").StartMode").stdout.strip()
+        self.check(mode == "Auto", f"{product.name}: the service starts with Windows", f"start mode {mode}")
+        # A service that loses its port stops with an error. Windows restarts
+        # that one only when this flag is set; without it, only a crash counts.
+        flag = self.ps(f"sc.exe qfailureflag {product.service}").stdout
+        self.check(bool(re.search(r"FAILURE_ACTIONS_ON_NONCRASH_FAILURES\s*:\s*TRUE", flag)),
+                   f"{product.name}: Windows restarts it after it stops with an error", flag)
+
     def restart(self, product: Product) -> None:
         old = self.pid(product)
         stopped = self.ps(f"Stop-Service {product.service} -ErrorAction Stop; (Get-Service {product.service}).Status")
@@ -211,6 +220,7 @@ foreach ($try in 1..60) {{
         for product in products if len(products) > 1 else []:
             self.switcher(product, [p for p in products if p != product])
         for product in products:
+            self.service(product)
             self.restart(product)
             self.crash(product)
         gone, kept = products[-1], products[:-1]
