@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.31.2](https://github.com/MustardSeedNetworks/.github/compare/v1.31.1...v1.31.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **windows-msi:** never restart the machine and close running copies ([#502](https://github.com/MustardSeedNetworks/.github/issues/502)) ([87ba5e7](https://github.com/MustardSeedNetworks/.github/commit/87ba5e7c4d57948add2d121f60bcd71d06f2583c))
+
 ## [1.31.1](https://github.com/MustardSeedNetworks/.github/compare/v1.31.0...v1.31.1) (2026-12-22)
 
 
