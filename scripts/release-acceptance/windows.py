@@ -78,8 +78,9 @@ class Acceptance(Report):
         self.logs = Path(tempfile.mkdtemp(prefix="acceptance-msi-"))
 
     def ps(self, script: str, timeout: int = 300) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", script],
-                              capture_output=True, text=True, timeout=timeout, check=False)
+        utf8 = "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n"
+        return subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", utf8 + script],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False)
 
     def browser(self, product: Product, mode: str, **request: object) -> dict[str, object]:
         # Chromium reads the Windows trust store, so an untrusted certificate fails here.

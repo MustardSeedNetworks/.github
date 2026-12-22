@@ -26,7 +26,12 @@ from pathlib import Path
 
 from common import BROWSER_FILES, HERE, SETUP_LINK, Report, browser_result, download, last_two_releases, pairs
 
-PLAYWRIGHT_IMAGE = "mcr.microsoft.com/playwright:v1.65.2-noble"
+BROWSER_IMAGE = "accept-browser"
+# certutil gives a browser a certificate the way its own import dialog does.
+BROWSER_CONTAINERFILE = """
+FROM mcr.microsoft.com/playwright:v1.65.2-noble
+RUN apt-get update -qq && apt-get install -y -qq libnss3-tools
+"""
 
 
 @dataclass(frozen=True)
@@ -87,7 +92,7 @@ SNAPSHOT = r"""
 find /etc/ssl/certs /usr/local/share/ca-certificates /etc/pki/ca-trust /usr/share/applications \
      /usr/share/icons/hicolor /etc/systemd/system /usr/lib/systemd/system /etc/sudoers.d \
      /usr/share/polkit-1 /etc/firewalld /etc/ufw \( -type f -o -type l \) 2>/dev/null |
-  grep -E '(seed|stem|niac|trellis)|/[0-9a-f]{8}\.[0-9]$' | sort | sed 's/^/file /'
+  grep -E '(seed|stem|niac|trellis)[^/]*$|/[0-9a-f]{8}\.[0-9]$' | sort | sed 's/^/file /'
 { sha256sum /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt 2>/dev/null; } | sed 's/^/trust /'
 systemctl list-units --all --plain --no-legend --type=service,socket,timer,path | awk '$2 != "not-found" {print "unit " $1}' |
   grep -E '(seed|stem|niac|trellis)' | sort
@@ -138,7 +143,7 @@ class Acceptance(Report):
                 "screenshot": f"/work/{self.distro}-failure.png", **request}
         run = subprocess.run(
             ["podman", "run", "--rm", "-i", "--network", f"container:{self.name}", "-v", f"{self.work}:/work:Z",
-             "-w", "/work", PLAYWRIGHT_IMAGE, "node", "browser.ts"],
+             "-w", "/work", BROWSER_IMAGE, "node", "browser.ts"],
             input=json.dumps(body), capture_output=True, text=True, timeout=400, check=False,
         )
         return browser_result(run)
@@ -193,6 +198,11 @@ class Acceptance(Report):
         self.check(run.returncode == 0 and self.sh(verified).returncode == 0,
                    f"{product.name}: no certificate warning once the certificate is trusted", run.stdout + run.stderr)
 
+    def trust_in_browsers(self, product: Product) -> None:
+        for engine in ("chromium", "firefox"):
+            got = self.browser(mode="trust", engine=engine, origin=f"https://localhost:{product.port}")
+            self.check(bool(got["ok"]), f"{product.name}: Trust this certificate ends the warning in {engine.title()}", json.dumps(got))
+
     def port_fallback(self, product: Product) -> None:
         self.sh(f"systemctl stop {product.service}")
         self.sh(f"systemd-run --unit=accept-squatter python3 -m http.server {product.port}")
@@ -235,6 +245,7 @@ class Acceptance(Report):
             self.check(first == page, f"{product.name}: the menu entry opens its page", f"opened {first}")
             self.check(again == page and self.main_pid(product) == pid,
                        f"{product.name}: opening it again reuses the running copy", f"opened {again}")
+            self.trust_in_browsers(product)
             self.trust(product)
             interactive = self.sh(f"BROWSER=record-browser script -qec '{product.binary} open' /dev/null", user="desk")
             self.check(interactive.returncode == 0, f"{product.name}: `{product.binary} open` works in a terminal",
@@ -311,9 +322,11 @@ def main() -> int:
 
     browser = args.work / "browser"
     browser.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["podman", "build", "-q", "-t", BROWSER_IMAGE, "-"], check=True, text=True, stdout=subprocess.DEVNULL,
+                   input=BROWSER_CONTAINERFILE)
     for name in BROWSER_FILES:
         (browser / name).write_bytes((HERE / name).read_bytes())
-    subprocess.run(["podman", "run", "--rm", "-v", f"{browser}:/work:Z", "-w", "/work", PLAYWRIGHT_IMAGE, "npm", "ci", "--silent"], check=True)
+    subprocess.run(["podman", "run", "--rm", "-v", f"{browser}:/work:Z", "-w", "/work", BROWSER_IMAGE, "npm", "ci", "--silent"], check=True)
 
     failed = 0
     for distro in args.distro:

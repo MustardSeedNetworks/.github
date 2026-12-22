@@ -2,10 +2,16 @@
 // setup from its one-time link, signs in, and reads the app switcher. It reads
 // one JSON request on stdin, so neither the link nor the password reaches a
 // command line, and prints one JSON result.
-import { chromium, type Page } from 'playwright';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium, firefox, type Page } from 'playwright';
 
 interface Request {
-  mode: 'setup' | 'signin' | 'switcher';
+  mode: 'setup' | 'signin' | 'switcher' | 'trust';
+  /** For 'trust': the browser that gets the downloaded certificate. */
+  engine?: 'chromium' | 'firefox';
   origin: string;
   link?: string;
   username: string;
@@ -63,7 +69,7 @@ async function signIn(page: Page, request: Request): Promise<void> {
   await page.goto(request.origin);
   const password = page.locator('input[type="password"]');
   await password.waitFor({ timeout: STEP_TIMEOUT });
-  const username = page.locator('input[autocomplete~="username"]');
+  const username = page.locator('input[autocomplete~="username"], #login-username');
   if ((await username.count()) > 0) await username.fill(request.username);
   await password.fill(request.password);
   await password.press('Enter');
@@ -78,10 +84,53 @@ async function readSwitcher(page: Page): Promise<string[]> {
   return links.evaluateAll((found) => found.map((link) => (link as HTMLAnchorElement).href));
 }
 
+/**
+ * Linux: downloads the certificate from the sign-in page and gives it to the
+ * browser as an authority for websites, the "C" flag its own import dialog
+ * sets. Then a fresh start of that browser has to open the page unwarned.
+ */
+async function trustDownload(request: Request): Promise<string[]> {
+  const engine = request.engine === 'firefox' ? firefox : chromium;
+  const profile = mkdtempSync(join(tmpdir(), 'trust-'));
+  const file = join(profile, 'downloaded.crt');
+  const first = await engine.launch();
+  try {
+    const page = await first.newPage({ ignoreHTTPSErrors: true });
+    await page.goto(request.origin);
+    await page.getByTestId('sign-in-trust-certificate').locator('summary').click();
+    const download = page.waitForEvent('download', { timeout: STEP_TIMEOUT });
+    await page.getByTestId('trust-certificate-crt').click();
+    await (await download).saveAs(file);
+  } finally {
+    await first.close();
+  }
+
+  const store = request.engine === 'firefox' ? profile : join(homedir(), '.pki', 'nssdb');
+  mkdirSync(store, { recursive: true });
+  execFileSync('certutil', ['-N', '-d', `sql:${store}`, '--empty-password']);
+  execFileSync('certutil', ['-A', '-d', `sql:${store}`, '-n', 'downloaded', '-t', 'C,,', '-i', file]);
+  const again = await engine.launchPersistentContext(profile, {});
+  try {
+    const page = await again.newPage();
+    await page.goto(request.origin);
+    return [await page.title()];
+  } finally {
+    await again.close();
+  }
+}
+
 async function main(): Promise<void> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
   const request = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Request;
+  if (request.mode === 'trust') {
+    const result = await trustDownload(request).then(
+      (detail) => ({ ok: true, detail }),
+      (error: unknown) => ({ ok: false, error: String(error).slice(0, 600) }),
+    );
+    process.stdout.write(`${JSON.stringify(result)}\n`);
+    return;
+  }
   const browser = await chromium.launch();
   const page = await browser.newPage({ ignoreHTTPSErrors: request.ignoreCertificate });
   try {
