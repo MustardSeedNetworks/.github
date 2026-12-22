@@ -29,7 +29,6 @@
 #     if: ${{ !cancelled() }}
 #     permissions:
 #       contents: read
-#       actions: write
 #     uses: MustardSeedNetworks/.github/.github/workflows/ci-e2e.yml@<sha> # pin to a commit (Renovate bumps it)
 #     with:
 #       backend-result: ${{ needs.backend.result }}
@@ -246,7 +245,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      actions: write
     if: >-
       ${{ inputs.enabled && inputs.build-daemon && !cancelled() &&
           (inputs.skip-drafts == false || github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
@@ -352,7 +350,6 @@ jobs:
     needs: daemon
     permissions:
       contents: read
-      actions: write
     container:
       # The digest is the playwright-image input's default. Callers override
       # it with their own tag and digest; zizmor cannot see a default through
@@ -494,7 +491,6 @@ jobs:
     needs: daemon
     permissions:
       contents: read
-      actions: write
     container:
       image: ${{ inputs.playwright-image }} # zizmor: ignore[unpinned-images] digest is the playwright-image input default
       options: ${{ inputs.playwright-container-options }}

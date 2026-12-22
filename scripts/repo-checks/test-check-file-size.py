@@ -17,6 +17,7 @@ class FileSizeTest(unittest.TestCase):
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
         self.root = Path(self.temp_dir.name)
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
 
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
@@ -46,6 +47,29 @@ class FileSizeTest(unittest.TestCase):
         self.write("main.go", 3)
         self.write("main_test.go", 4)
         self.write("ui/src/app.ts", 2)
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_a_tracked_executable_fails(self) -> None:
+        for kind, head in (
+            ("Mach-O", b"\xcf\xfa\xed\xfe\x0c\0\0\1"),
+            ("ELF", b"\x7fELF\2\1\1\0"),
+            ("PE", b"MZ\x90\0\3\0\0\0"),
+        ):
+            with self.subTest(kind=kind):
+                self.setUp()
+                (self.root / "cmd").mkdir()
+                (self.root / "cmd/daemon").write_bytes(head)
+                self.assertEqual(self.check().returncode, 0, "untracked build output is fine")
+                subprocess.run(
+                    ["git", "add", "--force", "cmd/daemon"], cwd=self.root, check=True
+                )
+                result = self.check()
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("cmd/daemon", result.stdout)
+
+    def test_text_that_starts_with_mz_passes(self) -> None:
+        (self.root / "notes.txt").write_text("MZ is the DOS header.\n", encoding="utf-8")
+        subprocess.run(["git", "add", "--force", "notes.txt"], cwd=self.root, check=True)
         self.assertEqual(self.check().returncode, 0)
 
     def test_each_type_has_its_own_limit(self) -> None:
