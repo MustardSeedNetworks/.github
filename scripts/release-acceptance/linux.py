@@ -6,7 +6,7 @@ container per distribution, then checks what an operator meets: the first-run
 link and setup, the app-menu entry, opening it again while the product runs, a
 port fallback, the app switcher, a reboot, an upgrade and an uninstall.
 
-    linux.py --distro ubuntu --distro fedora [--version seed=v0.305.0 ...]
+    linux.py --distro ubuntu --distro fedora [--version seed=v0.305.0 ...] [--build seed=RUN_ID ...]
 
 Needs podman and a signed-in gh. Nothing it prints holds a setup code or a
 password.
@@ -18,15 +18,28 @@ import argparse
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from common import BROWSER_FILES, HERE, SETUP_LINK, SIBLINGS_TTL, Report, browser_result, download, last_two_releases, pairs
+from common import (
+    BROWSER_FILES,
+    HERE,
+    SETUP_LINK,
+    SIBLINGS_TTL,
+    Report,
+    browser_result,
+    download,
+    last_two_releases,
+    pairs,
+)
 
 BROWSER_IMAGE = "accept-browser"
+DRY_RUN = "0.0.0-dryrun-"
 # certutil gives a browser a certificate the way its own import dialog does.
 BROWSER_CONTAINERFILE = """
 FROM mcr.microsoft.com/playwright:v1.65.2-noble
@@ -62,9 +75,9 @@ RUN apt-get update && apt-get install -y systemd systemd-sysv dbus curl ca-certi
     xdg-utils libglib2.0-bin desktop-file-utils libcap2-bin python3 iproute2 procps
 """,
         "install": "apt-get update -qq && apt-get install -y",
+        "older": "--allow-downgrades",
         "remove": "apt-get remove -y",
         "purge": "apt-get purge -y",
-        "keeps_data": True,
     },
     "fedora": {
         "suffix": ".x86_64.rpm",
@@ -74,9 +87,9 @@ RUN dnf install -y systemd dbus-daemon curl ca-certificates xdg-utils glib2 \\
     desktop-file-utils libcap python3 iproute procps-ng util-linux-script
 """,
         "install": "dnf install -y",
+        "older": "--allow-downgrade",
         "remove": "dnf remove -y",
         "purge": "dnf remove -y",
-        "keeps_data": True,
     },
 }
 
@@ -153,7 +166,9 @@ class Acceptance(Report):
 
     def install(self, products: list[Product], which: int) -> str:
         files = " ".join(f"{self.package(p, which)}/*" for p in products)
-        run = self.sh(f"{self.spec['install']} {files} 2>&1", timeout=900)
+        # A dry run's version sorts below the release it upgrades from.
+        older = self.spec["older"] if any(self.versions[p.name][which].startswith(DRY_RUN) for p in products) else ""
+        run = self.sh(f"{self.spec['install']} {older} {files} 2>&1", timeout=900)
         names = ", ".join(p.name for p in products)
         self.check(run.returncode == 0, f"install {names} {'new' if which else 'previous'} release", run.stdout[-1500:])
         return run.stdout
@@ -330,19 +345,42 @@ def package_patterns(product: Product, distro: str) -> list[str]:
     return [f"{product.package}*{suffix}", *content]
 
 
+def download_build(product: Product, run_id: str, packages: Path, distros: list[str]) -> str:
+    """Fetches the packages a release dry run built; returns the version they carry."""
+    repo = f"MustardSeedNetworks/{product.repo}"
+    sha = subprocess.run(["gh", "run", "view", run_id, "-R", repo, "--json", "headSha", "-q", ".headSha"],
+                         check=True, capture_output=True, text=True).stdout.strip()
+    # GoReleaser shortens the commit to 7 or 8 characters, by repository.
+    version = DRY_RUN + sha[:7]
+    with tempfile.TemporaryDirectory(dir=packages.parent) as into:
+        subprocess.run(["gh", "run", "download", run_id, "-R", repo, "-p", "goreleaser-dryrun-*", "-D", into], check=True)
+        for distro in distros:
+            folder = packages / product.name / version / distro
+            folder.mkdir(parents=True, exist_ok=True)
+            for pattern in package_patterns(product, distro):
+                for path in Path(into).rglob(pattern):
+                    shutil.copy(path, folder)
+    return version
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--distro", action="append", choices=sorted(DISTROS), required=True)
     parser.add_argument("--version", action="append", default=[], metavar="PRODUCT=TAG", help="test this release instead of the latest")
+    parser.add_argument("--build", action="append", default=[], metavar="PRODUCT=RUN_ID", help="test what this release dry run built")
     parser.add_argument("--work", type=Path, default=Path.home() / "release-acceptance")
     parser.add_argument("--keep", action="store_true", help="leave the last container running")
     args = parser.parse_args()
 
-    chosen = pairs(args.version)
+    packages = args.work / "packages"
+    packages.mkdir(parents=True, exist_ok=True)
+    chosen, builds = pairs(args.version), pairs(args.build)
     versions = {p.name: last_two_releases(p.repo, chosen.get(p.name)) for p in PRODUCTS}
+    for product in PRODUCTS:
+        if run_id := builds.get(product.name):
+            versions[product.name] = (versions[product.name][1], download_build(product, run_id, packages, args.distro))
     for name, (old, new) in versions.items():
         print(f"{name}: {old} -> {new}")
-    packages = args.work / "packages"
     for product in PRODUCTS:
         for tag in versions[product.name]:
             for distro in args.distro:

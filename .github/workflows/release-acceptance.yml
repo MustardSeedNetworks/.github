@@ -20,7 +20,7 @@ on:
         type: string
         default: ""
       builds:
-        description: "macOS and Windows: release dry runs to test instead, such as: seed=51130928324"
+        description: "Release dry runs to test instead, such as: seed=51130928324"
         type: string
         default: ""
   pull_request:
@@ -60,6 +60,7 @@ jobs:
         run: |
           args=(--distro "$DISTRO")
           for version in $VERSIONS; do args+=(--version "$version"); done
+          for build in $BUILDS; do args+=(--build "$build"); done
           python3 scripts/release-acceptance/linux.py "${args[@]}"
 
   macos:

@@ -25,7 +25,16 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from common import SETUP_LINK, SIBLINGS_TTL, Report, browser_result, last_two_releases, packages_under_test, pairs, prepare_browser
+from common import (
+    SETUP_LINK,
+    SIBLINGS_TTL,
+    Report,
+    browser_result,
+    last_two_releases,
+    packages_under_test,
+    pairs,
+    prepare_browser,
+)
 
 
 @dataclass(frozen=True)
