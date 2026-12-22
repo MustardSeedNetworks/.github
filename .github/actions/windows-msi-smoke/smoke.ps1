@@ -104,21 +104,21 @@ function Assert-ArpIcon {
     }
 }
 
-# A second copy of the product, as an operator's console runs one: it waits for
-# a password on an input nothing is written to, so it holds the executable open
-# for as long as it is let run. Started in the data directory, to hold that too.
+# A second copy of the product, left open in an operator's console: it writes
+# its help to a pipe with no buffer that nobody reads, so it holds the
+# executable open whichever product it is. `start` sets its directory to the
+# data directory, to hold that too, and leaves no cmd.exe behind.
 function Start-SecondCopy {
-    $start = [Diagnostics.ProcessStartInfo]::new($binary, 'setup --password-stdin')
-    $start.WorkingDirectory = $dataDir
-    $start.UseShellExecute = $false
-    $start.RedirectStandardInput = $true
-    $copy = [Diagnostics.Process]::Start($start)
-    if ($copy.WaitForExit(3000)) { throw "the second copy of $binary exited $($copy.ExitCode) at once, so it holds nothing open" }
-    Write-Host "A second copy of $env:BINARY_NAME runs as pid $($copy.Id)."
-    # Keep the input open, or it stops waiting; let the process go, because a
-    # handle to it here would hold the executable open after it ends.
-    $script:secondInput = $copy.StandardInput
-    $copy.Dispose()
+    if ($script:unread) { $script:unread.Dispose() }
+    $pipe = "msi-smoke-$([guid]::NewGuid().ToString('N'))"
+    $script:unread = [IO.Pipes.NamedPipeServerStream]::new($pipe, [IO.Pipes.PipeDirection]::In, 1,
+        [IO.Pipes.PipeTransmissionMode]::Byte, [IO.Pipes.PipeOptions]::None, 0, 0)
+    $line = "start `"`" /b /d `"$dataDir`" `"$binary`" --help > \\.\pipe\$pipe 2>&1"
+    Start-Process -FilePath cmd.exe -ArgumentList "/d /s /c `"$line`"" -WindowStyle Hidden
+    Start-Sleep -Seconds 3
+    $copy = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $binary -and $_.CommandLine -match '--help' })
+    if ($copy.Count -ne 1) { throw "expected one second copy of $binary left running, found $($copy.Count)" }
+    Write-Host "A second copy of $env:BINARY_NAME runs as pid $($copy[0].ProcessId)."
 }
 
 # The product and each helper running, as they would be in a signed-in user's
