@@ -1,0 +1,38 @@
+name: 'Retry cosign signing'
+description: >-
+  Puts a cosign that retries sign-blob ahead of the installed one, for every
+  later step of the job, goreleaser included. Run it after the step that
+  installs cosign.
+
+runs:
+  using: composite
+  steps:
+    - name: Put the retrying cosign first on PATH
+      shell: bash
+      run: |
+        set -euo pipefail
+        real="$(command -v cosign)" || {
+          echo "::error::cosign is not installed; run this action after the step that installs it"
+          exit 1
+        }
+        dir="${RUNNER_TEMP}/cosign-retry"
+        if [ "${real}" = "${dir}/cosign" ]; then
+          exit 0
+        fi
+        mkdir -p "${dir}"
+        # $GITHUB_ACTION_PATH, not the expression: see repo-checks.
+        install -m 0755 "${GITHUB_ACTION_PATH}/cosign" "${dir}/cosign"
+        printf '%s\n' "${real}" >"${dir}/real-cosign"
+        echo "${dir}" >>"${GITHUB_PATH}"
+
+    # A PATH change only shows in the next step.
+    - name: Check that later steps get it
+      shell: bash
+      run: |
+        set -euo pipefail
+        found="$(command -v cosign)"
+        if [ "${found}" != "${RUNNER_TEMP}/cosign-retry/cosign" ]; then
+          echo "::error::cosign is still ${found}, so signing would not be retried"
+          exit 1
+        fi
+        cosign version
