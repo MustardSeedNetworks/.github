@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.27.1](https://github.com/MustardSeedNetworks/.github/compare/v1.27.0...v1.27.1) (2026-12-22)
+
+
+### Miscellaneous
+
+* **renovate:** one golangci-lint pin per repo, in ci.yml ([#482](https://github.com/MustardSeedNetworks/.github/issues/482)) ([68bbe61](https://github.com/MustardSeedNetworks/.github/commit/68bbe61113a218704e522f2a9fd51fa7ac341470))
+
 ## [1.27.0](https://github.com/MustardSeedNetworks/.github/compare/v1.26.0...v1.27.0) (2026-12-22)
 
 
