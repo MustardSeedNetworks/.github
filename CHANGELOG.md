@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.31.3](https://github.com/MustardSeedNetworks/.github/compare/v1.31.2...v1.31.3) (2026-12-22)
+
+
+### Bug Fixes
+
+* fail on committed executables and drop write access from the e2e jobs ([#510](https://github.com/MustardSeedNetworks/.github/issues/510)) ([547b022](https://github.com/MustardSeedNetworks/.github/commit/547b0226585fab5b089858fa997f30b51360243d))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.31.2 ([#511](https://github.com/MustardSeedNetworks/.github/issues/511)) ([8d4eaa6](https://github.com/MustardSeedNetworks/.github/commit/8d4eaa665fecdb8ab8fc876d56e052dbacc954bc))
+
 ## [1.31.2](https://github.com/MustardSeedNetworks/.github/compare/v1.31.1...v1.31.2) (2026-12-22)
 
 
