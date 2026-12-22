@@ -1,0 +1,72 @@
+#!/bin/bash
+# build.sh <product>: build the packages that prove.sh offers, from
+# the product checkout in the current directory.
+#
+# An updater installs only what the product's release workflow signed, and these
+# packages are not. So this build uses a copy of roots whose signature check
+# accepts them. The change exists in this throwaway checkout alone: nothing here
+# is uploaded, and no product or roots source has a way to switch the check off.
+set -euo pipefail
+NAME=$1
+ROOTS=github.com/MustardSeedNetworks/roots
+PKGS=/tmp/pkgs
+
+go mod download "$ROOTS"
+cp -R "$(go list -m -f '{{.Dir}}' "$ROOTS")" /tmp/roots
+chmod -R u+w /tmp/roots
+python3 - <<'P'
+path = "/tmp/roots/pkg/release/verify.go"
+source = open(path).read()
+head = "func (v *Verifier) verifyDigest(tag, dir, asset string, digest []byte) error {\n"
+assert source.count(head) == 1, "roots changed: verifyDigest is not where this expects it"
+open(path, "w").write(source.replace(head, head + "\tif len(digest) > 0 {\n\t\treturn nil\n\t}\n"))
+P
+go mod edit -replace "$ROOTS=/tmp/roots"
+
+npm ci --prefix ui
+npm run build --prefix ui
+
+package() { # package <version> <binary>
+  SEED_SKIP_WIFI_HELPER=1 ./deploy/macos/build-pkg.sh "$2" "$1" >"/tmp/package-$1.log" 2>&1 ||
+    { tail -20 "/tmp/package-$1.log"; exit 1; }
+  local asset="$NAME-$1-darwin-arm64.pkg" dir="$PKGS/v$1"
+  mkdir -p "$dir"
+  cp "dist/$asset" "$dir/"
+  # Fetched with every release; the patched check does not read them.
+  touch "$dir/$asset.cosign.bundle" "$dir/checksums.txt" "$dir/checksums.txt.cosign.bundle" \
+    "$dir/$NAME-slsa-provenance.intoto.jsonl"
+}
+
+# As each product's own macOS release is built: Seed and NIAC bind system libraries.
+cgo=1
+[ "$NAME" = stem ] && cgo=0
+
+for version in 0.98.0 0.99.0; do
+  CGO_ENABLED=$cgo go build -trimpath \
+    -ldflags "-X $(go list -m)/internal/version.Version=$version" \
+    -o "/tmp/$NAME-$version" "./cmd/$NAME"
+  reported=$("/tmp/$NAME-$version" version)
+  [[ $reported == *"$version"* ]] || { echo "::error::the build reports $reported, want $version"; exit 1; }
+  package "$version" "/tmp/$NAME-$version"
+done
+
+# A release that never comes up.
+mkdir -p /tmp/broken
+cat >/tmp/broken/main.go <<'G'
+package main
+
+import (
+	"fmt"
+	"os"
+)
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "version" {
+		fmt.Println("0.99.1")
+		return
+	}
+	os.Exit(1)
+}
+G
+CGO_ENABLED=0 go build -o "/tmp/$NAME-0.99.1" /tmp/broken/main.go
+package 0.99.1 "/tmp/$NAME-0.99.1"
