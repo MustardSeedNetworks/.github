@@ -135,7 +135,28 @@ function Start-SecondCopy {
     Start-Sleep -Seconds 3
     $copy = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $binary -and $_.CommandLine -match '--help' })
     if ($copy.Count -ne 1) { throw "expected one second copy of $binary left running, found $($copy.Count)" }
-    Write-Host "A second copy of $env:BINARY_NAME runs as pid $($copy[0].ProcessId)."
+    $script:secondCopy = $copy[0].ProcessId
+    Write-Host "A second copy of $env:BINARY_NAME runs as pid $script:secondCopy."
+}
+
+# Another program, such as a virus scanner, reading the executable. It lets go
+# 3 s after the second copy is stopped, so an MSI that waits only for its own
+# processes to end finds the file in use and asks for a restart.
+function Start-Reader {
+    $read = '$f = [IO.File]::Open($env:READ_FILE, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read); Set-Content -LiteralPath $env:READ_MARK -Value open; ' +
+        'Wait-Process -Id $env:READ_UNTIL -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3; $f.Dispose()'
+    $env:READ_FILE = $binary
+    $env:READ_MARK = Join-Path $logs 'reader.txt'
+    $env:READ_UNTIL = $script:secondCopy
+    $reader = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', $read -PassThru
+    Remove-Item Env:READ_FILE, Env:READ_UNTIL
+    $deadline = (Get-Date).AddSeconds(30)
+    while (-not (Test-Path -LiteralPath $env:READ_MARK)) {
+        if ($reader.HasExited -or (Get-Date) -gt $deadline) { throw "no reader opened $binary" }
+        Start-Sleep -Milliseconds 100
+    }
+    Remove-Item -LiteralPath $env:READ_MARK
+    Remove-Item Env:READ_MARK
 }
 
 # The product and each helper running, as they would be in a signed-in user's
@@ -342,6 +363,7 @@ if ($env:NEWER_MSI) {
     Write-Host "The upgrade kept the service's environment."
 }
 Start-Copies
+Start-Reader
 Invoke-Msi @('/fa', "`"$msi`"") (Join-Path $logs 'repair.log')
 Assert-Installed $before
 Assert-ServiceEnvironment 'After a repair'
