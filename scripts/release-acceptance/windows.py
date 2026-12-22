@@ -249,7 +249,7 @@ def main() -> int:
     parser.add_argument("--product", action="append", choices=[p.name for p in PRODUCTS], help="only this product; repeat for more")
     parser.add_argument("--version", action="append", default=[], metavar="PRODUCT=TAG", help="test this release instead of the latest")
     parser.add_argument("--build", action="append", default=[], metavar="PRODUCT=RUN_ID",
-                        help="test the .msi this release dry run built, upgrading from the latest release")
+                        help="test a clean install of the .msi this release dry run built")
     parser.add_argument("--work", type=Path, default=Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "release-acceptance")
     parser.add_argument("--this-machine-is-disposable", action="store_true")
     args = parser.parse_args()
@@ -261,7 +261,8 @@ def main() -> int:
     packages = {p.name: packages_under_test(p.name, p.repo, last_two_releases(p.repo, chosen.get(p.name)), builds.get(p.name),
                                             "*-windows-amd64.msi", "*windows-msi", args.work) for p in products}
     run = Acceptance(packages, prepare_browser(args.work))
-    run.upgrade(products)
+    # An .msi refuses to replace a newer version, and a dry run's sorts below every release.
+    run.upgrade([p for p in products if p.name not in builds])
     run.clean_install(products)
     return 1 if run.finish() else 0
 
