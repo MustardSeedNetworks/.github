@@ -24,6 +24,14 @@
 # records the stop, and the count restarts after it, so a PR someone fixes and
 # re-arms gets the same two attempts again.
 #
+# A push restarts the count too, on a PR a person opened: the ejections before
+# it say nothing about the new commits (niac-go#3687 was taken out for two that
+# its fix had already answered). A bot's PR keeps its count, because its pushes
+# are rebases, and those fed the loop above. GitHub does not record when a
+# commit was pushed, so a push is dated by its commit or by the force-push
+# event. A commit made before an ejection and pushed after it therefore does not
+# restart the count; the PR is stopped once, and that stop restarts it.
+#
 # It runs on `merge_group: checks_requested`, not on `pull_request: dequeued`
 # (the only merge_group activity that starts a workflow; `destroyed` does not).
 # The dequeued run's actor is github-merge-queue[bot], and on `pull_request`
@@ -117,12 +125,15 @@ jobs:
                 repository(owner: $owner, name: $name) {
                   pullRequest(number: $number) {
                     timelineItems(first: 100, after: $endCursor,
-                                  itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT, ISSUE_COMMENT]) {
+                                  itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT, ISSUE_COMMENT,
+                                              PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT]) {
                       pageInfo { hasNextPage endCursor }
                       nodes {
                         __typename
                         ... on RemovedFromMergeQueueEvent { createdAt reason }
                         ... on IssueComment { createdAt body author { login } }
+                        ... on PullRequestCommit { commit { committedDate } }
+                        ... on HeadRefForcePushedEvent { createdAt }
                       }
                     }
                   }
@@ -134,7 +145,7 @@ jobs:
               query($owner: String!, $name: String!, $number: Int!) {
                 repository(owner: $owner, name: $name) {
                   pullRequest(number: $number) {
-                    id isInMergeQueue autoMergeRequest { enabledAt } author { login }
+                    id isInMergeQueue autoMergeRequest { enabledAt } author { login __typename }
                   }
                 }
               }
@@ -162,24 +173,33 @@ jobs:
           MARKER = "<!-- merge-queue-ejection -->"
           ACTIONS_BOT = {"github-actions", "github-actions[bot]"}
           RENOVATE = {"renovate", "renovate[bot]"}
+          PUSH = {"PullRequestCommit", "HeadRefForcePushedEvent"}
 
           repo, number = os.environ["REPO"], os.environ["PR"]
 
+
+          def when(item: dict) -> str:
+              return item["createdAt"] if "createdAt" in item else item["commit"]["committedDate"]
+
+
           with open("timeline.jsonl") as fh:
-              items = sorted((json.loads(line) for line in fh if line.strip()),
-                             key=lambda item: item["createdAt"])
+              items = sorted((json.loads(line) for line in fh if line.strip()), key=when)
           with open("pr.json") as fh:
               pr = json.load(fh)
 
+          bot = pr["author"]["__typename"] == "Bot"
           failed = 0
           for item in items:
-              if item["__typename"] == "IssueComment":
+              if item["__typename"] in PUSH:
+                  if not bot:
+                      failed = 0
+              elif item["__typename"] == "IssueComment":
                   if (item["author"] or {}).get("login") in ACTIONS_BOT and MARKER in item["body"]:
                       failed = 0
               elif item["reason"] == "failed_checks":
                   failed += 1
 
-          print(f"#{number}: {failed} failed-checks ejection(s) since the last stop; the limit is {LIMIT}")
+          print(f"#{number}: {failed} failed-checks ejection(s) since the last stop{'' if bot else ' or push'}; the limit is {LIMIT}")
           if failed < LIMIT:
               raise SystemExit(0)
 

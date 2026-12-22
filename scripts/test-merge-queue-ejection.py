@@ -6,7 +6,7 @@ failed-checks ejections. Each case runs the workflow step's real script against
 a stand-in `gh` that serves a fixture timeline and records every call, so the
 stop must fire on the second failure, stay quiet on the first and on every
 removal that is not a check failure, and restart its count only after its own
-comment.
+comment or, on a PR a person opened, after a push.
 """
 
 from __future__ import annotations
@@ -74,10 +74,19 @@ def comment(minute: int, login: str, body: str = MARKER) -> dict:
             "body": body, "author": {"login": login}}
 
 
+def commit(minute: int) -> dict:
+    return {"__typename": "PullRequestCommit",
+            "commit": {"committedDate": f"2026-10-07T14:{minute:02d}:00Z"}}
+
+
+def force_push(minute: int) -> dict:
+    return {"__typename": "HeadRefForcePushedEvent", "createdAt": f"2026-10-07T14:{minute:02d}:00Z"}
+
+
 def pr(author: str = "renovate", queued: bool = False, armed: bool = True) -> dict:
     return {"id": "PR_kwDO731", "isInMergeQueue": queued,
             "autoMergeRequest": {"enabledAt": "2026-10-06T10:58:55Z"} if armed else None,
-            "author": {"login": author}}
+            "author": {"login": author, "__typename": "User" if author == "krisarmstrong" else "Bot"}}
 
 
 class MergeQueueEjection(unittest.TestCase):
@@ -202,6 +211,38 @@ class MergeQueueEjection(unittest.TestCase):
         code, out, calls = self.run_step(timeline, pr())
         self.assertEqual(code, 0, out)
         self.assertEqual(calls, [])
+
+    def test_a_persons_push_restarts_the_count(self) -> None:
+        # niac-go#3687: two ejections, then the fix, then removed again on entry.
+        for push in (commit(10), force_push(10)):
+            code, out, calls = self.run_step(
+                [commit(0), removed(1, "failed_checks"), removed(9, "failed_checks"), push],
+                pr(author="krisarmstrong", queued=True))
+            self.assertEqual(code, 0, out)
+            self.assertIn("0 failed-checks ejection(s) since the last stop or push", out)
+            self.assertEqual(calls, [])
+
+    def test_two_failures_after_a_persons_push_stop_the_pr(self) -> None:
+        timeline = [removed(1, "failed_checks"), commit(2), removed(3, "failed_checks"),
+                    removed(9, "failed_checks")]
+        code, out, calls = self.run_step(timeline, pr(author="krisarmstrong"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.mutations(calls), ["disablePullRequestAutoMerge"])
+        self.assertIn("2 times", self.comments(calls)[0])
+
+    def test_a_rebase_dated_before_the_failures_restarts_the_count(self) -> None:
+        # The commit keeps an old date; only the force-push event is new.
+        timeline = [removed(3, "failed_checks"), removed(9, "failed_checks"), commit(2), force_push(12)]
+        code, out, calls = self.run_step(timeline, pr(author="krisarmstrong"))
+        self.assertEqual(code, 0, out)
+        self.assertEqual(calls, [])
+
+    def test_a_bots_push_does_not_restart_the_count(self) -> None:
+        timeline = [removed(1, "failed_checks"), removed(9, "failed_checks"), commit(10), force_push(11)]
+        for author in ("renovate", "msn-ci-bot"):
+            code, out, calls = self.run_step(timeline, pr(author=author))
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.mutations(calls), ["disablePullRequestAutoMerge"])
 
     def test_a_marker_from_anyone_else_does_not_restart_it(self) -> None:
         timeline = [removed(1, "failed_checks"), comment(2, "krisarmstrong"),
