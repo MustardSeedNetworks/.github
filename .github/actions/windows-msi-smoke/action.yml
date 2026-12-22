@@ -11,12 +11,17 @@ description: >-
   runtime directories it checks their ACL, plants a stale file, a stale
   socket and a wrong-ACL directory before the reinstall, checks the reinstall
   fixes the ACL, clears the file and starts the service beside the socket, and
-  checks every uninstall removes the directories.
+  checks every uninstall removes the directories. With a newer MSI it upgrades
+  to it, which must keep the environment the operator gave the service.
 
 inputs:
   msi:
     description: 'Path of the MSI.'
     required: true
+  newer-msi:
+    description: 'Path of an MSI of a later version, built with the same inputs; empty to skip the upgrade.'
+    required: false
+    default: ''
   product-name:
     description: 'The product-name the MSI was built with.'
     required: true
@@ -71,6 +76,7 @@ runs:
       shell: pwsh
       env:
         MSI: ${{ inputs.msi }}
+        NEWER_MSI: ${{ inputs.newer-msi }}
         PRODUCT: ${{ inputs.product-name }}
         BINARY_NAME: ${{ inputs.binary-name }}
         INSTALL_DIR: ${{ inputs.install-dir-name }}

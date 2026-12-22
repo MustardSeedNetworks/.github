@@ -53,6 +53,14 @@
                       Name="DataDir" Type="raw" Bitness="always64" />
     </Property>
 
+    <!-- The settings an operator gave the service. Replacing an older version
+         removes its service and so its settings, before this one is installed;
+         AppSearch reads them first. -->
+    <Property Id="SERVICEENVIRONMENT">
+      <RegistrySearch Id="ServiceEnvironmentSearch" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\$(var.ServiceName)"
+                      Name="Environment" Type="raw" Bitness="always64" />
+    </Property>
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="$(var.InstallDirName)" />
     </StandardDirectory>
@@ -75,6 +83,11 @@
         </ServiceInstall>
         <ServiceControl Id="ServiceControl" Name="$(var.ServiceName)" Start="install" Stop="both"
                         Remove="uninstall" Wait="yes" />
+        <!-- An in-place update renames the running executable to .old, .old1
+             and so on. Only a real uninstall removes them: during an update one
+             of them is the updater that runs this installer. A row whose
+             directory property is unset is skipped. -->
+        <RemoveFile Id="OldBinaries" Name="$(var.BinaryName).old*" Property="OLDBINARYDIR" On="uninstall" />
         <Environment Id="Path" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set" System="yes" />
       </Component>
 
@@ -88,6 +101,11 @@
         <RegistryValue Root="HKLM" Key="Software\$(var.Manufacturer)\$(var.ProductName)" Name="DataDir"
                        Value="[DATADIR]" Type="string" KeyPath="yes" />
         <util:RemoveFolderEx Property="PURGEDIR" On="uninstall" Condition="PURGE = &quot;1&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      </Component>
+
+      <Component Id="ServiceEnvironment" Directory="INSTALLFOLDER" Condition="SERVICEENVIRONMENT">
+        <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\$(var.ServiceName)" Name="Environment"
+                       Value="[SERVICEENVIRONMENT]" Type="multiString" KeyPath="yes" />
       </Component>
 
       <Component Id="Firewall" Directory="INSTALLFOLDER" Condition="FIREWALL = &quot;1&quot;">
@@ -111,6 +129,9 @@
     </Property>
 <?endif?>
 
+    <SetProperty Id="OLDBINARYDIR" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute"
+                 Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+
     <!--
       Deferred actions run elevated, as LocalSystem, between InstallInitialize
       and InstallFinalize, through WixQuietExec (or WixSilentExec where the
@@ -121,6 +142,15 @@
     <SetProperty Id="SetupReset" Value="&quot;[#ProductExe]&quot; setup reset" Before="SetupReset" Sequence="execute" />
     <CustomAction Id="SetupReset" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
+
+    <!-- A REG_MULTI_SZ read by a search and written back gains an empty string
+         at each end, and Windows stops reading a service's environment at the
+         first one. An install that cannot put this right must fail: the
+         service would start without its settings. -->
+    <SetProperty Id="TrimServiceEnvironment" Sequence="execute" Before="TrimServiceEnvironment"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\$(var.ServiceName)'; $kept = @((Get-ItemProperty -LiteralPath $key).Environment | Where-Object { $_ }); Set-ItemProperty -LiteralPath $key -Name Environment -Type MultiString -Value $kept&quot;" />
+    <CustomAction Id="TrimServiceEnvironment" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="check" />
 
     <SetProperty Id="TrustCert" Value="&quot;[#ProductExe]&quot; install-ca --wait 60s" Before="TrustCert" Sequence="execute" />
     <CustomAction Id="TrustCert" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
@@ -167,6 +197,8 @@
     <InstallExecuteSequence>
       <Custom Action="StopProduct" After="StopServices" />
       <Custom Action="SetupReset" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="TrimServiceEnvironment" After="InstallServices"
+              Condition="SERVICEENVIRONMENT AND NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="UntrustCert" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="TrustCert" After="StartServices"
