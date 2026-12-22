@@ -168,6 +168,8 @@ runs:
       with:
         version: ${{ steps.golangci.outputs.version }}
         install-only: true
+        # It would save an empty cache under the key the lint job restores.
+        skip-cache: true
 
     - name: CI conformance
       id: conformance
