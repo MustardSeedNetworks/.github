@@ -143,7 +143,7 @@ function Start-SecondCopy {
 # 3 s after the second copy is stopped, so an MSI that waits only for its own
 # processes to end finds the file in use and asks for a restart.
 function Start-Reader {
-    $read = '$f = [IO.File]::Open($env:READ_FILE, "Open", "Read", "Read"); Set-Content -LiteralPath $env:READ_MARK -Value open; ' +
+    $read = '$f = [IO.File]::Open($env:READ_FILE, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read); Set-Content -LiteralPath $env:READ_MARK -Value open; ' +
         'Wait-Process -Id $env:READ_UNTIL -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3; $f.Dispose()'
     $env:READ_FILE = $binary
     $env:READ_MARK = Join-Path $logs 'reader.txt'
