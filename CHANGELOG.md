@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.28.0](https://github.com/MustardSeedNetworks/.github/compare/v1.27.1...v1.28.0) (2026-12-22)
+
+
+### Features
+
+* **workflows:** share codeql, scorecard, link check, label sync and PR hygiene (G-49) ([#488](https://github.com/MustardSeedNetworks/.github/issues/488)) ([bde6f3d](https://github.com/MustardSeedNetworks/.github/commit/bde6f3d17f133d632740da4796a29c681b2e9565))
+
+
+### Bug Fixes
+
+* **deps:** update dependency renovate to v45 ([#352](https://github.com/MustardSeedNetworks/.github/issues/352)) ([b209c87](https://github.com/MustardSeedNetworks/.github/commit/b209c8702b68061035d9dcba24308f0068bed2cc))
+
 ## [1.27.1](https://github.com/MustardSeedNetworks/.github/compare/v1.27.0...v1.27.1) (2026-12-22)
 
 
