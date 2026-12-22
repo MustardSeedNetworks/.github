@@ -308,7 +308,8 @@
       "managerFilePatterns": [
         "/^Makefile$/",
         "/^mk/.+\\.mk$/",
-        "/^\\.github/workflows/.+\\.ya?ml$/"
+        "/^\\.github/workflows/.+\\.ya?ml$/",
+        "/^scripts/repo-checks/.+\\.sh$/"
       ]
     },
     {

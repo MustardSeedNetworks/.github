@@ -126,6 +126,8 @@ jobs:
           python3 scripts/repo-checks/test-check-release-notes.py
           python3 scripts/repo-checks/test-check-filename-policy.py
           python3 scripts/repo-checks/test-check-file-size.py
+          python3 scripts/repo-checks/test-check-npm-audit.py
+          python3 scripts/repo-checks/test-check-untracked-todo.py
           python3 scripts/repo-checks/test-run.py
 
       # A syntax error in the conformance script fails every product repo's
