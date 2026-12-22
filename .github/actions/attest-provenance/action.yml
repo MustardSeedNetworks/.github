@@ -1,0 +1,55 @@
+name: 'Attest provenance'
+description: >-
+  GitHub's SLSA build-provenance attestation, tried up to 3 times: it writes
+  to Sigstore's public log, and one timeout there failed a whole release
+  (stem 0.53.1). Fails when the third try does. Needs id-token: write and
+  attestations: write.
+
+inputs:
+  subject-checksums:
+    description: Path of a checksums file naming what to attest, "<sha256>  <filename>" a line.
+    required: true
+
+outputs:
+  bundle-path:
+    description: Path of the attestation bundle.
+    value: ${{ steps.third.outputs.bundle-path || steps.second.outputs.bundle-path || steps.first.outputs.bundle-path }}
+
+runs:
+  using: composite
+  steps:
+    - name: Attest
+      id: first
+      continue-on-error: true
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-checksums: ${{ inputs.subject-checksums }}
+
+    - name: Wait after the first failure
+      if: steps.first.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "::warning::the attestation failed (try 1 of 3); trying again in 10s"
+        sleep 10
+
+    - name: Attest, second try
+      id: second
+      if: steps.first.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-checksums: ${{ inputs.subject-checksums }}
+
+    - name: Wait after the second failure
+      if: steps.second.outcome == 'failure'
+      shell: bash
+      run: |
+        echo "::warning::the attestation failed (try 2 of 3); trying again in 20s"
+        sleep 20
+
+    - name: Attest, last try
+      id: third
+      if: steps.second.outcome == 'failure'
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-checksums: ${{ inputs.subject-checksums }}
