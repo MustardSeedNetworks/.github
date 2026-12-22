@@ -536,6 +536,8 @@ jobs:
           run-key-name: TrellisScanHelper
           run-key-target: trellis-scanhelper.exe
           extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          shortcut-args: open
+          icon: trellis/ui/public/favicon.ico
           output: dist/trellis-selftest.msi
 
       - name: Install, check, uninstall
@@ -552,6 +554,8 @@ jobs:
           run-key-name: TrellisScanHelper
           run-key-target: trellis-scanhelper.exe
           extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          shortcut-args: open
+          icon: 'true'
 
       - name: Upload the MSI logs
         if: failure()

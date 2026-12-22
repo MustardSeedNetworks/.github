@@ -9,6 +9,7 @@ $installDir = Split-Path -Parent $binary
 $logs = Join-Path $env:RUNNER_TEMP 'msi-logs'
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
 $runKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
+$shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) "$env:PRODUCT.lnk"
 
 function Get-Lines([string]$value) {
     @($value -split "`r?`n" | ForEach-Object Trim | Where-Object { $_ })
@@ -57,6 +58,48 @@ function Assert-Removed([string]$when) {
     }
     foreach ($name in $runtimeDirs.Keys) {
         if (Test-Path -LiteralPath (Join-Path $dataDir $name)) { throw "$when, runtime directory $name is still there" }
+    }
+    if (Test-Path -LiteralPath $shortcut) { throw "$when, the Start-menu shortcut $shortcut is still there" }
+}
+
+function Assert-Shortcut {
+    if (-not $env:SHORTCUT_ARGS) {
+        if (Test-Path -LiteralPath $shortcut) { throw "the MSI made a shortcut it was not asked for: $shortcut" }
+        return
+    }
+    if (-not (Test-Path -LiteralPath $shortcut)) { throw "Start-menu shortcut $shortcut was not created" }
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+    # 7 is SW_SHOWMINNOACTIVE, what Show="minimized" writes.
+    if ($link.TargetPath -ne $binary -or $link.Arguments -ne $env:SHORTCUT_ARGS -or $link.WindowStyle -ne 7) {
+        throw "shortcut runs '$($link.TargetPath)' '$($link.Arguments)' style $($link.WindowStyle); want '$binary' '$env:SHORTCUT_ARGS' style 7"
+    }
+    if (($env:ICON -eq 'true') -ne ($link.IconLocation -match 'ProductIcon\.ico')) {
+        throw "shortcut icon is '$($link.IconLocation)' (icon: $env:ICON)"
+    }
+    Write-Host "Start-menu shortcut runs $binary $env:SHORTCUT_ARGS, minimized."
+}
+
+# Windows Installer registers ARPPRODUCTICON as the product's ProductIcon under
+# Installer\Products\<packed ProductCode>, which Add/Remove Programs reads; it
+# writes no DisplayIcon to the Uninstall key for an MSI (the install log shows
+# ProductInfo(...ProductIcon=ProductIcon.ico) and IconCreate).
+function Assert-ArpIcon {
+    $entry = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+        Where-Object { $_.DisplayName -eq $env:PRODUCT }
+    if (@($entry).Count -ne 1) { throw "expected one Add/Remove Programs entry for $env:PRODUCT, found $(@($entry).Count)" }
+    # The packed form: the first three GUID groups reversed, then each byte of
+    # the last two with its nibbles swapped.
+    $hex = $entry.PSChildName.Trim('{}').Replace('-', '')
+    $reverse = { param($s) -join $s[($s.Length - 1)..0] }
+    $packed = (& $reverse $hex.Substring(0, 8)) + (& $reverse $hex.Substring(8, 4)) + (& $reverse $hex.Substring(12, 4)) +
+        (-join (16..30 | Where-Object { $_ % 2 -eq 0 } | ForEach-Object { "$($hex[$_ + 1])$($hex[$_])" }))
+    $icon = (Get-ItemProperty "HKLM:\SOFTWARE\Classes\Installer\Products\$packed" -Name ProductIcon -ErrorAction SilentlyContinue).ProductIcon
+    if ($env:ICON -eq 'true') {
+        if ($icon -notmatch 'ProductIcon\.ico$' -or -not (Test-Path -LiteralPath $icon)) {
+            throw "Add/Remove Programs icon (Installer\Products\$packed ProductIcon) is '$icon'"
+        }
+    } elseif ($icon -or $entry.DisplayIcon) {
+        throw "Add/Remove Programs has icon '$icon$($entry.DisplayIcon)' the MSI was not given"
     }
 }
 
@@ -170,6 +213,8 @@ function Assert-Installed($before) {
         if ($value -ne $want) { throw "Run value $env:RUN_KEY_NAME is '$value'; want '$want'" }
     }
     Assert-RuntimeDirs
+    Assert-Shortcut
+    Assert-ArpIcon
 
     if ($env:UPDATE_TASK -and -not (Get-ScheduledTask -TaskName $env:UPDATE_TASK -ErrorAction SilentlyContinue)) {
         throw "scheduled task '$env:UPDATE_TASK' was not registered"

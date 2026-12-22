@@ -106,6 +106,20 @@ inputs:
       product creates and secures those itself.
     required: false
     default: ''
+  shortcut-args:
+    description: >-
+      Arguments for a Start-menu shortcut named after the product that runs the
+      binary, e.g. `open`. It starts minimized, so a console binary does not
+      cover the window it opens. Uninstall removes it. Empty: no shortcut.
+    required: false
+    default: ''
+  icon:
+    description: >-
+      Path of an .ico for the shortcut and for Add/Remove Programs. Give it
+      sizes up to 256 px (16, 32, 48, 256 at least); a favicon's 16 and 32 look
+      blurred there. Empty: Windows' default icon.
+    required: false
+    default: ''
   output:
     description: 'Path of the MSI to write.'
     required: true
@@ -166,6 +180,8 @@ runs:
         RUN_KEY_NAME: ${{ inputs.run-key-name }}
         RUN_KEY_TARGET: ${{ inputs.run-key-target }}
         EXTRA_DIRS: ${{ inputs.extra-dirs }}
+        SHORTCUT_ARGS: ${{ inputs.shortcut-args }}
+        ICON: ${{ inputs.icon }}
         OUTPUT: ${{ inputs.output }}
       run: |
         $ErrorActionPreference = 'Stop'
@@ -190,7 +206,7 @@ runs:
         $extras = Join-Path $env:RUNNER_TEMP 'windows-msi-extras.wxs'
         & (Join-Path $env:GITHUB_ACTION_PATH 'extras.ps1') -Output $extras -BinaryName $env:BINARY_NAME `
           -ExtraBinaries $env:EXTRA_BINARIES -RunKeyName $env:RUN_KEY_NAME -RunKeyTarget $env:RUN_KEY_TARGET `
-          -ExtraDirs $env:EXTRA_DIRS
+          -ExtraDirs $env:EXTRA_DIRS -ShortcutArgs $env:SHORTCUT_ARGS -Icon $env:ICON
 
         $arguments = @(
           'build', (Join-Path $env:GITHUB_ACTION_PATH 'product.wxs'), $extras, '-arch', 'x64',

@@ -1,5 +1,6 @@
 # Writes the WiX fragment for the windows-msi action's optional inputs:
-# helper binaries, the sign-in Run value and runtime directories. product.wxs
+# helper binaries, the sign-in Run value, runtime directories, the Start-menu
+# shortcut and the icon. product.wxs
 # references its ComponentGroup, so with every input empty the fragment adds
 # nothing and the MSI is what it was without them.
 [CmdletBinding()]
@@ -9,7 +10,9 @@ param(
     [string]$ExtraBinaries = '',
     [string]$RunKeyName = '',
     [string]$RunKeyTarget = '',
-    [string]$ExtraDirs = ''
+    [string]$ExtraDirs = '',
+    [string]$ShortcutArgs = '',
+    [string]$Icon = ''
 )
 $ErrorActionPreference = 'Stop'
 
@@ -60,6 +63,14 @@ foreach ($line in Get-Lines $ExtraDirs) {
     $dirs[$name] = $sddl
 }
 
+# Arguments is a formatted field: brackets would expand as installer properties.
+if ($ShortcutArgs -match '[\[\]\r\n]') { throw "shortcut-args '$ShortcutArgs' must be one line without [ or ]" }
+if ($Icon) {
+    if ($Icon -notmatch '\.ico$') { throw "icon '$Icon' is not an .ico file" }
+    if (-not (Test-Path -LiteralPath $Icon -PathType Leaf)) { throw "icon '$Icon' not found" }
+    $Icon = (Resolve-Path -LiteralPath $Icon).Path
+}
+
 $fileIds = @{}
 $i = 0
 foreach ($name in $binaries.Keys) { $fileIds[$name] = "ExtraBinary$((++$i))" }
@@ -75,6 +86,15 @@ foreach ($name in $dirs.Keys) {
     [void]$x.AppendLine("    <DirectoryRef Id=`"DATADIR`"><Directory Id=`"ExtraDir$i`" Name=`"$(Escape $name)`" /></DirectoryRef>")
 }
 
+if ($Icon) {
+    # Add/Remove Programs shows ARPPRODUCTICON; the shortcut uses the same icon.
+    [void]$x.AppendLine("    <Icon Id=`"ProductIcon.ico`" SourceFile=`"$(Escape $Icon)`" />")
+    [void]$x.AppendLine('    <Property Id="ARPPRODUCTICON" Value="ProductIcon.ico" />')
+}
+if ($ShortcutArgs) {
+    [void]$x.AppendLine('    <StandardDirectory Id="ProgramMenuFolder" />')
+}
+
 [void]$x.AppendLine('    <ComponentGroup Id="Extras">')
 foreach ($name in $binaries.Keys) {
     $id = $fileIds[$name]
@@ -86,6 +106,18 @@ if ($RunKeyName) {
     [void]$x.AppendLine('      <Component Id="RunKey" Directory="INSTALLFOLDER">')
     [void]$x.AppendLine("        <RegistryValue Root=`"HKLM`" Key=`"Software\Microsoft\Windows\CurrentVersion\Run`" Name=`"$(Escape $RunKeyName)`"")
     [void]$x.AppendLine("                       Value=`"&quot;[#$($fileIds[$RunKeyTarget])]&quot;`" Type=`"string`" KeyPath=`"yes`" />")
+    [void]$x.AppendLine('      </Component>')
+}
+if ($ShortcutArgs) {
+    # Directly in the Start menu's Programs, not a folder of one, so uninstall
+    # removes the shortcut with nothing left to clean up. Minimized, so a
+    # console binary does not open a window over the browser it starts.
+    $iconAttr = if ($Icon) { ' Icon="ProductIcon.ico"' } else { '' }
+    [void]$x.AppendLine('      <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder">')
+    [void]$x.AppendLine("        <Shortcut Id=`"StartMenuShortcut`" Name=`"`$(var.ProductName)`" Target=`"[#ProductExe]`" Arguments=`"$(Escape $ShortcutArgs)`"")
+    [void]$x.AppendLine("                  WorkingDirectory=`"INSTALLFOLDER`" Show=`"minimized`"$iconAttr />")
+    [void]$x.AppendLine("        <RegistryValue Root=`"HKLM`" Key=`"Software\`$(var.Manufacturer)\`$(var.ProductName)`" Name=`"StartMenuShortcut`"")
+    [void]$x.AppendLine('                       Value="1" Type="integer" KeyPath="yes" />')
     [void]$x.AppendLine('      </Component>')
 }
 # Removal is not recursive: RemoveFile deletes the files directly in the
@@ -142,4 +174,4 @@ if ($sequence.Length) {
 [void]$x.AppendLine('</Wix>')
 
 [IO.File]::WriteAllText($Output, $x.ToString(), [Text.UTF8Encoding]::new($false))
-Write-Host "Extras: $($binaries.Count) helper binaries, Run value '$RunKeyName', $($dirs.Count) runtime directories."
+Write-Host "Extras: $($binaries.Count) helper binaries, Run value '$RunKeyName', $($dirs.Count) runtime directories, shortcut args '$ShortcutArgs', icon '$Icon'."
