@@ -127,6 +127,9 @@ jobs:
           python3 scripts/repo-checks/test-check-filename-policy.py
           python3 scripts/repo-checks/test-check-file-size.py
           python3 scripts/repo-checks/test-check-npm-audit.py
+          python3 scripts/repo-checks/test-check-json-casing.py
+          python3 scripts/repo-checks/test-check-generated-docs.py
+          python3 scripts/repo-checks/test-check-token-discipline.py
           python3 scripts/repo-checks/test-check-untracked-todo.py
           python3 scripts/repo-checks/test-run.py
 
