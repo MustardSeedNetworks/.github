@@ -23,7 +23,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 resolve() {
 	case "$1" in
-		banned-vocabulary | component-variants | output-escaping | playwright-pin | tsconfig-flags | release-notes | token-discipline)
+		banned-vocabulary | component-variants | npm-deps | output-escaping | playwright-pin | tsconfig-flags | release-notes | token-discipline)
 			command=(python3 "$HERE/check-$1.py") ;;
 		file-size | filename-policy | govulncheck | json-casing | npm-audit | openapi-drift | package-reachability | schema-drift | stale-tests | types-drift | untracked-todo)
 			command=(bash "$HERE/check-$1.sh") ;;

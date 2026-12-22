@@ -18,7 +18,7 @@ inputs:
       Space-separated checks to run, in order: banned-vocabulary,
       component-variants, file-size, filename-policy, output-escaping, playwright-pin, tsconfig-flags,
       package-reachability, types-drift, untracked-todo,
-      govulncheck, npm-audit, json-casing, openapi-drift, schema-drift,
+      govulncheck, npm-audit, npm-deps, json-casing, openapi-drift, schema-drift,
       token-discipline, release-notes (the
       pending-release gate), release-go.
       package-reachability, types-drift, openapi-drift, schema-drift, govulncheck and release-go need Go (and
