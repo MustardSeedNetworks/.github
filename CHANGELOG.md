@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.30.0](https://github.com/MustardSeedNetworks/.github/compare/v1.29.0...v1.30.0) (2026-12-22)
+
+
+### Features
+
+* **ci-security:** share the security gate and four more repo checks ([#494](https://github.com/MustardSeedNetworks/.github/issues/494)) ([c135522](https://github.com/MustardSeedNetworks/.github/commit/c135522a7d1983174ee294361b56447511e8b262))
+
 ## [1.29.0](https://github.com/MustardSeedNetworks/.github/compare/v1.28.0...v1.29.0) (2026-12-22)
 
 
