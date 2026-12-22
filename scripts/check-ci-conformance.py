@@ -70,13 +70,15 @@ REQUIRED_FILES = [
 # (G-21), which a workflow names with `checks: <name> ...`.
 REQUIRED_SCRIPTS = [
     ("scripts/check-banned-vocabulary.py", "banned-vocabulary", "banned-vocabulary is a no-exceptions rule"),
-    ("scripts/check-file-size.sh", None, "file-size ratchet"),
+    ("scripts/check-file-size.sh", "file-size", "file-size ratchet"),
     ("scripts/check-output-escaping.sh", "output-escaping", "output escaping is a security invariant"),
 ]
 
 SHARED_CHECKS_RE = re.compile(
     r"uses:\s*MustardSeedNetworks/\.github/\.github/actions/repo-checks@[0-9a-f]{40}[^\n]*\n"
-    r"\s*with:\n(?:\s+(?!checks:)\w[\w-]*:[^\n]*\n)*?\s+checks:\s*([^\n]+)"
+    r"\s*with:\n(?:\s+(?!checks:)\w[\w-]*:[^\n]*\n)*?(\s+)checks:\s*"
+    # On the same line, or a folded block indented further than its key.
+    r"(?:>-?\n((?:\1[ ]+\S[^\n]*\n)+)|([^\n>]+))"
 )
 
 
@@ -85,7 +87,7 @@ def shared_checks(root: Path) -> set[str]:
     names: set[str] = set()
     for wf in sorted((root / ".github/workflows").glob("*.y*ml")):
         for m in SHARED_CHECKS_RE.finditer(wf.read_text()):
-            names.update(m.group(1).split())
+            names.update((m.group(2) or m.group(3)).split())
     return names
 
 # ci-complete is the aggregator itself; `changes` is a path-filter fan-out that
