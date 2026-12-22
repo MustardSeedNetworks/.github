@@ -586,6 +586,11 @@ jobs:
           service-display-name: Trellis
           service-description: Trellis Wi-Fi survey service (windows-msi self-test)
           port: '8446'
+          # `--version` stands in for the product's own update verbs.
+          update-task-name: Trellis Update
+          update-task-args: --version
+          boot-task-name: Trellis Update after start
+          boot-task-args: --version
           extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
           run-key-name: TrellisScanHelper
           run-key-target: trellis-scanhelper.exe
@@ -608,6 +613,11 @@ jobs:
           service-display-name: Trellis
           service-description: Trellis Wi-Fi survey service (windows-msi self-test)
           port: '8446'
+          # `--version` stands in for the product's own update verbs.
+          update-task-name: Trellis Update
+          update-task-args: --version
+          boot-task-name: Trellis Update after start
+          boot-task-args: --version
           extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
           run-key-name: TrellisScanHelper
           run-key-target: trellis-scanhelper.exe
@@ -627,6 +637,8 @@ jobs:
           data-dir-name: Trellis
           service-name: Trellis
           port: '8446'
+          update-task-name: Trellis Update
+          boot-task-name: Trellis Update after start
           extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
           run-key-name: TrellisScanHelper
           run-key-target: trellis-scanhelper.exe

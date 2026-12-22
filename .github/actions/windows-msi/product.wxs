@@ -10,7 +10,8 @@
     changes for the product), BinaryName, BinarySource, InstallDirName,
     DataDirName, ServiceName, ServiceDisplayName, ServiceDescription, Port,
     Npcap (yes|no), NpcapScript (path, used when Npcap=yes), NpcapVersion,
-    UpdateTaskName (empty: none), UpdateTaskArgs.
+    UpdateTaskName (empty: none), UpdateTaskArgs, BootTaskName (empty: none),
+    BootTaskArgs.
 
   The action's optional helper binaries, sign-in Run value and runtime
   directories come from extras.ps1, which writes the Extras component group
@@ -185,6 +186,9 @@
     <CustomAction Id="OpenSetup" BinaryRef="Wix4UtilCA_X64" DllEntry="WixSilentExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
+    <!-- schtasks makes a task that starts on mains power alone and is stopped when
+         a laptop goes to battery, which would end an update halfway. The Power
+         actions lift both. -->
 <?if $(var.UpdateTaskName) != "" ?>
     <SetProperty Id="AddUpdateTask" Sequence="execute" Before="AddUpdateTask"
                  Value="&quot;[System64Folder]schtasks.exe&quot; /Create /F /TN &quot;$(var.UpdateTaskName)&quot; /SC DAILY /ST 03:00 /RU SYSTEM /RL HIGHEST /TR &quot;\&quot;[#ProductExe]\&quot; $(var.UpdateTaskArgs)&quot;" />
@@ -194,6 +198,25 @@
                  Value="&quot;[System64Folder]schtasks.exe&quot; /Delete /F /TN &quot;$(var.UpdateTaskName)&quot;" />
     <CustomAction Id="RemoveUpdateTask" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
+    <SetProperty Id="UpdateTaskPower" Sequence="execute" Before="UpdateTaskPower"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; Set-ScheduledTask -TaskName '$(var.UpdateTaskName)' -Settings $s | Out-Null&quot;" />
+    <CustomAction Id="UpdateTaskPower" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="check" />
+<?endif?>
+
+<?if $(var.BootTaskName) != "" ?>
+    <SetProperty Id="AddBootTask" Sequence="execute" Before="AddBootTask"
+                 Value="&quot;[System64Folder]schtasks.exe&quot; /Create /F /TN &quot;$(var.BootTaskName)&quot; /SC ONSTART /DELAY 0002:00 /RU SYSTEM /RL HIGHEST /TR &quot;\&quot;[#ProductExe]\&quot; $(var.BootTaskArgs)&quot;" />
+    <CustomAction Id="AddBootTask" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="check" />
+    <SetProperty Id="RemoveBootTask" Sequence="execute" Before="RemoveBootTask"
+                 Value="&quot;[System64Folder]schtasks.exe&quot; /Delete /F /TN &quot;$(var.BootTaskName)&quot;" />
+    <CustomAction Id="RemoveBootTask" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
+    <SetProperty Id="BootTaskPower" Sequence="execute" Before="BootTaskPower"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; Set-ScheduledTask -TaskName '$(var.BootTaskName)' -Settings $s | Out-Null&quot;" />
+    <CustomAction Id="BootTaskPower" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="check" />
 <?endif?>
 
 <?if $(var.Npcap) = "yes" ?>
@@ -220,7 +243,14 @@
               Condition="OPENSETUP = &quot;1&quot; AND UILevel &gt;= 5 AND NOT Installed AND NOT REMOVE~=&quot;ALL&quot;" />
 <?if $(var.UpdateTaskName) != "" ?>
       <Custom Action="AddUpdateTask" After="InstallServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="UpdateTaskPower" After="AddUpdateTask" Condition="NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="RemoveUpdateTask" Before="RemoveFiles"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+<?endif?>
+<?if $(var.BootTaskName) != "" ?>
+      <Custom Action="AddBootTask" After="InstallServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="BootTaskPower" After="AddBootTask" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="RemoveBootTask" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
 <?endif?>
 <?if $(var.Npcap) = "yes" ?>

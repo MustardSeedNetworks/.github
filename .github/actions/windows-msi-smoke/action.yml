@@ -44,6 +44,10 @@ inputs:
     description: 'The update-task-name the MSI was built with; empty if none.'
     required: false
     default: ''
+  boot-task-name:
+    description: 'The boot-task-name the MSI was built with; empty if none.'
+    required: false
+    default: ''
   extra-binaries:
     description: 'The extra-binaries the MSI was built with (only the names are used); empty if none.'
     required: false
@@ -84,6 +88,7 @@ runs:
         SERVICE: ${{ inputs.service-name }}
         PORT: ${{ inputs.port }}
         UPDATE_TASK: ${{ inputs.update-task-name }}
+        BOOT_TASK: ${{ inputs.boot-task-name }}
         EXTRA_BINARIES: ${{ inputs.extra-binaries }}
         RUN_KEY_NAME: ${{ inputs.run-key-name }}
         RUN_KEY_TARGET: ${{ inputs.run-key-target }}
