@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from common import BROWSER_FILES, HERE, SETUP_LINK, Report, browser_result, download, last_two_releases, pairs
+from common import BROWSER_FILES, HERE, SETUP_LINK, SIBLINGS_TTL, Report, browser_result, download, last_two_releases, pairs
 
 BROWSER_IMAGE = "accept-browser"
 # certutil gives a browser a certificate the way its own import dialog does.
@@ -270,6 +270,7 @@ class Acceptance(Report):
             self.check(interactive.returncode == 0, f"{product.name}: `{product.binary} open` works in a terminal",
                        interactive.stdout + interactive.stderr)
         self.port_fallback(PRODUCTS[1])
+        time.sleep(SIBLINGS_TTL)
         for product in PRODUCTS:
             self.switcher(product, [p for p in PRODUCTS if p != product])
 
@@ -285,7 +286,7 @@ class Acceptance(Report):
         self.check(run.returncode == 0, f"{gone.name}: uninstall", run.stdout[-1500:])
         self.check(self.sh(f"grep -lE '^Exec=(/usr/bin/)?{gone.binary} open' /usr/share/applications/*.desktop").returncode != 0,
                    f"{gone.name}: its menu entry is gone")
-        time.sleep(30)
+        time.sleep(SIBLINGS_TTL)
         self.switcher(kept[0], kept[1:])
         for product in kept:
             run = self.sh(f"{self.spec['remove']} {product.package} 2>&1")

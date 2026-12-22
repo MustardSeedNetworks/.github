@@ -25,7 +25,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from common import SETUP_LINK, Report, browser_result, last_two_releases, packages_under_test, pairs, prepare_browser
+from common import SETUP_LINK, SIBLINGS_TTL, Report, browser_result, last_two_releases, packages_under_test, pairs, prepare_browser
 
 
 @dataclass(frozen=True)
@@ -195,6 +195,7 @@ class Acceptance(Report):
             self.set_up(product)
             self.trusted(product)
             self.menu(product)
+        time.sleep(SIBLINGS_TTL)
         for product in products:
             self.switcher(product, [p for p in products if p != product])
         for product in products:
@@ -202,7 +203,7 @@ class Acceptance(Report):
         if len(products) > 1:
             gone, kept = products[-1], products[:-1]
             self.uninstall(gone, purge=False)
-            time.sleep(30)
+            time.sleep(SIBLINGS_TTL)
             self.switcher(kept[0], kept[1:])
         else:
             kept = products

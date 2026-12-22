@@ -12,6 +12,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BROWSER_FILES = ("browser.ts", "package.json", "package-lock.json")
 CODE = re.compile(r"(code=)[A-Za-z0-9-]+")
+# A product reuses the list of its siblings this long (roots fleet.SiblingsTTL).
+SIBLINGS_TTL = 31
 SETUP_LINK = r"https://localhost:{port}/setup#code=[A-Za-z0-9-]+"
 
 
