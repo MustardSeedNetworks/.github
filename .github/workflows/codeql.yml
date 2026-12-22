@@ -1,0 +1,77 @@
+# Fleet-shared CodeQL analysis. Each repo calls it from a thin codeql.yml
+# that keeps the triggers and the skip conditions:
+#
+#   jobs:
+#     analyze:
+#       # CodeQL on a private repo needs Advanced Security, which the org's plan
+#       # does not carry. release-please's PR only moves version strings, so
+#       # its analysis would repeat main's. A fork can reuse that branch name.
+#       if: >-
+#         github.event.repository.visibility == 'public' &&
+#         !(github.head_ref == 'release-please--branches--main' &&
+#           github.event.pull_request.head.repo.full_name == github.repository)
+#       permissions:
+#         actions: read
+#         contents: read
+#         security-events: write
+#       uses: MustardSeedNetworks/.github/.github/workflows/codeql.yml@<sha> # vX.Y.Z
+#       with:
+#         languages: '["go", "javascript-typescript"]'
+#         config-file: ./.github/codeql/codeql-config.yml   # optional
+#
+# On merge_group the SARIF upload is skipped: the queue deletes its temporary
+# ref, often before code scanning accepts the upload, and the job then fails
+# with "ref not found". Analysis still runs and still fails the job on error.
+name: CodeQL (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      languages:
+        description: >-
+          JSON array of CodeQL languages. List only languages with source in
+          the repo: one with none fails the analysis instead of skipping.
+        type: string
+        required: true
+      config-file:
+        description: The caller's CodeQL config (query suites, exclusions). Empty uses the defaults.
+        type: string
+        required: false
+        default: ""
+
+permissions: {}
+
+jobs:
+  analyze:
+    name: Analyze
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(inputs.languages) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          config-file: ${{ inputs.config-file }}
+
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: "/language:${{ matrix.language }}"
+          # 'never' is truthy, so the &&/|| pair picks it on merge_group and
+          # 'always' otherwise.
+          upload: ${{ github.event_name == 'merge_group' && 'never' || 'always' }}

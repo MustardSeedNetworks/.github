@@ -1,0 +1,65 @@
+# Fleet-shared OpenSSF Scorecard analysis: supply-chain posture (branch
+# protection, code review, pinned dependencies, SAST, ...) uploaded to the
+# Security tab and, with publish_results, to the public Scorecard API.
+# Each repo calls it from a thin scorecard.yml that keeps the triggers:
+#
+#   on:
+#     branch_protection_rule:
+#     schedule:
+#       - cron: "37 9 * * 1"
+#     workflow_dispatch:
+#   permissions: read-all
+#   jobs:
+#     analysis:
+#       permissions:
+#         security-events: write
+#         id-token: write
+#         contents: read
+#         actions: read
+#       uses: MustardSeedNetworks/.github/.github/workflows/scorecard.yml@<sha> # vX.Y.Z
+#
+# publish_results restricts the job that runs the action: no top-level env or
+# defaults, no containers or services, only allow-listed actions as steps.
+# Keep it that way here.
+name: OpenSSF Scorecard (reusable)
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write
+      id-token: write
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run analysis
+        uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          # Only metadata about the checks is published, no source.
+          publish_results: true
+
+      # The merge queue deletes its temporary ref, often before this upload
+      # runs, and code scanning then fails the job with "ref not found". No
+      # caller triggers on merge_group today; the guard keeps one from going
+      # red. A failure still fails the job: no continue-on-error.
+      - name: Upload SARIF to GitHub Code Scanning
+        if: >-
+          success()
+          && github.event_name != 'merge_group'
+          && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/')
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: results.sarif

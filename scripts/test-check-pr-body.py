@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Self-tests for check-pr-body.py.
 
-The checker reads its rules from pr-hygiene.yml, so these cases run it against
-a pinned copy of that workflow (fixtures/pr-hygiene.yml). They assert each rule
-fires on a violating PR and that a workflow with a rule removed is rejected,
+The checker reads its rules from the pr-lint action, so these cases run it
+against this commit's .github/actions/pr-lint/action.yml. They assert each rule
+fires on a violating PR and that an action with a rule removed is rejected,
 instead of passing on rules the script made up.
 """
 
@@ -17,7 +17,7 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 CHECKER = HERE / "check-pr-body.py"
-WORKFLOW = HERE / "fixtures" / "pr-hygiene.yml"
+RULES = HERE.parent / ".github" / "actions" / "pr-lint" / "action.yml"
 
 GOOD_BODY = """\
 ## Summary
@@ -42,7 +42,7 @@ ok
 
 
 def run(
-    title: str, body: str, workflow: Path = WORKFLOW
+    title: str, body: str, rules: Path | None = RULES
 ) -> subprocess.CompletedProcess[str]:
     with tempfile.TemporaryDirectory() as tmp:
         f = Path(tmp) / "body.md"
@@ -55,8 +55,7 @@ def run(
                 title,
                 "--body-file",
                 str(f),
-                "--workflow",
-                str(workflow),
+                *(["--rules", str(rules)] if rules else []),
             ],
             capture_output=True,
             text=True,
@@ -134,12 +133,17 @@ class CheckPRBody(unittest.TestCase):
     def test_title_scope_and_breaking_marker(self) -> None:
         self.assertEqual(run("feat(api)!: drop the thing", GOOD_BODY).returncode, 0)
 
-    def test_workflow_without_rule_is_rejected_not_ignored(self) -> None:
-        text = WORKFLOW.read_text(encoding="utf-8").replace(
+    def test_default_reads_the_action_beside_the_script(self) -> None:
+        r = run("fix(api): handle empty body", GOOD_BODY, rules=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(run("handle it", GOOD_BODY, rules=None).returncode, 1)
+
+    def test_action_without_rule_is_rejected_not_ignored(self) -> None:
+        text = RULES.read_text(encoding="utf-8").replace(
             "const requiredHeadings", "const renamedHeadings"
         )
         with tempfile.TemporaryDirectory() as tmp:
-            wf = Path(tmp) / "pr-hygiene.yml"
+            wf = Path(tmp) / "action.yml"
             wf.write_text(text, encoding="utf-8")
             r = run("fix: ok title", GOOD_BODY, wf)
         self.assertEqual(r.returncode, 2)

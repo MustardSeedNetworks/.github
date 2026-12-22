@@ -1,0 +1,104 @@
+name: 'PR lint (title or body)'
+description: >-
+  The fleet's pull-request title and body rules, defined once. A composite
+  action, not a reusable workflow, because `Lint PR Title` and `Lint PR Body`
+  are required status checks: a called workflow reports as
+  `<caller job> / <job>`, which would rename them and wedge every merge queue.
+  Each repo keeps the two jobs, with those names, in its pr-hygiene.yml and
+  runs this action as their only step:
+
+    lint-pr-title:
+      name: Lint PR Title
+      if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+      permissions:
+        pull-requests: read
+      steps:
+        - uses: MustardSeedNetworks/.github/.github/actions/pr-lint@<sha> # vX.Y.Z
+          with:
+            rule: title
+
+  On merge_group there is no PR to read; the steps skip and the job passes, so
+  the required check still reports. scripts/check-pr-body.py reads the rules
+  below by step id, so the local pre-check and CI cannot drift apart.
+
+inputs:
+  rule:
+    description: "Which rule to run: `title` or `body`."
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Check the rule input
+      shell: bash
+      env:
+        RULE: ${{ inputs.rule }}
+      run: |
+        case "$RULE" in
+        title | body) ;;
+        *)
+          echo "::error::pr-lint: rule must be 'title' or 'body', got '$RULE'"
+          exit 1
+          ;;
+        esac
+
+    - id: lint-pr-title
+      name: Validate PR title
+      if: inputs.rule == 'title' && github.event_name == 'pull_request'
+      uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      with:
+        types: |
+          build
+          chore
+          ci
+          docs
+          feat
+          fix
+          perf
+          refactor
+          revert
+          test
+        requireScope: false
+        subjectPattern: ^[a-z0-9].{2,}$
+        subjectPatternError: The subject must start lowercase or with a number and be at least 3 characters.
+        ignoreLabels: |
+          dependencies
+
+    # Bot PRs (release-please, Renovate, Dependabot) carry generated bodies,
+    # not the change-PR template: no linked issue and no code delta to
+    # describe. Holding them to it parks every dependency update behind a
+    # required check. CI Complete still gates them.
+    - id: lint-pr-body
+      name: Validate PR body
+      if: >-
+        inputs.rule == 'body'
+        && github.event_name == 'pull_request'
+        && github.event.pull_request.user.type != 'Bot'
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      with:
+        script: |
+          const body = context.payload.pull_request.body || "";
+          const errors = [];
+          // Headings are matched on their own line. `includes` would accept a
+          // heading that only appears inside a fenced code block, which is a
+          // description of a PR body rather than one.
+          const requiredHeadings = ["## Summary", "## Linked Issue", "## Testing Evidence", "## Security and Release Checklist"];
+          for (const heading of requiredHeadings) {
+            if (!new RegExp(`^${heading}\\s*$`, "m").test(body)) errors.push(`Missing ${heading}`);
+          }
+          if (!/(Fixes|Closes|Resolves|Related to)\s+#\d+/i.test(body)) {
+            errors.push("Link the tracked issue with Fixes #123, Closes #123, Resolves #123, or Related to #123.");
+          }
+          // Slice the section on line-anchored level-2 headings. Splitting on
+          // a bare "## " matched it anywhere, including inside a fenced block,
+          // and cut an evidence block mid-fence.
+          const afterHeading = body.split(/^## Testing Evidence\s*$/m)[1] ?? "";
+          const testing = afterHeading.split(/^## /m)[0];
+          if (!/```[\s\S]*\S[\s\S]*```/.test(testing) && !/not run/i.test(testing)) {
+            errors.push("Testing Evidence must include command output or an explicit not-run reason.");
+          }
+          if (errors.length > 0) {
+            core.setFailed(errors.join("\n"));
+          }

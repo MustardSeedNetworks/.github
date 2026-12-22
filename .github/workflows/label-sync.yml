@@ -1,0 +1,48 @@
+# Fleet-shared label sync: makes the repo's labels match its label file,
+# deleting any label the file does not list. Callers run it when the file
+# changes on main:
+#
+#   on:
+#     push:
+#       branches: [main]
+#       paths:
+#         - .github/labels.yml
+#         - .github/workflows/label-sync.yml
+#     workflow_dispatch: {}
+#   permissions:
+#     contents: read
+#   jobs:
+#     sync:
+#       permissions:
+#         contents: read
+#         issues: write
+#       uses: MustardSeedNetworks/.github/.github/workflows/label-sync.yml@<sha> # vX.Y.Z
+#
+# ghaction-github-labeler v7 reads the file through the API at the event's
+# commit, so there is no checkout. It takes `files`; the v6 `yaml-file` input
+# the product copies still passed is ignored by v7.
+name: Sync Labels (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      labels-file:
+        description: The caller's label definitions.
+        type: string
+        required: false
+        default: .github/labels.yml
+
+permissions: {}
+
+jobs:
+  sync:
+    name: Sync Labels
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: crazy-max/ghaction-github-labeler@092cfbf23c7572d3b5d55be3d667ede3df412e52 # v7.0.0
+        with:
+          files: ${{ inputs.labels-file }}
+          skip-delete: false

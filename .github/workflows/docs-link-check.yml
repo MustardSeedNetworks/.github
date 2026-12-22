@@ -1,0 +1,42 @@
+# Fleet-shared markdown link check. Walking every external URL is slow and
+# fails on third-party link rot, not on the change under review, so callers
+# run it on a schedule, where a failure is a real repo defect, not per PR:
+#
+#   on:
+#     schedule:
+#       - cron: "0 6 * * 1"
+#     workflow_dispatch:
+#   permissions:
+#     contents: read
+#   jobs:
+#     link-check:
+#       uses: MustardSeedNetworks/.github/.github/workflows/docs-link-check.yml@<sha> # vX.Y.Z
+name: Docs Link Check (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      config-file:
+        description: The caller's markdown-link-check config (ignore patterns, retries).
+        type: string
+        required: false
+        default: .github/markdown-link-check.json
+
+permissions:
+  contents: read
+
+jobs:
+  link-check:
+    name: Check markdown links
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check markdown links
+        uses: gaurav-nelson/github-action-markdown-link-check@3c3b66f1f7d0900e37b71eca45b63ea9eedfce31 # 1.0.17
+        with:
+          use-quiet-mode: "yes"
+          config-file: ${{ inputs.config-file }}
