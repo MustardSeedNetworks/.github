@@ -1,0 +1,43 @@
+name: 'Release page'
+description: >-
+  Write a draft release's page from the tag's CHANGELOG section, with the
+  repo's docs/upgrade-notes on top. Fails when a breaking change is not on the
+  page, so a caller that publishes in its next step leaves the release a
+  draft. Needs contents: write.
+
+inputs:
+  tag:
+    description: The release's tag.
+    required: true
+  token:
+    description: Token that can edit the release.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Write the release page
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        TAG: ${{ inputs.tag }}
+      run: |
+        set -euo pipefail
+        work="$(mktemp -d "${RUNNER_TEMP}/release-page.XXXXXX")"
+        # Its own clone: publishing jobs have no checkout, and this needs the
+        # history back to the previous tag.
+        gh repo clone "${GITHUB_REPOSITORY}" "${work}/repo" -- --quiet --filter=blob:none --branch "${TAG}"
+        # $GITHUB_ACTION_PATH, not the expression: see repo-checks.
+        (cd "${work}/repo" && python3 "${GITHUB_ACTION_PATH}/../../../scripts/release-page.py" "${TAG}") >"${work}/page.md"
+        gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --notes-file "${work}/page.md"
+        # Compare what GitHub stored, not what was sent.
+        gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json body --jq .body >"${work}/stored.md"
+        if ! python3 -c 'import sys
+        from pathlib import Path
+        stored, written = (Path(p).read_text().strip() for p in sys.argv[1:])
+        sys.exit(stored != written)' "${work}/stored.md" "${work}/page.md"; then
+          echo "::error::the page GitHub stored for ${TAG} is not the one written"
+          exit 1
+        fi
+        cat "${work}/page.md" >>"${GITHUB_STEP_SUMMARY}"

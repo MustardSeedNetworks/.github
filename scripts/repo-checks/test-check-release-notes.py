@@ -123,6 +123,26 @@ class CheckReleaseNotes(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("#2", output)
 
+    def test_breaking_change_listed_only_as_a_fix_is_red(self) -> None:
+        self.repo.commit("fix(license)!: move the license file (#2)")
+        self.repo.changelog("## [0.2.0] (2026-01-01)\n\n### Bug Fixes\n\n* **license:** move the license file (#2)\n")
+        code, output = self.repo.run()
+        self.assertEqual(code, 1, output)
+        self.assertIn("does not show these breaking changes", output)
+
+    def test_breaking_footer_must_be_shown(self) -> None:
+        self.repo.commit("feat: a wizard (#2)\n\nBREAKING CHANGE: enter the\nlicense key again.")
+        features = "### Features\n\n* a wizard (#2)\n"
+        self.repo.changelog(
+            f"## [0.2.0] (2026-01-01)\n\n### ⚠ BREAKING CHANGES\n\n* enter the license key again.\n\n{features}"
+        )
+        code, output = self.repo.run()
+        self.assertEqual(code, 0, output)
+        (self.repo.root / "CHANGELOG.md").write_text(f"{HEADER}## [0.2.0] (2026-01-01)\n\n{features}")
+        code, output = self.repo.run()
+        self.assertEqual(code, 1, output)
+        self.assertIn("a wizard", output)
+
 
 class PendingRelease(unittest.TestCase):
     """--pending checks the release before it is tagged.
@@ -135,6 +155,13 @@ class PendingRelease(unittest.TestCase):
     def setUp(self) -> None:
         self.repo = Repo()
         self.addCleanup(self.repo.close)
+
+    def test_untagged_release_hiding_a_breaking_change_is_red(self) -> None:
+        self.repo.commit("feat!: drop the old flag (#2)")
+        self.repo.changelog("## [0.2.0] (2026-01-01)\n\n### Features\n\n* drop the old flag (#2)\n", tag=None)
+        code, output = self.repo.run("--pending")
+        self.assertEqual(code, 1, output)
+        self.assertIn("drop the old flag", output)
 
     def test_untagged_release_missing_a_pr_queued_ahead_is_red(self) -> None:
         """The release PR's own merge group: a PR queued ahead of it landed a
