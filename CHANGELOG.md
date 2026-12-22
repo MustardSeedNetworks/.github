@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.33.0](https://github.com/MustardSeedNetworks/.github/compare/v1.32.1...v1.33.0) (2026-12-22)
+
+
+### Features
+
+* **release:** retry cosign signing up to three times ([#522](https://github.com/MustardSeedNetworks/.github/issues/522)) ([7275776](https://github.com/MustardSeedNetworks/.github/commit/7275776e03a4a0ed4545934a82ff5db95430cf5b))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.32.1 ([#523](https://github.com/MustardSeedNetworks/.github/issues/523)) ([601630f](https://github.com/MustardSeedNetworks/.github/commit/601630fdb51e98df436d5edcade51ab103154839))
+
 ## [1.32.1](https://github.com/MustardSeedNetworks/.github/compare/v1.32.0...v1.32.1) (2026-12-22)
 
 
