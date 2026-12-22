@@ -465,7 +465,7 @@ jobs:
   # its MSI broke. This builds Trellis from main, the one product that uses
   # every optional input (a helper started at sign-in, a runtime directory with
   # its own ACL), into an MSI under a test UpgradeCode and runs the fleet smoke
-  # test over it: install, uninstall, reinstall, repair, purge. Only when the
+  # test over it: install, uninstall, reinstall, upgrade, repair, purge. Only when the
   # actions or this job change; a Windows runner is slow.
   windows-msi-changes:
     name: Windows MSI changes
@@ -551,10 +551,33 @@ jobs:
           icon: trellis/ui/public/favicon.ico
           output: dist/trellis-selftest.msi
 
+      - name: Build a later version of the MSI
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: Trellis
+          version: 0.0.2
+          upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
+          binary: dist/trellisd.exe
+          binary-name: trellisd.exe
+          install-dir-name: Trellis
+          data-dir-name: Trellis
+          service-name: Trellis
+          service-display-name: Trellis
+          service-description: Trellis Wi-Fi survey service (windows-msi self-test)
+          port: '8446'
+          extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
+          run-key-name: TrellisScanHelper
+          run-key-target: trellis-scanhelper.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          shortcut-args: open
+          icon: trellis/ui/public/favicon.ico
+          output: dist/trellis-selftest-newer.msi
+
       - name: Install, check, uninstall
         uses: ./.github/actions/windows-msi-smoke
         with:
           msi: dist/trellis-selftest.msi
+          newer-msi: dist/trellis-selftest-newer.msi
           product-name: Trellis
           binary-name: trellisd.exe
           install-dir-name: Trellis

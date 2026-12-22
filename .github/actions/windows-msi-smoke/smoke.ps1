@@ -63,6 +63,23 @@ function Assert-Removed([string]$when) {
     if (Test-Path -LiteralPath $shortcut) { throw "$when, the Start-menu shortcut $shortcut is still there" }
 }
 
+# The service's own environment, where an operator's settings for it live. The
+# second value holds the characters Windows Installer gives a meaning to.
+$serviceKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$env:SERVICE"
+$operatorEnvironment = [string[]]@('MSISMOKE_ADDR=127.0.0.1:1', 'MSISMOKE_DIR=D:\a [b] {c}')
+
+function Assert-ServiceEnvironment([string]$when) {
+    $have = @((Get-ItemProperty -LiteralPath $serviceKey).Environment)
+    if (($have -join "`n") -cne ($operatorEnvironment -join "`n")) {
+        throw "$when, the service's environment is '$($have -join "', '")'; want '$($operatorEnvironment -join "', '")'"
+    }
+}
+
+# An in-place update leaves the executables it replaced beside the new one.
+function New-ReplacedBinaries {
+    foreach ($suffix in '.old', '.old1') { Copy-Item -LiteralPath $binary -Destination "$binary$suffix" }
+}
+
 function Assert-Shortcut {
     if (-not $env:SHORTCUT_ARGS) {
         if (Test-Path -LiteralPath $shortcut) { throw "the MSI made a shortcut it was not asked for: $shortcut" }
@@ -299,6 +316,7 @@ Assert-NoRestart
 Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'install.log')
 Assert-Installed $before
 Start-Copies
+New-ReplacedBinaries
 Invoke-Msi @('/x', "`"$msi`"") (Join-Path $logs 'uninstall.log')
 Compare-HostState $before (Get-HostState) 'After uninstall'
 Assert-Removed 'After uninstall'
@@ -314,9 +332,19 @@ foreach ($name in $runtimeDirs.Keys) {
 }
 Assert-Installed $before
 Write-Host "Service started and listens beside a stale socket."
+Set-ItemProperty -LiteralPath $serviceKey -Name Environment -Value $operatorEnvironment -Type MultiString
+if ($env:NEWER_MSI) {
+    Start-Copies
+    $msi = (Resolve-Path -LiteralPath $env:NEWER_MSI).Path
+    Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'upgrade.log')
+    Assert-Installed $before
+    Assert-ServiceEnvironment 'After an upgrade'
+    Write-Host "The upgrade kept the service's environment."
+}
 Start-Copies
 Invoke-Msi @('/fa', "`"$msi`"") (Join-Path $logs 'repair.log')
 Assert-Installed $before
+Assert-ServiceEnvironment 'After a repair'
 # Windows Installer cannot delete the planted socket, and the product only
 # replaces its own, so the test takes back what it planted.
 foreach ($name in $runtimeDirs.Keys) { Remove-Item -LiteralPath (Join-Path $dataDir $name 'stale.sock') -Force }
@@ -325,4 +353,5 @@ Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log')
 Compare-HostState $before (Get-HostState) 'After a purge'
 Assert-Removed 'After a purge'
 if (Test-Path -LiteralPath $dataDir) { throw "PURGE=1 left $dataDir behind" }
+if (Test-Path -LiteralPath $serviceKey) { throw "the uninstall left $serviceKey behind" }
 Write-Host "PURGE=1 removed $dataDir."

@@ -53,6 +53,15 @@
                       Name="DataDir" Type="raw" Bitness="always64" />
     </Property>
 
+    <!-- The settings an operator gave the service. Replacing an older version
+         removes its service and so its settings, before this one is installed;
+         AppSearch reads them first. The search returns a REG_MULTI_SZ in the
+         form a multiString value is written from. -->
+    <Property Id="SERVICEENVIRONMENT">
+      <RegistrySearch Id="ServiceEnvironmentSearch" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\$(var.ServiceName)"
+                      Name="Environment" Type="raw" Bitness="always64" />
+    </Property>
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="$(var.InstallDirName)" />
     </StandardDirectory>
@@ -75,6 +84,11 @@
         </ServiceInstall>
         <ServiceControl Id="ServiceControl" Name="$(var.ServiceName)" Start="install" Stop="both"
                         Remove="uninstall" Wait="yes" />
+        <!-- An in-place update renames the running executable to .old, .old1
+             and so on. Only a real uninstall removes them: during an update one
+             of them is the updater that runs this installer. A row whose
+             directory property is unset is skipped. -->
+        <RemoveFile Id="OldBinaries" Name="$(var.BinaryName).old*" Property="OLDBINARYDIR" On="uninstall" />
         <Environment Id="Path" Name="PATH" Value="[INSTALLFOLDER]" Part="last" Action="set" System="yes" />
       </Component>
 
@@ -88,6 +102,11 @@
         <RegistryValue Root="HKLM" Key="Software\$(var.Manufacturer)\$(var.ProductName)" Name="DataDir"
                        Value="[DATADIR]" Type="string" KeyPath="yes" />
         <util:RemoveFolderEx Property="PURGEDIR" On="uninstall" Condition="PURGE = &quot;1&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      </Component>
+
+      <Component Id="ServiceEnvironment" Directory="INSTALLFOLDER" Condition="SERVICEENVIRONMENT">
+        <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\$(var.ServiceName)" Name="Environment"
+                       Value="[SERVICEENVIRONMENT]" Type="multiString" KeyPath="yes" />
       </Component>
 
       <Component Id="Firewall" Directory="INSTALLFOLDER" Condition="FIREWALL = &quot;1&quot;">
@@ -110,6 +129,9 @@
       <RegistrySearch Id="NpcapSearch" Root="HKLM" Key="SOFTWARE\Npcap" Type="raw" Bitness="always64" />
     </Property>
 <?endif?>
+
+    <SetProperty Id="OLDBINARYDIR" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute"
+                 Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
 
     <!--
       Deferred actions run elevated, as LocalSystem, between InstallInitialize
