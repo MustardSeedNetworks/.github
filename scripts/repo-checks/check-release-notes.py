@@ -157,9 +157,14 @@ def release_commit(version: str, previous: str) -> str | None:
 def check_pending(known: list[str]) -> int:
     """Check a release the tree describes but no tag names yet.
 
-    Only the release PR's own merge group is judged, where HEAD is the release
-    commit that release-please tags. A PR queued behind the release PR builds
-    on top of that group and belongs to the next release (stem#1702, niac-go#2628); judging it
+    Only the release PR is judged. In its own merge group HEAD is the release
+    commit that release-please tags; in its pull request run that commit is the
+    second parent of the merge GitHub tests. The range ends at the release
+    commit: main may have moved on, and release-please refreshes the PR for
+    that. The pull request run is where a gap can still be corrected calmly;
+    seed v0.306.0 was tagged before anyone saw one (G-74).
+
+    A PR queued behind the release PR builds on top of its group and belongs to the next release (stem#1702, niac-go#2628); judging it
     here ejected ordinary PRs whenever the release ahead of them was short
     (G-18).
     """
@@ -182,14 +187,15 @@ def check_pending(known: list[str]) -> int:
             f"`chore(main): release {version}` commit follows {previous or 'the root'}"
         )
         return 1
-    if release != run("git", "rev-parse", "HEAD"):
-        print(f"HEAD is not the v{version} release commit; the release PR's own merge group judges it.")
+    head, *parents = run("git", "log", "-1", "--format=%H %P").split()
+    if release not in (head, *parents[1:]):
+        print(f"HEAD is not the v{version} release commit; the release PR's own run judges it.")
         return 0
 
     rendered = rendered_types()
     missing = [
         subject
-        for number, subject in commits_in(previous, "HEAD", rendered)
+        for number, subject in commits_in(previous, release, rendered)
         if not number or f"#{number}" not in section
     ]
     if missing:
@@ -203,7 +209,7 @@ def check_pending(known: list[str]) -> int:
         )
         return 1
 
-    if unshown := breaking_not_shown(previous, "HEAD", section):
+    if unshown := breaking_not_shown(previous, release, section):
         report_breaking(unshown, f"the pending v{version} changelog entry")
         return 1
 

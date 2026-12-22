@@ -1,14 +1,14 @@
 name: 'Short checks'
 description: >-
   The fleet's short Linux gates in one job: secret scan, actionable errors,
-  workflow lint and CI conformance. As separate jobs each paid for its own
+  workflow lint, CI conformance and, on a release, its notes. As separate jobs each paid for its own
   runner, checkout and tools, and waited minutes for a slot to run for seconds.
 
   Every check runs even if an earlier one failed, and the last step lists them
   all, so one run shows every failure. A composite action because the scripts
   arrive with the action checkout: the caller's job needs `contents: read` and
   no `id-token`. The caller checks out with `fetch-depth: 0`, which the secret
-  scan needs, and runs its own later steps unless cancelled, not only on success.
+  scan and the release notes need, and runs its own later steps unless cancelled, not only on success.
 
 inputs:
   repo-root:
@@ -181,6 +181,15 @@ runs:
         cd "$REPO_ROOT"
         python3 "$GITHUB_ACTION_PATH/../../../scripts/check-ci-conformance.py"
 
+    # On the release PR, while a missing note can still be corrected, and again
+    # in the merge queue, for a commit that landed since. Not on other PRs: one
+    # opened while a release is pending would stay red after it shipped.
+    - name: Release notes
+      id: notes
+      if: ${{ !cancelled() && (github.event_name == 'merge_group' || startsWith(github.head_ref, 'release-please--')) }}
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/../../../scripts/repo-checks/run.sh" release-notes
+
     - name: List the results
       id: summary
       if: ${{ !cancelled() }}
@@ -193,6 +202,7 @@ runs:
           zizmor=${{ steps.zizmor.outcome }}
           golangci-lint install=${{ steps.golangci-install.outcome }}
           CI conformance=${{ steps.conformance.outcome }}
+          Release notes=${{ steps.notes.outcome }}
       run: |
         set -euo pipefail
         printf '%s' "$RESULTS"

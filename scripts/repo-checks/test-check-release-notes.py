@@ -230,6 +230,62 @@ class PendingRelease(unittest.TestCase):
         self.assertEqual(code, 0, output)
 
 
+class ReleasePullRequest(unittest.TestCase):
+    """--pending on the release PR itself, where HEAD is the merge GitHub tests.
+
+    seed v0.306.0: #4482 was squashed with its base PR's BREAKING CHANGE footer
+    above its own, release-please showed only the first, and the gap was found
+    after the tag."""
+
+    ENTRY = (
+        "## [0.2.0] (2026-01-01)\n\n### ⚠ BREAKING CHANGES\n\n"
+        "* **settings:** exports carry no credentials.\n{own}"
+        "\n### Bug Fixes\n\n* tie secrets to their destination (#2)\n"
+    )
+
+    def setUp(self) -> None:
+        self.repo = Repo()
+        self.addCleanup(self.repo.close)
+        self.repo.commit(
+            "fix(settings)!: tie secrets to their destination (#2)\n\n"
+            "BREAKING CHANGE: exports carry no credentials.\n\n"
+            "BREAKING CHANGE: changing a destination answers 400 until\nthe secret is sent too."
+        )
+
+    def pull_request(self, own: str) -> None:
+        self.repo.git("checkout", "--quiet", "-b", "release-please--branches--main")
+        self.repo.changelog(self.ENTRY.format(own=own), tag=None)
+        self.repo.git("checkout", "--quiet", "main")
+
+    def merge_ref(self, branch: str) -> None:
+        self.repo.git("merge", "--quiet", "--no-ff", "-m", f"Merge {branch} into main", branch)
+
+    def test_a_missing_second_footer_is_red(self) -> None:
+        self.pull_request(own="")
+        self.merge_ref("release-please--branches--main")
+        code, output = self.repo.run("--pending")
+        self.assertEqual(code, 1, output)
+        self.assertIn("does not show these breaking changes", output)
+
+    def test_both_footers_shown_is_green(self) -> None:
+        self.pull_request(own="* **settings:** changing a destination answers 400 until the secret is sent too.\n")
+        self.merge_ref("release-please--branches--main")
+        code, output = self.repo.run("--pending")
+        self.assertEqual(code, 0, output)
+        self.assertIn("every commit appears", output)
+
+    def test_main_moving_on_is_green(self) -> None:
+        """release-please refreshes the PR; the merge queue judges the result."""
+        self.pull_request(own="* **settings:** changing a destination answers 400 until the secret is sent too.\n")
+        (self.repo.root / "later.txt").write_text("later")
+        self.repo.git("add", "-A")
+        self.repo.git("commit", "--quiet", "-m", "feat: landed while the release PR was open (#3)")
+        self.merge_ref("release-please--branches--main")
+        code, output = self.repo.run("--pending")
+        self.assertEqual(code, 0, output)
+        self.assertIn("every commit appears", output)
+
+
 class V0_24_161(unittest.TestCase):
     """The release stem#1197 names: the release PR for 0.24.161 was generated
     with #1475 and #1476, #1477 merged while it sat open, and the queue built
