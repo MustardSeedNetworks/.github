@@ -8,7 +8,7 @@ description: >-
   all, so one run shows every failure. A composite action because the scripts
   arrive with the action checkout: the caller's job needs `contents: read` and
   no `id-token`. The caller checks out with `fetch-depth: 0`, which the secret
-  scan needs, and gives its own later steps `if: ${{ !cancelled() }}`.
+  scan needs, and runs its own later steps unless cancelled, not only on success.
 
 inputs:
   repo-root:
@@ -52,14 +52,13 @@ outputs:
 runs:
   using: composite
   steps:
-    # always(): a composite action has no cancelled() function.
     # `gitleaks git` defaults to `git log --all`, and a full-depth checkout
     # fetches every branch, so one unmerged branch with a finding failed every
     # other pull request (niac-go#3620, seed#2991). This scans only the commits
     # under test. gitleaks-action needs a paid licence for organizations.
     - name: Secret scan
       id: gitleaks
-      if: ${{ always() }}
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         GITLEAKS_VERSION: "8.30.1"
@@ -98,7 +97,7 @@ runs:
 
     - name: Actionable errors
       id: errors
-      if: ${{ always() }}
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         UI_DIR: ${{ inputs.ui-dir }}
@@ -114,7 +113,7 @@ runs:
 
     - name: actionlint
       id: actionlint
-      if: ${{ always() && inputs.workflow-lint == 'true' }}
+      if: ${{ !cancelled() && inputs.workflow-lint == 'true' }}
       shell: bash
       env:
         ACTIONLINT_VERSION: "1.7.12"
@@ -131,7 +130,7 @@ runs:
 
     - name: zizmor
       id: zizmor
-      if: ${{ always() && inputs.workflow-lint == 'true' }}
+      if: ${{ !cancelled() && inputs.workflow-lint == 'true' }}
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -144,7 +143,7 @@ runs:
     # with the binary the repository lints with.
     - name: Find the golangci-lint version
       id: golangci
-      if: ${{ always() }}
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         REPO_ROOT: ${{ inputs.repo-root }}
@@ -164,7 +163,7 @@ runs:
     # The prebuilt binary: `go install` compiled it on every run, 62-68 s.
     - name: Install golangci-lint
       id: golangci-install
-      if: ${{ always() && steps.golangci.outcome == 'success' }}
+      if: ${{ !cancelled() && steps.golangci.outcome == 'success' }}
       uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
       with:
         version: ${{ steps.golangci.outputs.version }}
@@ -174,7 +173,7 @@ runs:
 
     - name: CI conformance
       id: conformance
-      if: ${{ always() }}
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         REPO_ROOT: ${{ inputs.repo-root }}
@@ -184,7 +183,7 @@ runs:
 
     - name: List the results
       id: summary
-      if: ${{ always() }}
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         RESULTS: |
