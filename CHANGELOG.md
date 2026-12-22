@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.26.0](https://github.com/MustardSeedNetworks/.github/compare/v1.25.0...v1.26.0) (2026-12-22)
+
+
+### Features
+
+* **windows-msi:** Start-menu shortcut with arguments and a product icon (G-65) ([#461](https://github.com/MustardSeedNetworks/.github/issues/461)) ([b4493d3](https://github.com/MustardSeedNetworks/.github/commit/b4493d38718e70ac362621fec7de1b83db8c0636))
+
 ## [1.25.0](https://github.com/MustardSeedNetworks/.github/compare/v1.24.0...v1.25.0) (2026-12-21)
 
 
