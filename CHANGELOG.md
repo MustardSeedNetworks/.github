@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.34.1](https://github.com/MustardSeedNetworks/.github/compare/v1.34.0...v1.34.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **msi:** wait for the executables to be free instead of asking for a restart ([#531](https://github.com/MustardSeedNetworks/.github/issues/531)) ([7110a82](https://github.com/MustardSeedNetworks/.github/commit/7110a82d2aac85c1e5421d2a02ad22fc672c9ebf))
+
 ## [1.34.0](https://github.com/MustardSeedNetworks/.github/compare/v1.33.0...v1.34.0) (2026-12-22)
 
 
