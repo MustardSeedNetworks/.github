@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.27.0](https://github.com/MustardSeedNetworks/.github/compare/v1.26.0...v1.27.0) (2026-12-22)
+
+
+### Features
+
+* **windows-msi:** register the service as delayed automatic start ([#480](https://github.com/MustardSeedNetworks/.github/issues/480)) ([60009b5](https://github.com/MustardSeedNetworks/.github/commit/60009b58842fe886161bef31ea71cd2ef428ee66))
+
 ## [1.26.0](https://github.com/MustardSeedNetworks/.github/compare/v1.25.0...v1.26.0) (2026-12-22)
 
 
