@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.31.1](https://github.com/MustardSeedNetworks/.github/compare/v1.31.0...v1.31.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **ci-conformance:** accept the shared file-size check and a folded check list ([#504](https://github.com/MustardSeedNetworks/.github/issues/504)) ([6162d16](https://github.com/MustardSeedNetworks/.github/commit/6162d165578240d0864515e8c7fe700537800f34))
+
 ## [1.31.0](https://github.com/MustardSeedNetworks/.github/compare/v1.30.0...v1.31.0) (2026-12-22)
 
 
