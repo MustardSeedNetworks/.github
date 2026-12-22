@@ -213,15 +213,15 @@ function Assert-RuntimeDirs {
 # restart the machine, and Assert-NoRestart checks that it says so.
 function Invoke-Msi([string[]]$arguments, [string]$log) {
     $p = Start-Process -FilePath msiexec.exe -ArgumentList ($arguments + @('/qn', '/l*v', "`"$log`"")) -Wait -PassThru
-    if ($p.ExitCode -ne 0) {
-        Get-Content -LiteralPath $log -Tail 80 | Write-Host
-        # 1903 and 1904 name what waits for the restart, 1603 what held it.
-        $held = @(Select-String -LiteralPath $log -Pattern 'Info 190[34]\.', 'Info 1603\.', 'in use' | ForEach-Object Line | Select-Object -Unique)
-        if ($held) { Write-Host "::error::files waiting for a restart: $($held -join '; ')" }
-        throw "msiexec $($arguments -join ' ') exited $($p.ExitCode)"
-    }
     $pending = @(Get-PendingRenames)
-    if ($pending) { throw "msiexec $($arguments -join ' ') left files to a restart: $($pending -join ', ')" }
+    if ($p.ExitCode -eq 0 -and -not $pending) { return }
+    Get-Content -LiteralPath $log -Tail 80 | Write-Host
+    # 1903 and 1904 name what waits for the restart, 1603 what held it.
+    $held = @(Select-String -LiteralPath $log -Pattern 'Info 190[34]\.', 'Info 1603\.', 'other copies of', 'Stopping ', 'RESTART MANAGER: ' |
+        ForEach-Object Line | Select-Object -Unique)
+    Write-Host "What the log says about files in use:`n$($held -join "`n")"
+    Write-Host "Running from ${installDir}: $(@(Get-CimInstance Win32_Process | Where-Object { "$($_.ExecutablePath)".StartsWith($installDir) } | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }) -join '; ')"
+    throw "msiexec $($arguments -join ' ') exited $($p.ExitCode), files left to a restart: $($pending -join ', ')"
 }
 
 # What Windows will delete or replace at the next start, of the product's own

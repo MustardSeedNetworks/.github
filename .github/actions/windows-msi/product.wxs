@@ -127,7 +127,7 @@
          Matched by path, since another product may share the file name. The
          product's own `update` is left alone: it runs this installer. -->
     <SetProperty Id="StopProduct" Sequence="execute" Before="StopProduct"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$exe = '[#ProductExe]'; $running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -notmatch ' update( |$)' }); foreach ($p in $running) { Stop-Process -Id $p.ProcessId -Force; Wait-Process -Id $p.ProcessId -Timeout 15 -ErrorAction SilentlyContinue }&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$exe = '[#ProductExe]'; $running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -notmatch ' update( |$)' }); foreach ($p in $running) { Write-Output ('Stopping ' + $p.CommandLine + ' (pid ' + $p.ProcessId + ')'); Stop-Process -Id $p.ProcessId -Force; Wait-Process -Id $p.ProcessId -Timeout 15 -ErrorAction SilentlyContinue }; Write-Output ('Stopped ' + $running.Count + ' other copies of ' + $exe)&quot;" />
     <CustomAction Id="StopProduct" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
