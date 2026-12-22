@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Release acceptance on Linux (LS-ACCEPT, FR-ACCEPT): the published packages.
+
+Installs all four products' packages from their GitHub releases in one systemd
+container per distribution, then checks what an operator meets: the first-run
+link and setup, the app-menu entry, opening it again while the product runs, a
+port fallback, the app switcher, a reboot, an upgrade and an uninstall.
+
+    linux.py --distro ubuntu --distro fedora [--version seed=v0.305.0 ...]
+
+Needs podman and a signed-in gh. Nothing it prints holds a setup code or a
+password.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shlex
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from common import BROWSER_FILES, HERE, SETUP_LINK, Report, browser_result, download, last_two_releases, pairs
+
+PLAYWRIGHT_IMAGE = "mcr.microsoft.com/playwright:v1.65.2-noble"
+
+
+@dataclass(frozen=True)
+class Product:
+    name: str
+    repo: str
+    binary: str
+    service: str
+    port: int
+    data: str
+    package: str
+
+
+PRODUCTS = [
+    Product("seed", "seed", "seed", "seed", 8443, "/var/lib/seed", "seed"),
+    Product("stem", "stem", "stem", "stem", 8444, "/var/lib/stem", "stem"),
+    Product("niac", "niac-go", "niac", "niac", 8445, "/var/lib/niac", "niac"),
+    Product("trellis", "trellis", "trellisd", "trellisd", 8446, "/var/lib/trellis", "trellisd"),
+]
+
+DISTROS = {
+    "ubuntu": {
+        "suffix": "_amd64.deb",
+        "containerfile": """
+FROM docker.io/library/ubuntu:26.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y systemd systemd-sysv dbus curl ca-certificates \\
+    xdg-utils libglib2.0-bin desktop-file-utils libcap2-bin python3 iproute2 procps
+""",
+        "install": "apt-get update -qq && apt-get install -y",
+        "remove": "apt-get remove -y",
+        "purge": "apt-get purge -y",
+        "keeps_data": True,
+    },
+    "fedora": {
+        "suffix": ".x86_64.rpm",
+        "containerfile": """
+FROM registry.fedoraproject.org/fedora:44
+RUN dnf install -y systemd dbus-daemon curl ca-certificates xdg-utils glib2 \\
+    desktop-file-utils libcap python3 iproute procps-ng util-linux-script
+""",
+        "install": "dnf install -y",
+        "remove": "dnf remove -y",
+        "purge": "dnf remove -y",
+        "keeps_data": True,
+    },
+}
+
+# A desktop user whose browser records the address it was asked to open.
+DESKTOP_USER = """
+RUN useradd -m desk && printf '#!/bin/sh\\necho "$1" >> /tmp/opened\\n' > /usr/local/bin/record-browser \\
+    && chmod 755 /usr/local/bin/record-browser
+CMD ["/sbin/init"]
+"""
+
+# What an uninstall must give back.
+SNAPSHOT = r"""
+find /etc/ssl/certs /usr/local/share/ca-certificates /etc/pki/ca-trust /usr/share/applications \
+     /usr/share/icons/hicolor /etc/systemd/system /usr/lib/systemd/system /etc/sudoers.d \
+     /usr/share/polkit-1 /etc/firewalld /etc/ufw \( -type f -o -type l \) 2>/dev/null |
+  grep -E '(seed|stem|niac|trellis)|/[0-9a-f]{8}\.[0-9]$' | sort | sed 's/^/file /'
+{ sha256sum /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt 2>/dev/null; } | sed 's/^/trust /'
+systemctl list-units --all --plain --no-legend --type=service,socket,timer,path | awk '$2 != "not-found" {print "unit " $1}' |
+  grep -E '(seed|stem|niac|trellis)' | sort
+getent passwd seed stem niac trellis | cut -d: -f1 | sed 's/^/user /'
+"""
+
+
+class Acceptance(Report):
+    """One distribution's run: a container, and the checks made in it."""
+
+    def __init__(self, distro: str, packages: Path, versions: dict[str, tuple[str, str]], work: Path):
+        super().__init__(distro)
+        self.distro = distro
+        self.spec = DISTROS[distro]
+        self.packages = packages
+        self.versions = versions
+        self.work = work
+        self.name = f"accept-{distro}"
+        self.usernames: dict[str, str] = {}
+
+    def sh(self, script: str, user: str = "root", timeout: int = 600) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["podman", "exec", "--user", user, self.name, "bash", "-c", script],
+            capture_output=True, text=True, timeout=timeout, check=False,
+        )
+
+    def start(self) -> None:
+        image = f"accept-{self.distro}"
+        subprocess.run(["podman", "build", "-q", "-t", image, "-"], check=True, text=True, stdout=subprocess.DEVNULL,
+                       input=self.spec["containerfile"] + DESKTOP_USER)
+        self.stop()
+        subprocess.run(["podman", "run", "-d", "--name", self.name, "--systemd=always", "--privileged",
+                        "-v", f"{self.packages}:/packages:ro,Z", image], check=True, stdout=subprocess.DEVNULL)
+        self.wait_booted()
+
+    def stop(self) -> None:
+        subprocess.run(["podman", "rm", "-f", "-i", "-t", "5", self.name], check=False, capture_output=True)
+
+    def wait_booted(self) -> None:
+        for _ in range(60):
+            if self.sh("systemctl is-system-running").stdout.strip() in ("running", "degraded"):
+                return
+            time.sleep(1)
+        raise RuntimeError(f"{self.name} did not boot")
+
+    def browser(self, **request: object) -> dict[str, object]:
+        body = {"username": "admin", "password": self.password, "ignoreCertificate": True,
+                "screenshot": f"/work/{self.distro}-failure.png", **request}
+        run = subprocess.run(
+            ["podman", "run", "--rm", "-i", "--network", f"container:{self.name}", "-v", f"{self.work}:/work:Z",
+             "-w", "/work", PLAYWRIGHT_IMAGE, "node", "browser.ts"],
+            input=json.dumps(body), capture_output=True, text=True, timeout=400, check=False,
+        )
+        return browser_result(run)
+
+    def package(self, product: Product, which: int) -> str:
+        return shlex.quote(f"/packages/{product.name}/{self.versions[product.name][which]}/{self.distro}")
+
+    def install(self, products: list[Product], which: int) -> str:
+        files = " ".join(f"{self.package(p, which)}/*" for p in products)
+        run = self.sh(f"{self.spec['install']} {files} 2>&1", timeout=900)
+        names = ", ".join(p.name for p in products)
+        self.check(run.returncode == 0, f"install {names} {'new' if which else 'previous'} release", run.stdout[-1500:])
+        return run.stdout
+
+    def open_from_menu(self, product: Product) -> str:
+        """Runs the app-menu entry as the desktop user; returns the page it opened."""
+        run = self.sh(
+            f"rm -f /tmp/opened; entry=$(grep -lE '^Exec=(/usr/bin/)?{product.binary} open' /usr/share/applications/*.desktop); "
+            "BROWSER=record-browser gio launch \"$entry\"; "
+            "for _ in $(seq 50); do [ -s /tmp/opened ] && break; sleep 0.2; done; cat /tmp/opened", user="desk")
+        return run.stdout.strip().splitlines()[-1] if run.stdout.strip() else f"nothing ({run.stderr.strip()[:200]})"
+
+    def main_pid(self, product: Product) -> str:
+        return self.sh(f"systemctl show -p MainPID --value {product.service}").stdout.strip()
+
+    def wait_up(self, product: Product, port: int | None = None) -> bool:
+        probe = f"curl -sk --max-time 3 https://localhost:{port or product.port}/__version"
+        for _ in range(60):
+            if f'"{product.name}"' in self.sh(probe).stdout:
+                return True
+            time.sleep(1)
+        return False
+
+    def first_run(self, product: Product, output: str) -> None:
+        self.check(self.sh(f"systemctl is-active {product.service} && systemctl is-enabled {product.service}").returncode == 0,
+                   f"{product.name}: the service runs and starts with the computer",
+                   self.sh(f"systemctl status --no-pager {product.service} | tail -15").stdout)
+        links = re.findall(SETUP_LINK.format(port=product.port), output)
+        self.check(len(links) == 1, f"{product.name}: the install prints one first-run link", f"found {len(links)}")
+        self.check("sudo " not in output, f"{product.name}: the install output asks for no sudo command")
+        status = self.sh(f"curl -sk -o /dev/null -w '%{{http_code}}' https://localhost:{product.port}/api/v1/setup/status").stdout
+        self.check(status == "200", f"{product.name}: a setup code is available after a default install", f"status {status}")
+        if links:
+            done = self.browser(mode="setup", link=links[0], origin=f"https://localhost:{product.port}", updates="off")
+            self.check(bool(done["ok"]), f"{product.name}: setup finishes in the browser from that link", json.dumps(done))
+            self.usernames[product.name] = str(done.get("username", "admin"))
+
+    def trust(self, product: Product) -> None:
+        verified = f"curl -s -o /dev/null --max-time 5 https://localhost:{product.port}/__version"
+        self.check(self.sh(verified).returncode != 0, f"{product.name}: nothing is trusted without being asked")
+        run = self.sh(f"{product.binary} install-ca")
+        self.check(run.returncode == 0 and self.sh(verified).returncode == 0,
+                   f"{product.name}: no certificate warning once the certificate is trusted", run.stdout + run.stderr)
+
+    def port_fallback(self, product: Product) -> None:
+        self.sh(f"systemctl stop {product.service}")
+        self.sh(f"systemd-run --unit=accept-squatter python3 -m http.server {product.port}")
+        time.sleep(2)
+        self.sh(f"systemctl start {product.service}")
+        port = next((p for p in range(product.port + 1, product.port + 11) if p not in {q.port for q in PRODUCTS} and
+                     f'"{product.name}"' in self.sh(f"sleep 1; curl -sk --max-time 3 https://localhost:{p}/__version").stdout), 0)
+        opened = self.open_from_menu(product)
+        self.check(port != 0 and opened == f"https://localhost:{port}/",
+                   f"{product.name}: with its port taken, the menu entry opens the port it moved to", f"moved to {port}, opened {opened}")
+        self.sh(f"systemctl stop accept-squatter {product.service}; systemctl start {product.service}")
+        self.wait_up(product)
+
+    def switcher(self, product: Product, siblings: list[Product]) -> None:
+        got = self.browser(mode="switcher", username=self.usernames[product.name], origin=f"https://localhost:{product.port}")
+        want = {f"https://localhost:{p.port}" for p in siblings}
+        have = {str(link).rstrip("/") for link in got.get("detail", [])} if got["ok"] else set()
+        self.check(have == want, f"{product.name}: the app switcher lists {', '.join(p.name for p in siblings)}", json.dumps(got))
+
+    def sign_in(self, product: Product, when: str) -> None:
+        got = self.browser(mode="signin", username=self.usernames[product.name], origin=f"https://localhost:{product.port}")
+        self.check(bool(got["ok"]), f"{product.name}: sign-in works {when}", json.dumps(got))
+
+    def snapshot(self) -> set[str]:
+        return set(self.sh(SNAPSHOT).stdout.splitlines())
+
+    def clean_install(self) -> None:
+        self.start()
+        before = self.snapshot()
+        # One at a time, so each product's own output holds its own link.
+        for product in PRODUCTS:
+            output = self.install([product], 1)
+            self.first_run(product, output)
+        for product in PRODUCTS:
+            entry = self.sh(f"f=$(grep -lE '^Exec=(/usr/bin/)?{product.binary} open' /usr/share/applications/*.desktop) && desktop-file-validate $f && "
+                            "icon=$(sed -n 's/^Icon=//p' $f) && ls /usr/share/icons/hicolor/*/apps/$icon.*")
+            self.check(entry.returncode == 0, f"{product.name}: the app-menu entry is valid and has its icon", entry.stdout + entry.stderr)
+            pid, page = self.main_pid(product), f"https://localhost:{product.port}/"
+            first, again = self.open_from_menu(product), self.open_from_menu(product)
+            self.check(first == page, f"{product.name}: the menu entry opens its page", f"opened {first}")
+            self.check(again == page and self.main_pid(product) == pid,
+                       f"{product.name}: opening it again reuses the running copy", f"opened {again}")
+            self.trust(product)
+            interactive = self.sh(f"BROWSER=record-browser script -qec '{product.binary} open' /dev/null", user="desk")
+            self.check(interactive.returncode == 0, f"{product.name}: `{product.binary} open` works in a terminal",
+                       interactive.stdout + interactive.stderr)
+        self.port_fallback(PRODUCTS[1])
+        for product in PRODUCTS:
+            self.switcher(product, [p for p in PRODUCTS if p != product])
+
+        subprocess.run(["podman", "restart", "-t", "20", self.name], check=True, capture_output=True)
+        self.wait_booted()
+        for product in PRODUCTS:
+            self.check(self.wait_up(product), f"{product.name}: it is back after a reboot")
+            self.sign_in(product, "after a reboot")
+
+        gone, kept = PRODUCTS[3], PRODUCTS[:3]
+        run = self.sh(f"{self.spec['remove']} {gone.package} 2>&1")
+        self.check(run.returncode == 0, f"{gone.name}: uninstall", run.stdout[-1500:])
+        self.check(self.sh(f"grep -lE '^Exec=(/usr/bin/)?{gone.binary} open' /usr/share/applications/*.desktop").returncode != 0,
+                   f"{gone.name}: its menu entry is gone")
+        time.sleep(30)
+        self.switcher(kept[0], kept[1:])
+        for product in kept:
+            run = self.sh(f"{self.spec['remove']} {product.package} 2>&1")
+            self.check(run.returncode == 0, f"{product.name}: uninstall", run.stdout[-1500:])
+        for product in PRODUCTS:
+            self.check(self.sh(f"[ -n \"$(ls -A {product.data})\" ]").returncode == 0, f"{product.name}: an uninstall keeps its data")
+        if self.distro == "ubuntu":
+            names = " ".join(p.package for p in PRODUCTS)
+            run = self.sh(f"{self.spec['purge']} {names} 2>&1")
+            self.check(run.returncode == 0, "purge", run.stdout[-1500:])
+            for product in PRODUCTS:
+                self.check(self.sh(f"[ ! -e {product.data} ]").returncode == 0, f"{product.name}: a purge removes its data")
+            self.compare(before, self.snapshot(), "After a purge")
+        else:
+            self.compare(before, self.snapshot(), "After an uninstall")
+
+    def upgrade(self) -> None:
+        self.start()
+        for product in PRODUCTS:
+            old, new = self.versions[product.name]
+            output = self.install([product], 0)
+            self.first_run(product, output)
+            output = self.install([product], 1)
+            self.wait_up(product)
+            version = self.sh(f"curl -sk https://localhost:{product.port}/__version").stdout
+            self.check(new.lstrip("v") in version, f"{product.name}: the upgrade from {old} runs {new}", version)
+            self.check("/setup#code=" not in output, f"{product.name}: an upgrade offers no new setup link")
+            self.sign_in(product, "after the upgrade")
+
+
+def package_patterns(product: Product, distro: str) -> list[str]:
+    suffix = str(DISTROS[distro]["suffix"])
+    content = [f"niac-content*{suffix[suffix.rindex('.'):]}"] if product.name == "niac" else []
+    return [f"{product.package}*{suffix}", *content]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--distro", action="append", choices=sorted(DISTROS), required=True)
+    parser.add_argument("--version", action="append", default=[], metavar="PRODUCT=TAG", help="test this release instead of the latest")
+    parser.add_argument("--work", type=Path, default=Path.home() / "release-acceptance")
+    parser.add_argument("--keep", action="store_true", help="leave the last container running")
+    args = parser.parse_args()
+
+    chosen = pairs(args.version)
+    versions = {p.name: last_two_releases(p.repo, chosen.get(p.name)) for p in PRODUCTS}
+    for name, (old, new) in versions.items():
+        print(f"{name}: {old} -> {new}")
+    packages = args.work / "packages"
+    for product in PRODUCTS:
+        for tag in versions[product.name]:
+            for distro in args.distro:
+                download(product.repo, tag, package_patterns(product, distro), packages / product.name / tag / distro)
+
+    browser = args.work / "browser"
+    browser.mkdir(parents=True, exist_ok=True)
+    for name in BROWSER_FILES:
+        (browser / name).write_bytes((HERE / name).read_bytes())
+    subprocess.run(["podman", "run", "--rm", "-v", f"{browser}:/work:Z", "-w", "/work", PLAYWRIGHT_IMAGE, "npm", "ci", "--silent"], check=True)
+
+    failed = 0
+    for distro in args.distro:
+        run = Acceptance(distro, packages, versions, browser)
+        try:
+            run.clean_install()
+            run.upgrade()
+        finally:
+            if not args.keep:
+                run.stop()
+        failed += run.finish()
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
