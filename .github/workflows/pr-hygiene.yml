@@ -29,7 +29,9 @@ on:
         required: false
         default: "{}"
       labeler-config:
-        description: The caller's actions/labeler configuration.
+        description: >-
+          The caller's actions/labeler configuration. Empty skips PR
+          labelling, for a repo with no path labels.
         type: string
         required: false
         default: .github/labeler.yml
@@ -92,7 +94,8 @@ jobs:
     runs-on: ubuntu-latest
     # `edited` and `ready_for_review` change no files, so they relabel nothing.
     if: >-
-      github.event_name == 'pull_request'
+      inputs.labeler-config != ''
+      && github.event_name == 'pull_request'
       && contains(fromJSON('["opened", "synchronize", "reopened"]'), github.event.action)
     permissions:
       contents: read
