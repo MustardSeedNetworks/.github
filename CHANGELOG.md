@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.34.0](https://github.com/MustardSeedNetworks/.github/compare/v1.33.0...v1.34.0) (2026-12-22)
+
+
+### Features
+
+* **ci:** retry the provenance attestation and the phone-width browser install ([#527](https://github.com/MustardSeedNetworks/.github/issues/527)) ([7c2fa58](https://github.com/MustardSeedNetworks/.github/commit/7c2fa583309e5526fbbb6a114872e26f97f4062b))
+
 ## [1.33.0](https://github.com/MustardSeedNetworks/.github/compare/v1.32.1...v1.33.0) (2026-12-22)
 
 
