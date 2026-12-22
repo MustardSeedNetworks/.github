@@ -1,0 +1,201 @@
+name: 'Short checks'
+description: >-
+  The fleet's short Linux gates in one job: secret scan, actionable errors,
+  workflow lint and CI conformance. As separate jobs each paid for its own
+  runner, checkout and tools, and waited minutes for a slot to run for seconds.
+
+  Every check runs even if an earlier one failed, and the last step lists them
+  all, so one run shows every failure. A composite action because the scripts
+  arrive with the action checkout: the caller's job needs `contents: read` and
+  no `id-token`. The caller checks out with `fetch-depth: 0`, which the secret
+  scan needs, and gives its own later steps `if: ${{ !cancelled() }}`.
+
+inputs:
+  repo-root:
+    description: Directory to run CI conformance in, for a self-test against a fixture.
+    required: false
+    default: '.'
+  gitleaks-config:
+    description: >-
+      The caller's gitleaks config. Empty lets gitleaks find .gitleaks.toml at
+      the repository root, or use its default rules when there is none.
+    required: false
+    default: ''
+  gitleaks-config-test:
+    description: >-
+      Optional script that proves the config's allow-list, run after the scan
+      with GITLEAKS set to the pinned binary.
+    required: false
+    default: ''
+  ui-dir:
+    description: TypeScript source to scan for opaque errors.
+    required: false
+    default: 'ui/src'
+  go-dir:
+    description: Go source to scan for opaque errors.
+    required: false
+    default: 'internal'
+  strict-errors:
+    description: "'true' fails on an opaque error; 'false' only reports it."
+    required: false
+    default: 'true'
+  workflow-lint:
+    description: "'true' runs actionlint and zizmor; callers pass it when CI files changed."
+    required: false
+    default: 'true'
+
+outputs:
+  failed:
+    description: Names of the checks that failed, one per line.
+    value: ${{ steps.summary.outputs.failed }}
+
+runs:
+  using: composite
+  steps:
+    # `gitleaks git` defaults to `git log --all`, and a full-depth checkout
+    # fetches every branch, so one unmerged branch with a finding failed every
+    # other pull request (niac-go#3620, seed#2991). This scans only the commits
+    # under test. gitleaks-action needs a paid licence for organizations.
+    - name: Secret scan
+      id: gitleaks
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        GITLEAKS_VERSION: "8.30.1"
+        GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        SCAN_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        CONFIG_PATH: ${{ inputs.gitleaks-config }}
+        CONFIG_TEST: ${{ inputs.gitleaks-config-test }}
+      run: |
+        set -euo pipefail
+        if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+          echo "::error::the secret scan needs the history: check out with fetch-depth: 0"
+          exit 1
+        fi
+        dir="$RUNNER_TEMP/gitleaks"
+        mkdir -p "$dir"
+        curl -sSfL --retry 3 -o "$dir/gitleaks.tar.gz" \
+          "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+        echo "${GITLEAKS_SHA256}  $dir/gitleaks.tar.gz" | sha256sum -c -
+        tar -xzf "$dir/gitleaks.tar.gz" -C "$dir" gitleaks
+        export GITLEAKS="$dir/gitleaks"
+
+        range=HEAD
+        if [ -n "$SCAN_BASE" ]; then
+          range="$SCAN_BASE..HEAD"
+        fi
+        set --
+        if [ -n "$CONFIG_PATH" ]; then
+          set -- --config "$CONFIG_PATH"
+        fi
+        failed=0
+        "$GITLEAKS" git . "$@" --redact --no-banner --exit-code 1 --log-opts="$range" || failed=1
+        if [ -n "$CONFIG_TEST" ]; then
+          ./"$CONFIG_TEST" || failed=1
+        fi
+        exit "$failed"
+
+    - name: Actionable errors
+      id: errors
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        UI_DIR: ${{ inputs.ui-dir }}
+        GO_DIR: ${{ inputs.go-dir }}
+        STRICT: ${{ inputs.strict-errors }}
+      run: |
+        set -euo pipefail
+        args=(--ui-dir "$UI_DIR" --go-dir "$GO_DIR")
+        if [ "$STRICT" = true ]; then
+          args+=(--strict)
+        fi
+        python3 "$GITHUB_ACTION_PATH/../../../scripts/check-actionable-errors.py" "${args[@]}" "$GITHUB_WORKSPACE"
+
+    - name: actionlint
+      id: actionlint
+      if: ${{ !cancelled() && inputs.workflow-lint == 'true' }}
+      shell: bash
+      env:
+        ACTIONLINT_VERSION: "1.7.12"
+        ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+      run: |
+        set -euo pipefail
+        dir="$RUNNER_TEMP/actionlint"
+        mkdir -p "$dir"
+        curl -sSfL --retry 3 -o "$dir/actionlint.tar.gz" \
+          "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+        echo "${ACTIONLINT_SHA256}  $dir/actionlint.tar.gz" | sha256sum -c -
+        tar -xzf "$dir/actionlint.tar.gz" -C "$dir" actionlint
+        "$dir/actionlint" -ignore 'SC2129' -color
+
+    - name: zizmor
+      id: zizmor
+      if: ${{ !cancelled() && inputs.workflow-lint == 'true' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        pipx install zizmor==1.33.1
+        zizmor --min-severity high --color always .github/workflows/
+
+    # The version comes from the caller's ci.yml, so the linter floor is read
+    # with the binary the repository lints with.
+    - name: Find the golangci-lint version
+      id: golangci
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        REPO_ROOT: ${{ inputs.repo-root }}
+      run: |
+        set -euo pipefail
+        ci="$REPO_ROOT/.github/workflows/ci.yml"
+        version=$({ grep -m1 -oE '^[[:space:]]+golangci-lint-version:[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+' "$ci" || true
+                    grep -A6 'golangci/golangci-lint-action@' "$ci" \
+                      | grep -m1 -oE 'version:[[:space:]]*v[0-9]+\.[0-9]+\.[0-9]+' || true; } \
+          | head -1 | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' || true)
+        if [ -z "$version" ]; then
+          echo "::error::could not find a pinned golangci-lint version in $ci"
+          exit 1
+        fi
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    # The prebuilt binary: `go install` compiled it on every run, 62-68 s.
+    - name: Install golangci-lint
+      id: golangci-install
+      if: ${{ !cancelled() && steps.golangci.outcome == 'success' }}
+      uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      with:
+        version: ${{ steps.golangci.outputs.version }}
+        install-only: true
+
+    - name: CI conformance
+      id: conformance
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        REPO_ROOT: ${{ inputs.repo-root }}
+      run: |
+        cd "$REPO_ROOT"
+        python3 "$GITHUB_ACTION_PATH/../../../scripts/check-ci-conformance.py"
+
+    - name: List the results
+      id: summary
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        RESULTS: |
+          Secret scan=${{ steps.gitleaks.outcome }}
+          Actionable errors=${{ steps.errors.outcome }}
+          actionlint=${{ steps.actionlint.outcome }}
+          zizmor=${{ steps.zizmor.outcome }}
+          golangci-lint install=${{ steps.golangci-install.outcome }}
+          CI conformance=${{ steps.conformance.outcome }}
+      run: |
+        set -euo pipefail
+        printf '%s' "$RESULTS"
+        {
+          echo 'failed<<EOF'
+          sed -n 's/=failure$//p' <<<"$RESULTS"
+          echo EOF
+        } >> "$GITHUB_OUTPUT"

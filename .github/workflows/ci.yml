@@ -384,6 +384,48 @@ jobs:
       ui-dir: scripts/fixtures/actionable-errors/ui/src
       go-dir: scripts/fixtures/actionable-errors/internal
 
+  # Runs the short-checks action from THIS commit, first over fixtures that
+  # pass, then with its first two checks failing: the later checks must still
+  # run, and the output must name exactly the two that failed.
+  short-checks-self-test:
+    name: Short Checks Self-Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Everything passes
+        uses: ./.github/actions/short-checks
+        with:
+          repo-root: test/fixtures/conformant-repo
+          ui-dir: scripts/fixtures/actionable-errors/ui/src
+          go-dir: scripts/fixtures/actionable-errors/internal
+          strict-errors: 'false'
+
+      - name: The first two checks fail
+        id: broken
+        continue-on-error: true
+        uses: ./.github/actions/short-checks
+        with:
+          repo-root: test/fixtures/conformant-repo
+          gitleaks-config-test: test/fixtures/short-checks/failing-config-test.sh
+          ui-dir: scripts/fixtures/actionable-errors/ui/src
+          go-dir: scripts/fixtures/actionable-errors/internal
+
+      - name: The failures are reported and nothing else is
+        env:
+          OUTCOME: ${{ steps.broken.outcome }}
+          FAILED: ${{ steps.broken.outputs.failed }}
+        run: |
+          set -euo pipefail
+          want=$'Secret scan\nActionable errors'
+          echo "outcome=$OUTCOME failed=$FAILED"
+          [ "$OUTCOME" = failure ] || { echo "::error::the action passed with two failing checks"; exit 1; }
+          [ "$FAILED" = "$want" ] || { echo "::error::expected exactly the two failing checks"; exit 1; }
+
   # The reusable workflows install pinned tools inside product CI, and nothing
   # here ever ran those installs: Renovate bumped go-licenses to v2 without
   # its /v2 module path, and the SAST job's Python past the newest semgrep
@@ -622,6 +664,7 @@ jobs:
       - phone-width
       - phone-width-session-self-test
       - actionable-errors-self-test
+      - short-checks-self-test
       - conformance-self-test
       - conformance-self-test-result
       - windows-msi-changes
