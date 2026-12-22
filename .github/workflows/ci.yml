@@ -91,6 +91,11 @@ jobs:
       - name: Release page self-test
         run: python3 scripts/test-release-page.py
 
+      # Every product release signs through this; a stub cosign fails once,
+      # then always.
+      - name: Cosign retry self-test
+        run: python3 scripts/test-cosign-retry.py
+
       # The merge-queue stop runs in four repos on every ejection; each case
       # runs its real step against a fixture timeline.
       - name: Run the merge-queue ejection tests

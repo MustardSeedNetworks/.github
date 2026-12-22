@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Stands in for cosign and retries signing. cosign can time out on Sigstore's
+# public log after its entry was stored, and its own retry then fails with a
+# 409 (niac-go 0.158.0). A second run signs with a fresh key, so it writes a
+# different entry. Runs on macOS's bash 3.2 too.
+set -uo pipefail
+
+real="$(cat "$(dirname "${BASH_SOURCE[0]}")/real-cosign")"
+if [ "${1:-}" != sign-blob ]; then
+  exec "${real}" "$@"
+fi
+
+attempts=3
+pause="${COSIGN_RETRY_PAUSE:-10}"
+target="${!#}"
+for ((try = 1; try <= attempts; try++)); do
+  "${real}" "$@" && exit 0
+  status=$?
+  if [ "${try}" -lt "${attempts}" ]; then
+    wait=$((try * pause))
+    echo "::warning::cosign could not sign ${target} (try ${try} of ${attempts}, exit ${status}); trying again in ${wait}s" >&2
+    sleep "${wait}"
+  fi
+done
+echo "::error::cosign could not sign ${target} in ${attempts} tries (exit ${status})" >&2
+exit "${status}"
