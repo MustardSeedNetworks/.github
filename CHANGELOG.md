@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.32.1](https://github.com/MustardSeedNetworks/.github/compare/v1.32.0...v1.32.1) (2026-12-22)
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.32.0 ([#519](https://github.com/MustardSeedNetworks/.github/issues/519)) ([647517b](https://github.com/MustardSeedNetworks/.github/commit/647517be0b77a6957722fea7c14279771a426f6d))
+
 ## [1.32.0](https://github.com/MustardSeedNetworks/.github/compare/v1.31.3...v1.32.0) (2026-12-22)
 
 
