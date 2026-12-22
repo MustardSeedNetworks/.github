@@ -83,6 +83,18 @@ class Acceptance(Report):
         return browser_result(subprocess.run(["node", "browser.ts"], cwd=self.browser_dir, input=json.dumps(body),
                                              capture_output=True, text=True, timeout=400, check=False))
 
+    def trust_a_stand_in(self) -> None:
+        """Trusts a certificate of no product, as a company-managed Mac does.
+
+        Before it removes the last trusted certificate, macOS asks for a
+        password in a window, which nobody answers on a runner. That window is
+        on the list of checks a person does.
+        """
+        run = self.sh("""d=$(mktemp -d) && cd "$d" &&
+            openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out ca.pem -days 1 -subj '/CN=Acceptance stand-in' 2>/dev/null &&
+            sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ca.pem""")
+        self.check(run.returncode == 0, "the runner trusts a certificate of its own", run.stderr)
+
     def snapshot(self) -> set[str]:
         return set(self.sh(SNAPSHOT).stdout.splitlines())
 
@@ -238,6 +250,7 @@ def main() -> int:
     packages = {p.name: packages_under_test(p.name, p.repo, last_two_releases(p.repo, chosen.get(p.name)), builds.get(p.name),
                                             "*-darwin-arm64.pkg", "macos-pkg-dryrun-*", args.work) for p in products}
     run = Acceptance(packages, prepare_browser(args.work))
+    run.trust_a_stand_in()
     run.upgrade(products)
     run.clean_install(products)
     return 1 if run.finish() else 0
