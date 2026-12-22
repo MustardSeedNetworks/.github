@@ -282,11 +282,7 @@ jobs:
       # of its own — and the gate cannot drift onto whatever version a caller
       # happens to have installed.
       - name: Install the phone-width driver
-        working-directory: .phone-width/scripts/phone-width
-        run: |
-          set -euo pipefail
-          npm ci
-          npx playwright install --with-deps chromium
+        run: .phone-width/scripts/phone-width/install.sh
 
       - name: Start the app
         if: inputs.start-command != ''
