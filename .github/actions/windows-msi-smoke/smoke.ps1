@@ -79,15 +79,28 @@ function Assert-Shortcut {
     Write-Host "Start-menu shortcut runs $binary $env:SHORTCUT_ARGS, minimized."
 }
 
+# Windows Installer registers ARPPRODUCTICON as the product's ProductIcon under
+# Installer\Products\<packed ProductCode>, which Add/Remove Programs reads; it
+# writes no DisplayIcon to the Uninstall key for an MSI (the install log shows
+# ProductInfo(...ProductIcon=ProductIcon.ico) and IconCreate).
 function Assert-ArpIcon {
     $entry = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
         Where-Object { $_.DisplayName -eq $env:PRODUCT }
     if (@($entry).Count -ne 1) { throw "expected one Add/Remove Programs entry for $env:PRODUCT, found $(@($entry).Count)" }
-    $icon = $entry.DisplayIcon
-    if (($env:ICON -eq 'true') -and ($icon -notmatch 'ProductIcon\.ico' -or -not (Test-Path -LiteralPath $icon))) {
-        throw "Add/Remove Programs icon is '$icon'"
+    # The packed form: the first three GUID groups reversed, then each byte of
+    # the last two with its nibbles swapped.
+    $hex = $entry.PSChildName.Trim('{}').Replace('-', '')
+    $reverse = { param($s) -join $s[($s.Length - 1)..0] }
+    $packed = (& $reverse $hex.Substring(0, 8)) + (& $reverse $hex.Substring(8, 4)) + (& $reverse $hex.Substring(12, 4)) +
+        (-join (16..30 | Where-Object { $_ % 2 -eq 0 } | ForEach-Object { "$($hex[$_ + 1])$($hex[$_])" }))
+    $icon = (Get-ItemProperty "HKLM:\SOFTWARE\Classes\Installer\Products\$packed" -Name ProductIcon -ErrorAction SilentlyContinue).ProductIcon
+    if ($env:ICON -eq 'true') {
+        if ($icon -notmatch 'ProductIcon\.ico$' -or -not (Test-Path -LiteralPath $icon)) {
+            throw "Add/Remove Programs icon (Installer\Products\$packed ProductIcon) is '$icon'"
+        }
+    } elseif ($icon -or $entry.DisplayIcon) {
+        throw "Add/Remove Programs has icon '$icon$($entry.DisplayIcon)' the MSI was not given"
     }
-    if (($env:ICON -ne 'true') -and $icon) { throw "Add/Remove Programs has icon '$icon' the MSI was not given" }
 }
 
 # Each helper running, as it would be in a signed-in user's session, so the
