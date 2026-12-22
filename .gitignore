@@ -7,3 +7,4 @@ scripts/phone-width/node_modules/
 scripts/renovate-soak/node_modules/
 __pycache__/
 
+scripts/release-acceptance/node_modules/
