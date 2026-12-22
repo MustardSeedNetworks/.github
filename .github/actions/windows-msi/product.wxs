@@ -59,6 +59,10 @@
                         Start="auto" ErrorControl="normal" Account="LocalSystem" Vital="yes">
           <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
                               ThirdFailureActionType="none" RestartServiceDelayInSeconds="10" ResetPeriodInDays="1" />
+          <!-- Delayed, as roots winservice registers it (`<product> service
+               install`), so the MSI and the CLI agree; it also starts after
+               Npcap and the network stack. -->
+          <ServiceConfig DelayedAutoStart="yes" OnInstall="yes" OnReinstall="yes" />
         </ServiceInstall>
         <ServiceControl Id="ServiceControl" Name="$(var.ServiceName)" Start="install" Stop="both"
                         Remove="uninstall" Wait="yes" />

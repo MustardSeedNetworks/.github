@@ -186,6 +186,11 @@ function Invoke-Msi([string[]]$arguments, [string]$log) {
 function Assert-Installed($before) {
     $service = Get-Service -Name $env:SERVICE
     if ($service.Status -ne 'Running') { throw "service $env:SERVICE is $($service.Status)" }
+    $config = & sc.exe qc $env:SERVICE | Out-String
+    if ($config -notmatch 'AUTO_START\s+\(DELAYED\)') {
+        Write-Host $config
+        throw "service $env:SERVICE is not delayed automatic start"
+    }
 
     $rule = @(Get-NetFirewallRule -DisplayName $ruleName)
     if ($rule.Count -ne 1) { throw "expected one firewall rule '$ruleName', found $($rule.Count)" }
