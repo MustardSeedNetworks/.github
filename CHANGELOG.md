@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.29.0](https://github.com/MustardSeedNetworks/.github/compare/v1.28.0...v1.29.0) (2026-12-22)
+
+
+### Features
+
+* **repo-checks:** add untracked-todo, govulncheck and npm-audit gates and a shared workflow lint ([#492](https://github.com/MustardSeedNetworks/.github/issues/492)) ([829ade7](https://github.com/MustardSeedNetworks/.github/commit/829ade780803101e5af9663013821ccf989453d0))
+
 ## [1.28.0](https://github.com/MustardSeedNetworks/.github/compare/v1.27.1...v1.28.0) (2026-12-22)
 
 
