@@ -79,10 +79,13 @@ on:
         required: false
         default: false
       update-command:
-        description: The spec in baseline-writing mode.
+        description: >-
+          The spec in baseline-writing mode. `=all` redraws every baseline: the
+          plain flag keeps one that still passes, so drift under the limit
+          stays in it.
         type: string
         required: false
-        default: npm run test:ui-visual -- --update-snapshots
+        default: npm run test:ui-visual -- --update-snapshots=all
       snapshot-dir:
         description: Screenshot baselines, relative to ui-dir.
         type: string

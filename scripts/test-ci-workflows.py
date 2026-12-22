@@ -410,6 +410,10 @@ class UiVisualCost(unittest.TestCase):
         self.assertEqual(text.count(f"if: ${{{{ {update} }}}}"), 2)
         self.assertIn(f"if: ${{{{ !({update}) }}}}", text)
 
+    def test_a_redraw_replaces_every_baseline(self) -> None:
+        text = (WORKFLOWS / "ui-visual.yml").read_text()
+        self.assertIn("default: npm run test:ui-visual -- --update-snapshots=all\n", text)
+
 
 class PhoneWidthArtifact(unittest.TestCase):
     """A caller that already built the UI must not build it again (G-31)."""
