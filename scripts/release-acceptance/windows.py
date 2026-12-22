@@ -259,7 +259,7 @@ def main() -> int:
     products = [p for p in PRODUCTS if not args.product or p.name in args.product]
     chosen, builds = pairs(args.version), pairs(args.build)
     packages = {p.name: packages_under_test(p.name, p.repo, last_two_releases(p.repo, chosen.get(p.name)), builds.get(p.name),
-                                            "*-windows-amd64.msi", "windows-msi", args.work) for p in products}
+                                            "*-windows-amd64.msi", "*windows-msi", args.work) for p in products}
     run = Acceptance(packages, prepare_browser(args.work))
     run.upgrade(products)
     run.clean_install(products)
