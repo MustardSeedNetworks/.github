@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.34.2](https://github.com/MustardSeedNetworks/.github/compare/v1.34.1...v1.34.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **ci:** redraw every ui-visual baseline when snapshots are updated ([#538](https://github.com/MustardSeedNetworks/.github/issues/538)) ([01585d3](https://github.com/MustardSeedNetworks/.github/commit/01585d302e028d71a17aa265c7adf62041e3cfa6))
+
 ## [1.34.1](https://github.com/MustardSeedNetworks/.github/compare/v1.34.0...v1.34.1) (2026-12-22)
 
 
