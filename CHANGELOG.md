@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.32.0](https://github.com/MustardSeedNetworks/.github/compare/v1.31.3...v1.32.0) (2026-12-22)
+
+
+### Features
+
+* write release pages from the changelog and guard breaking changes ([#514](https://github.com/MustardSeedNetworks/.github/issues/514)) ([11d891c](https://github.com/MustardSeedNetworks/.github/commit/11d891cfc22c1de1b3b2fc58ae5f98d20b118575))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.31.3 ([#515](https://github.com/MustardSeedNetworks/.github/issues/515)) ([e38f802](https://github.com/MustardSeedNetworks/.github/commit/e38f802f0e845870835a0f599f8abddd743c7651))
+
 ## [1.31.3](https://github.com/MustardSeedNetworks/.github/compare/v1.31.2...v1.31.3) (2026-12-22)
 
 
