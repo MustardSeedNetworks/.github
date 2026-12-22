@@ -14,7 +14,9 @@ tag, so a commit missed here is missing from the changelog permanently.
 
 Every commit between the previous tag and this one must be mentioned in this
 version's CHANGELOG section, matched on its PR number, which release-please
-always writes.
+always writes. Every breaking change must also be in its BREAKING CHANGES
+part: seed v0.304.0 moved the license file, and an upgrade that nobody was
+warned about ran as Free (G-74).
 
 The post-tag form reports the loss but cannot prevent it. `--pending` runs
 the same comparison against the working tree before release-please's PR is
@@ -44,6 +46,9 @@ RELEASE_COMMIT = re.compile(r"^chore\(main\): release ")
 CONVENTIONAL = re.compile(r"^([a-z]+)(?:\([^)]*\))?(!)?: ")
 # GitHub appends "(#123)" to a squashed merge; release-please links the same id.
 PR_NUMBER = re.compile(r"\(#(\d+)\)\s*$")
+BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE: *(\S.*)$", re.MULTILINE)
+# release-please writes "### ⚠ BREAKING CHANGES", first in the section.
+BREAKING_PART = re.compile(r"^### [^\n]*BREAKING CHANGES\n(.*?)(?=^### |\Z)", re.MULTILINE | re.DOTALL)
 
 
 def rendered_types() -> set[str]:
@@ -81,6 +86,44 @@ def commits_in(previous: str, tag: str, rendered: set[str]) -> list[tuple[str, s
         match = PR_NUMBER.search(line)
         found.append((match.group(1) if match else "", line))
     return found
+
+
+def letters(text: str) -> str:
+    """Text without the markup and spacing release-please may change."""
+    return re.sub(r"[^a-z0-9]+", "", text.lower())
+
+
+def breaking_not_shown(previous: str, tag: str, text: str) -> list[str]:
+    """Subjects of breaking commits in the range whose note `text` lacks.
+
+    release-please takes the note from each BREAKING CHANGE footer, or from
+    the subject of a `type!:` commit that has none.
+    """
+    part = BREAKING_PART.search(text)
+    shown = letters(part.group(1)) if part else ""
+    span = f"{previous}..{tag}" if previous else tag
+    missing = []
+    for entry in run("git", "log", "--format=%s%x00%b%x01", span).split("\x01"):
+        subject, _, body = entry.strip().partition("\0")
+        conventional = CONVENTIONAL.match(subject)
+        notes = BREAKING_FOOTER.findall(body)
+        if not notes and conventional and conventional.group(2):
+            notes = [PR_NUMBER.sub("", subject[conventional.end() :])]
+        # The first words are enough: a footer may wrap onto more lines.
+        if any(letters(note)[:40] not in shown for note in notes):
+            missing.append(subject)
+    return missing
+
+
+def report_breaking(missing: list[str], where: str) -> None:
+    print(f"::error::{where} does not show these breaking changes:")
+    for subject in missing:
+        print(f"  {subject}")
+    print(
+        "\nrelease-please builds the list from `type!:` subjects and BREAKING CHANGE\n"
+        "footers. Correct the commit message with BEGIN_COMMIT_OVERRIDE in the merged\n"
+        "PR's body, or edit the release PR's CHANGELOG entry."
+    )
 
 
 def section_for(version: str, text: str) -> str | None:
@@ -160,6 +203,10 @@ def check_pending(known: list[str]) -> int:
         )
         return 1
 
+    if unshown := breaking_not_shown(previous, "HEAD", section):
+        report_breaking(unshown, f"the pending v{version} changelog entry")
+        return 1
+
     print(f"pending v{version}: every commit appears in the changelog entry.")
     return 0
 
@@ -203,6 +250,10 @@ def main(argv: list[str] | None = None) -> int:
             "Backfill this version's CHANGELOG section by hand; the next release\n"
             "compares against this tag, so nothing else will pick these up."
         )
+        return 1
+
+    if unshown := breaking_not_shown(previous, tag, section):
+        report_breaking(unshown, f"{tag}'s changelog entry")
         return 1
 
     counted = len(commits_in(previous, tag, rendered))

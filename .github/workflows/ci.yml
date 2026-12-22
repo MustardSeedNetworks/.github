@@ -86,6 +86,11 @@ jobs:
       - name: Run the release-conformance tests
         run: python3 scripts/test-check-release-artifacts.py
 
+      # The release page comes from the changelog and shows every breaking
+      # change, or the release stays a draft (G-74).
+      - name: Release page self-test
+        run: python3 scripts/test-release-page.py
+
       # The merge-queue stop runs in four repos on every ejection; each case
       # runs its real step against a fixture timeline.
       - name: Run the merge-queue ejection tests
