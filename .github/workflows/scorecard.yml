@@ -53,9 +53,13 @@ jobs:
 
       # The merge queue deletes its temporary ref, often before this upload
       # runs, and code scanning then fails the job with "ref not found". No
-      # caller triggers on merge_group today; the guard keeps one from going red.
+      # caller triggers on merge_group today; the guard keeps one from going
+      # red. A failure still fails the job: no continue-on-error.
       - name: Upload SARIF to GitHub Code Scanning
-        if: github.event_name != 'merge_group'
+        if: >-
+          success()
+          && github.event_name != 'merge_group'
+          && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/')
         uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: results.sarif
