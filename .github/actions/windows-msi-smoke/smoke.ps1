@@ -279,6 +279,11 @@ function Assert-Installed($before) {
         Write-Host $config
         throw "service $env:SERVICE is not delayed automatic start"
     }
+    $recovery = & sc.exe qfailureflag $env:SERVICE | Out-String
+    if ($recovery -notmatch 'FAILURE_ACTIONS_ON_NONCRASH_FAILURES\s*:\s*TRUE') {
+        Write-Host $recovery
+        throw "Windows does not restart service $env:SERVICE when it stops with an error"
+    }
 
     $rule = @(Get-NetFirewallRule -DisplayName $ruleName)
     if ($rule.Count -ne 1) { throw "expected one firewall rule '$ruleName', found $($rule.Count)" }
