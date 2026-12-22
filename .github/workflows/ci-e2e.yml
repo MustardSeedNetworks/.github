@@ -200,6 +200,13 @@ on:
         type: string
         required: false
         default: ./scripts/run-e2e.sh --project=$BROWSER --grep-invert @smoke --shard=$SHARD/$SHARD_COUNT
+      run-shards:
+        description: >-
+          Run the sharded suite. False leaves the @smoke job alone, for a pull
+          request whose full suite runs in the merge queue.
+        type: boolean
+        required: false
+        default: true
       run-smoke:
         description: Run the @smoke job beside the shards.
         type: boolean
@@ -366,7 +373,7 @@ jobs:
     # shards off a draft. !cancelled() is true for a failed or skipped need;
     # it is false when the run itself was cancelled.
     if: >-
-      ${{ inputs.enabled && !cancelled() &&
+      ${{ inputs.enabled && inputs.run-shards && !cancelled() &&
           (needs.daemon.result == 'success' || needs.daemon.result == 'skipped') &&
           (inputs.skip-drafts == false || github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
           (inputs.backend-result == '' || inputs.backend-result == 'success' || inputs.backend-result == 'skipped') &&
