@@ -20,16 +20,16 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: ./.github/actions/setup-go
-      - uses: golangci/golangci-lint-action@4afd733a84b1f43292c63897423277bb7f4313a9 # v8.0.0
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@b6fde21531ff8018d67002eb6570220a6104cc04 # v1.34.1
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
 
   backend:
     runs-on: ubuntu-latest
     steps:
-      - uses: ./.github/actions/setup-go
-      - uses: ./.github/actions/setup-node
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@b6fde21531ff8018d67002eb6570220a6104cc04 # v1.34.1
+      - uses: MustardSeedNetworks/.github/.github/actions/setup-node@b6fde21531ff8018d67002eb6570220a6104cc04 # v1.34.1
       - name: Compile check
         run: go build ./...
       - name: Build

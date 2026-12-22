@@ -108,6 +108,7 @@ NEW = {
         "playwright-image",
         "playwright-container-options",
         "browsers",
+        "run-shards",
         "shards",
         "shard-count",
         "ui-dir",
@@ -314,6 +315,15 @@ class ReusableWorkflows(unittest.TestCase):
         self.assertIn('["chromium", "webkit"]', text)
         self.assertIn("matrix.browser", text)
         self.assertIn("matrix.shard", text)
+
+    def test_e2e_shards_run_unless_the_caller_asks_for_smoke_only(self) -> None:
+        text = (WORKFLOWS / "ci-e2e.yml").read_text()
+        declared = text[text.index("      run-shards:\n"):text.index("      run-smoke:\n")]
+        self.assertIn("default: true", declared)
+        shards = text[text.index("\n  e2e:\n"):text.index("\n  smoke:\n")]
+        smoke = text[text.index("\n  smoke:\n"):]
+        self.assertIn("inputs.enabled && inputs.run-shards && !cancelled()", shards)
+        self.assertNotIn("run-shards", smoke)
 
     def test_backend_covers_darwin_and_windows(self) -> None:
         text = (WORKFLOWS / "ci-backend.yml").read_text()
