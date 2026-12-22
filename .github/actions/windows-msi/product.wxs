@@ -36,9 +36,8 @@
     <Property Id="REBOOT" Value="ReallySuppress" />
     <!-- By default a silent run has Restart Manager close whatever holds one of
          the package's files, another vendor's program or service included, and
-         restart it after. It also keeps each process it closed open until the
-         run ends, so the product's own executable then waits for a restart.
-         StopProduct closes the product's copies and nothing else. -->
+         restart it after. StopProduct closes the product's copies and nothing
+         else. -->
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
 
     <Property Id="TRUSTCERT" Value="1" Secure="yes" />

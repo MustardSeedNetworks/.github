@@ -104,38 +104,21 @@ function Assert-ArpIcon {
     }
 }
 
-Add-Type -Namespace Smoke -Name Native -MemberDefinition @'
-[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-public struct StartupInfo {
-    public int cb; public string reserved; public string desktop; public string title;
-    public int x, y, xSize, ySize, xChars, yChars, fill, flags;
-    public short show, reserved2; public IntPtr reserved3, stdin, stdout, stderr;
-}
-[StructLayout(LayoutKind.Sequential)]
-public struct ProcessInfo { public IntPtr process, thread; public int pid, tid; }
-[DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-public static extern bool CreateProcess(string app, System.Text.StringBuilder line, IntPtr pa, IntPtr ta,
-    bool inherit, uint flags, IntPtr env, string dir, ref StartupInfo si, out ProcessInfo pi);
-[DllImport("kernel32.dll")]
-public static extern bool CloseHandle(IntPtr handle);
-'@
-
-# A second copy of the product, as a console or the Start-menu shortcut runs
-# one. Created suspended, so it holds the executable open whatever the
-# product's commands do, and starts in the data directory, so it holds that too.
+# A second copy of the product, as an operator's console runs one: it waits for
+# a password on an input nothing is written to, so it holds the executable open
+# for as long as it is let run. Started in the data directory, to hold that too.
 function Start-SecondCopy {
-    $si = New-Object Smoke.Native+StartupInfo
-    $si.cb = [Runtime.InteropServices.Marshal]::SizeOf($si)
-    $pi = New-Object Smoke.Native+ProcessInfo
-    $line = [Text.StringBuilder]::new("`"$binary`" open")
-    $suspended = 0x4
-    if (-not [Smoke.Native]::CreateProcess($binary, $line, [IntPtr]::Zero, [IntPtr]::Zero, $false, $suspended,
-            [IntPtr]::Zero, $dataDir, [ref]$si, [ref]$pi)) {
-        throw "could not start a second copy of $binary (error $([Runtime.InteropServices.Marshal]::GetLastWin32Error()))"
-    }
-    [void][Smoke.Native]::CloseHandle($pi.thread)
-    [void][Smoke.Native]::CloseHandle($pi.process)
-    Write-Host "A second copy of $env:BINARY_NAME runs as pid $($pi.pid)."
+    $start = [Diagnostics.ProcessStartInfo]::new($binary, 'setup --password-stdin')
+    $start.WorkingDirectory = $dataDir
+    $start.UseShellExecute = $false
+    $start.RedirectStandardInput = $true
+    $copy = [Diagnostics.Process]::Start($start)
+    if ($copy.WaitForExit(3000)) { throw "the second copy of $binary exited $($copy.ExitCode) at once, so it holds nothing open" }
+    Write-Host "A second copy of $env:BINARY_NAME runs as pid $($copy.Id)."
+    # Keep the input open, or it stops waiting; let the process go, because a
+    # handle to it here would hold the executable open after it ends.
+    $script:secondInput = $copy.StandardInput
+    $copy.Dispose()
 }
 
 # The product and each helper running, as they would be in a signed-in user's
