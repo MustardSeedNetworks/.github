@@ -166,6 +166,15 @@
     <CustomAction Id="StopProduct" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
+    <!-- Windows can hold an executable for a moment after its process ends, and
+         a scanner may be reading it. Replacing it then would wait for a
+         restart, so wait for it first, 15 s in all. An update has renamed its
+         own running executable by now, so it does not hold this up. -->
+    <SetProperty Id="WaitForFiles" Sequence="execute" Before="WaitForFiles"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$end = (Get-Date).AddSeconds(15); foreach ($f in Get-ChildItem -LiteralPath '[INSTALLFOLDER]' -Filter *.exe -ErrorAction SilentlyContinue) { while ($true) { try { $f.Open('Open', 'ReadWrite', 'None').Close(); break } catch { if ((Get-Date) -gt $end) { Write-Output ($f.Name + ' is still in use'); break }; Start-Sleep -Milliseconds 100 } } }; Write-Output 'Finished waiting for the executables'&quot;" />
+    <CustomAction Id="WaitForFiles" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
+
     <SetProperty Id="UntrustCert" Value="&quot;[#ProductExe]&quot; install-ca --uninstall" Before="UntrustCert" Sequence="execute" />
     <CustomAction Id="UntrustCert" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
@@ -196,6 +205,8 @@
 
     <InstallExecuteSequence>
       <Custom Action="StopProduct" After="StopServices" />
+      <!-- After every Stop action, the helpers' included. -->
+      <Custom Action="WaitForFiles" Before="DeleteServices" />
       <Custom Action="SetupReset" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="TrimServiceEnvironment" After="InstallServices"
               Condition="SERVICEENVIRONMENT AND NOT REMOVE~=&quot;ALL&quot;" />
