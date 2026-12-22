@@ -45,6 +45,7 @@ runs:
       run: sudo "$GITHUB_ACTION_PATH/prove.sh" "$PRODUCT" 0.99.0 0.99.0 installed
 
     - name: A release that does not come up is undone
+      if: ${{ !cancelled() }}
       shell: bash
       env:
         PRODUCT: ${{ inputs.product }}

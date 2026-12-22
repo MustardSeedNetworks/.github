@@ -17,7 +17,7 @@ case "$NAME" in
 esac
 FROM=0.98.0
 D=/usr/local/$NAME JOB=com.$NAME.update
-LOG=$D/logs/update.log STATUS=$D/update-status.json
+LOG=$D/logs/update.log
 
 fail() { echo "::error::$NAME, $FROM to $TO: $*"; exit 1; }
 up() { curl -sk --max-time 3 "https://127.0.0.1:$PORT/__version" | grep -q "$1"; }
@@ -26,7 +26,8 @@ for label in "$JOB" "com.$NAME"; do launchctl bootout "system/$label" 2>/dev/nul
 for _ in $(seq 40); do pgrep -f "^$D/$NAME " >/dev/null || break; sleep 0.5; done
 rm -rf "$D" "/usr/local/.$NAME"-*
 cp -pR "/tmp/snap" "$D"
-rm -f "$LOG" "$STATUS"
+rm -f "$LOG"
+find "$D" -name update-status.json -delete
 launchctl bootstrap system "/Library/LaunchDaemons/com.$NAME.plist"
 launchctl bootstrap system "/Library/LaunchDaemons/$JOB.plist"
 for _ in $(seq 60); do up "$FROM" && break; sleep 1; done
@@ -51,6 +52,10 @@ sleep 10
 echo "== log of the update job"
 cut -c1-300 "$LOG"
 echo "== recorded"
+# In the data directory, which is $D itself or a folder in it. The copies an update
+# makes hold one too.
+STATUS=$(find "$D" -name update-status.json -not -path "*/.$NAME-update-*" | head -1)
+[ -n "$STATUS" ] || fail "nothing is recorded"
 cat "$STATUS"
 echo
 got=$("$D/$NAME" version | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
