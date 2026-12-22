@@ -42,13 +42,16 @@ See the remediation plan for the full rationale and the duplication scorecard.
 
 ## Checking a PR title and body locally
 
-Every product repo lints PR titles and bodies in `pr-hygiene.yml`. Run the same
-rules before `gh pr create`; from a product repo checkout:
+Every product repo lints PR titles and bodies with `.github/actions/pr-lint`,
+run by the required `Lint PR Title` and `Lint PR Body` jobs. Run the same rules
+before `gh pr create`; from a product repo checkout:
 
 ```sh
 python3 path/to/.github/scripts/check-pr-body.py --title 'fix(api): handle empty body' --body-file body.md
 ```
 
-The script reads the rules out of that repo's own `.github/workflows/pr-hygiene.yml`
-instead of keeping a copy, so it cannot drift from CI. It exits 2 if the workflow
-changes shape in a way it cannot read. Product repos expose it as `make pr-check`.
+The script reads the rules out of `.github/actions/pr-lint/action.yml` instead of
+keeping a copy, so it cannot drift from CI: beside it in a checkout of this repo,
+or fetched from GitHub at `--ref` (default `main`) when piped in. It exits 2 if the
+action changes shape in a way it cannot read. Product repos expose it as
+`make pr-check`.

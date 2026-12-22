@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Run a repo's PR title and PR body lint locally, before `gh pr create`.
 
-The rules are not restated here. They are read out of the repo's own
-`.github/workflows/pr-hygiene.yml`, the file CI runs, so this check and the
-required `Lint PR Title` / `Lint PR Body` contexts cannot drift apart. If the
-workflow changes shape so a rule can no longer be found, this exits 2 and names
-the missing piece rather than passing on a stale copy.
+The rules are not restated here. They are read out of the fleet's
+`.github/actions/pr-lint/action.yml`, the action every repo's required
+`Lint PR Title` / `Lint PR Body` jobs run, so this check and CI cannot drift
+apart. Run from a checkout of this repo, it reads that file beside it; piped
+in (`make pr-check`), it fetches it from GitHub at --ref. If the action
+changes shape so a rule can no longer be found, this exits 2 and names the
+missing piece rather than passing on a stale copy.
 
     python3 check-pr-body.py --title 'fix(api): handle empty body' --body-file body.md
-    python3 check-pr-body.py --workflow path/to/pr-hygiene.yml ...
+    python3 check-pr-body.py --rules path/to/pr-lint/action.yml ...
 
-Exit 0 clean, 1 on lint findings, 2 when the workflow cannot be parsed.
+Exit 0 clean, 1 on lint findings, 2 when the rules cannot be read or parsed.
 """
 
 from __future__ import annotations
@@ -22,12 +24,12 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULT_WORKFLOW = ".github/workflows/pr-hygiene.yml"
+RULES_PATH = ".github/actions/pr-lint/action.yml"
 HEADER = re.compile(r"^(\w*)(?:\((.*)\))?(!)?: (.*)$")
 
 
 class WorkflowShapeError(Exception):
-    """pr-hygiene.yml no longer has a construct this script reads."""
+    """The pr-lint action no longer has a construct this script reads."""
 
 
 @dataclass(frozen=True)
@@ -44,16 +46,16 @@ class Rules:
     evidence_error: str
 
 
-def job_block(text: str, job: str) -> str:
-    """Return one top-level job's text: from `  <job>:` to the next job."""
+def step_block(text: str, step_id: str) -> str:
+    """Return one step's text: from `- id: <step_id>` to the next step."""
     m = re.search(
-        rf"^  {re.escape(job)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)",
+        rf"^(\s*)- id: {re.escape(step_id)}\n(.*?)(?=^\1- |\Z)",
         text,
         re.MULTILINE | re.DOTALL,
     )
     if not m:
-        raise WorkflowShapeError(f"job {job!r} not found")
-    return m.group(1)
+        raise WorkflowShapeError(f"step {step_id!r} not found")
+    return m.group(2)
 
 
 def scalar(block: str, key: str) -> str:
@@ -87,8 +89,8 @@ def regex_literal(script: str, anchor: str) -> tuple[str, str]:
 
 
 def parse_rules(workflow: str) -> Rules:
-    title = job_block(workflow, "lint-pr-title")
-    body = job_block(workflow, "lint-pr-body")
+    title = step_block(workflow, "lint-pr-title")
+    body = step_block(workflow, "lint-pr-body")
 
     heading_list = re.search(r"const requiredHeadings = \[(.*?)\];", body, re.DOTALL)
     if not heading_list:
@@ -166,16 +168,31 @@ def empty_evidence_fences(body: str, rules: Rules) -> bool:
     return bool(fences) and not any(f.strip() for f in fences)
 
 
-def find_workflow(explicit: str | None) -> Path:
+def read_rules(explicit: str | None, ref: str) -> tuple[str, str]:
+    """The action's text and where it came from."""
     if explicit:
-        return Path(explicit)
-    top = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
+        return Path(explicit).read_text(encoding="utf-8"), explicit
+    # Piped in (`python3 -`), argv[0] is "-" and there is no checkout beside us.
+    if sys.argv[0] not in ("", "-"):
+        local = Path(sys.argv[0]).resolve().parent.parent / RULES_PATH
+        if local.is_file():
+            return local.read_text(encoding="utf-8"), str(local)
+    where = f"MustardSeedNetworks/.github:{RULES_PATH}@{ref}"
+    got = subprocess.run(
+        [
+            "gh",
+            "api",
+            "-H",
+            "Accept: application/vnd.github.raw",
+            f"repos/MustardSeedNetworks/.github/contents/{RULES_PATH}?ref={ref}",
+        ],
         capture_output=True,
         text=True,
         check=False,
-    ).stdout.strip()
-    return Path(top or ".") / DEFAULT_WORKFLOW
+    )
+    if got.returncode != 0:
+        raise OSError(got.stderr.strip() or f"gh api exited {got.returncode}")
+    return got.stdout, where
 
 
 def main() -> int:
@@ -185,17 +202,23 @@ def main() -> int:
     ap.add_argument("--title", required=True)
     ap.add_argument("--body-file", required=True, type=Path)
     ap.add_argument(
-        "--workflow",
-        help=f"pr-hygiene.yml to read the rules from (default: repo's {DEFAULT_WORKFLOW})",
+        "--rules",
+        help=f"pr-lint action.yml to read the rules from (default: {RULES_PATH})",
+    )
+    ap.add_argument(
+        "--ref",
+        default="main",
+        help="MustardSeedNetworks/.github ref to fetch the rules from when piped in",
     )
     args = ap.parse_args()
 
-    path = find_workflow(args.workflow)
+    where = args.rules or RULES_PATH
     try:
-        rules = parse_rules(path.read_text(encoding="utf-8"))
+        text, where = read_rules(args.rules, args.ref)
+        rules = parse_rules(text)
     except (OSError, WorkflowShapeError) as exc:
         print(
-            f"check-pr-body: cannot read the lint rules from {path}: {exc}",
+            f"check-pr-body: cannot read the lint rules from {where}: {exc}",
             file=sys.stderr,
         )
         return 2

@@ -107,8 +107,8 @@ jobs:
       - name: Run the shim-under-hook tests
         run: python3 scripts/test-shims-under-hook.py
 
-      # check-pr-body.py reads its rules out of a repo's pr-hygiene.yml. These
-      # cases run it against a pinned copy and assert it refuses a workflow
+      # check-pr-body.py reads its rules out of the pr-lint action. These
+      # cases run it against this commit's action and assert it refuses one
       # whose rules it can no longer find.
       - name: Run the PR-body check tests
         run: python3 scripts/test-check-pr-body.py

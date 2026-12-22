@@ -1,0 +1,147 @@
+# Fleet-shared issue-title lint and PR/issue labelling. The required PR title
+# and body lints are not here: a called workflow's jobs report as
+# `<caller job> / <job>`, which would rename the required `Lint PR Title` and
+# `Lint PR Body` contexts. Those stay as jobs in each repo's pr-hygiene.yml and
+# run .github/actions/pr-lint. Each repo calls this from that same workflow:
+#
+#   hygiene:
+#     permissions:
+#       contents: read
+#       issues: write
+#       pull-requests: write
+#     uses: MustardSeedNetworks/.github/.github/workflows/pr-hygiene.yml@<sha> # vX.Y.Z
+#     with:
+#       component-map: '{"API/Backend": "component: api"}'   # optional
+#
+# The caller owns the triggers (issues opened/edited, pull_request); each job
+# here decides from the event whether it has work.
+name: PR Hygiene (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      component-map:
+        description: >-
+          JSON object from an issue-form component option to the label it
+          gets. The first option found in the issue body wins. Empty applies
+          only the fleet-wide priority and severity labels.
+        type: string
+        required: false
+        default: "{}"
+      labeler-config:
+        description: The caller's actions/labeler configuration.
+        type: string
+        required: false
+        default: .github/labeler.yml
+
+permissions: {}
+
+jobs:
+  lint-issue-title:
+    name: Lint Issue Title
+    runs-on: ubuntu-latest
+    # Bots are exempt: Renovate owns the Dependency Dashboard issue, re-edits
+    # it constantly and fixes its title, so linting it is a permanent red that
+    # means nothing.
+    if: >-
+      github.event_name == 'issues'
+      && github.event.issue.user.type != 'Bot'
+    permissions:
+      issues: write
+    steps:
+      - name: Check issue title
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const title = context.payload.issue.title || "";
+            // A category plus a specific subject, in either the issue-form
+            // style (`Feature:`) or the conventional-commit style used for
+            // commits and PRs (`feat(dhcp):`).
+            const valid =
+              /^((Defect|Feature|Chore|Docs|Security|Epic)|(feat|fix|chore|docs|refactor|perf|test|ci|build|style|revert|security)(\([a-z0-9._\/-]+\))?!?):\s\S.{2,}$/;
+            const placeholder = /^\[(BUG|FEATURE|CHORE|DOCS|SECURITY|EPIC)\]\s*$/i;
+            const label = "status: needs-info";
+            const flagged = (context.payload.issue.labels || []).some(
+              (l) => (l.name || l) === label,
+            );
+
+            if (!valid.test(title) || placeholder.test(title)) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.payload.issue.number,
+                labels: [label],
+              });
+              core.setFailed("Issue titles need a category and a specific subject: either 'Defect:', 'Feature:', 'Chore:', 'Docs:', 'Security:', 'Epic:', or a conventional-commit prefix such as 'feat(scope):'.");
+              return;
+            }
+
+            // Clearing the label on a corrected title is what makes it mean
+            // something; otherwise a fixed issue stays flagged for good.
+            if (flagged) {
+              await github.rest.issues.removeLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.payload.issue.number,
+                name: label,
+              });
+            }
+
+  label-pr:
+    name: Label PR
+    runs-on: ubuntu-latest
+    # `edited` and `ready_for_review` change no files, so they relabel nothing.
+    if: >-
+      github.event_name == 'pull_request'
+      && contains(fromJSON('["opened", "synchronize", "reopened"]'), github.event.action)
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+        with:
+          repo-token: ${{ github.token }}
+          configuration-path: ${{ inputs.labeler-config }}
+
+  label-issue:
+    name: Label Issue
+    runs-on: ubuntu-latest
+    if: github.event_name == 'issues'
+    permissions:
+      issues: write
+    steps:
+      - name: Parse issue and apply labels
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          COMPONENT_MAP: ${{ inputs.component-map }}
+        with:
+          script: |
+            const body = context.payload.issue.body || "";
+            const componentMap = JSON.parse(process.env.COMPONENT_MAP || "{}");
+            // Priority and severity are the fleet's shared issue-form vocabulary.
+            const priorityMap = {
+              "Critical": "priority: critical",
+              "High": "priority: high",
+              "Medium": "priority: medium",
+              "Low": "priority: low",
+              "Nice to have": "priority: low",
+              "Would improve my workflow": "priority: medium",
+              "Important for my use case": "priority: high",
+              "Critical - blocking my use": "priority: critical",
+              "Critical - App crashes or data loss": "priority: critical",
+              "High - Major feature broken": "priority: high",
+              "Medium - Feature partially broken": "priority: medium",
+              "Low - Minor issue or cosmetic": "priority: low",
+            };
+            const firstMatch = (map) =>
+              Object.entries(map).find(([option]) => body.includes(option))?.[1];
+            const labels = [firstMatch(componentMap), firstMatch(priorityMap)].filter(Boolean);
+            if (labels.length > 0) {
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.payload.issue.number,
+                labels,
+              });
+              core.info(`Added labels: ${labels.join(", ")}`);
+            }
