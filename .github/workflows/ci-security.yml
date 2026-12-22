@@ -62,7 +62,7 @@ jobs:
       - name: Install build packages
         if: inputs.apt-packages != ''
         timeout-minutes: 10
-        uses: MustardSeedNetworks/.github/.github/actions/apt-install@02ffb88e974207032d010edad6fc6c50b33e1b97 # v1.31.3
+        uses: MustardSeedNetworks/.github/.github/actions/apt-install@d788ac225e993c40635a0d21cbc636e03b36a712 # v1.32.0
         with:
           packages: ${{ inputs.apt-packages }}
 
