@@ -414,6 +414,18 @@ class ConformanceChecks(unittest.TestCase):
             self.SHARED_STEP % "banned-vocabulary output-escaping")
         self.assertNotIn("check-output-escaping", out)
 
+    def test_file_size_gate_may_run_from_a_folded_list(self) -> None:
+        folded = (">-\n            banned-vocabulary\n            file-size npm-deps\n"
+                  "      - uses: actions/checkout@" + "b" * 40 + "\n")
+        out = self.run_without_local_script("check-file-size.sh", self.SHARED_STEP % folded)
+        self.assertNotIn("check-file-size", out)
+
+    def test_file_size_gate_is_required(self) -> None:
+        out = self.run_without_local_script(
+            "check-file-size.sh", self.SHARED_STEP % "banned-vocabulary")
+        self.assertIn("missing required governance script "
+                      "scripts/check-file-size.sh", out)
+
     def test_escaping_gate_is_required(self) -> None:
         out = self.run_without_local_script(
             "check-output-escaping.sh",
