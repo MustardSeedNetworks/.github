@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.31.0](https://github.com/MustardSeedNetworks/.github/compare/v1.30.0...v1.31.0) (2026-12-22)
+
+
+### Features
+
+* **repo-checks:** fail a PR on unused or undeclared npm packages ([#498](https://github.com/MustardSeedNetworks/.github/issues/498)) ([58f9379](https://github.com/MustardSeedNetworks/.github/commit/58f9379fdcf6a84feba2dc86257f868a0d8f5498))
+
 ## [1.30.0](https://github.com/MustardSeedNetworks/.github/compare/v1.29.0...v1.30.0) (2026-12-22)
 
 
