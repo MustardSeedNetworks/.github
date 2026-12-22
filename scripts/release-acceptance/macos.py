@@ -46,7 +46,7 @@ PRODUCTS = [
     Product("seed", "seed", 8443, "/Applications/Seed.app", "/usr/local/seed/seed", "/usr/local/seed/uninstall.sh",
             "com.seed", "/usr/local/seed/data"),
     Product("stem", "stem", 8444, "/Applications/Stem.app", "/usr/local/stem/stem", "/usr/local/stem/uninstall.sh",
-            "com.stem", "/usr/local/stem/data"),
+            "com.stem", "/usr/local/stem/auth"),
     Product("niac", "niac-go", 8445, "/Applications/NiAC.app", "/usr/local/niac/niac", "/usr/local/niac/uninstall.sh",
             "com.niac", "/usr/local/niac/.niac"),
     Product("trellis", "trellis", 8446, "/Applications/Trellis.app", "/Applications/Trellis.app/Contents/MacOS/trellisd",
@@ -57,7 +57,8 @@ PRODUCTS = [
 # another program writes meanwhile does not count.
 SNAPSHOT = r"""
 ls -d /usr/local/{seed,stem,niac} /usr/local/bin/{seed,stem,niac,trellisd} /etc/{seed,stem,niac} /var/cache/{seed,stem,niac} \
-   /Applications/{Seed,Stem,NiAC,Trellis}.app "/Library/Application Support"/{Seed,seed,Stem,stem,NiAC,niac,Trellis} 2>/dev/null
+   /Applications/{Seed,Stem,NiAC,Trellis}.app 2>/dev/null
+sudo find "/Library/Application Support"/{Seed,Stem,NiAC,Trellis} 2>/dev/null
 ls /Library/LaunchDaemons /Library/LaunchAgents | grep -iE 'seed|stem|niac|trellis' | sed 's/^/launchd plist /'
 sudo launchctl list | awk '{print $3}' | grep -iE '^com\.(seed|stem|niac)|mustardseed' | sed 's/^/service /'
 pkgutil --pkgs | grep -iE '^com\.(seed|stem|niac)|mustardseed' | sed 's/^/receipt /'
