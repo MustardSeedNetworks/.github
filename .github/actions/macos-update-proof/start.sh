@@ -19,7 +19,11 @@ fail() { echo "::error::$NAME, $FROM to $TO: $*"; exit 1; }
 up() { curl -sk --max-time 3 "https://127.0.0.1:$PORT/__version" | grep -q "$1"; }
 
 for label in "$JOB" "com.$NAME"; do launchctl bootout "system/$label" 2>/dev/null; done
-for _ in $(seq 40); do pgrep -f "^$D/$NAME " >/dev/null || break; sleep 0.5; done
+# launchd forgets a job once its process has ended, and refuses to load it before.
+for _ in $(seq 60); do
+  launchctl print "system/com.$NAME" >/dev/null 2>&1 || launchctl print "system/$JOB" >/dev/null 2>&1 || break
+  sleep 0.5
+done
 rm -rf "$D" "/usr/local/.$NAME"-*
 cp -pR "/tmp/snap" "$D"
 rm -f "$LOG"

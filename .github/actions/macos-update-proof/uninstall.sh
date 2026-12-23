@@ -69,6 +69,9 @@ uninstall 1
 [ -f "$DATA/update-mixed.json" ] || fail "the refused uninstall changed the data"
 
 echo "== the release is there: the update is undone, then everything goes"
+# The refused uninstall loaded the job that finishes an update at boot, which
+# tries once right away.
+for _ in $(seq 120); do pgrep -f "(^|/)$NAME update( |$)" >/dev/null || break; sleep 1; done
 mv /tmp/kept "$WORK/$FROM"
 uninstall 0
 [ ! -e "$DATA/update-mixed.json" ] && [ -z "$(attempt)" ] || fail "the update was not finished"
