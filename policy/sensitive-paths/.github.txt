@@ -12,3 +12,4 @@ scripts/check-delivery-rules.py
 .github/actions/release-page/*
 .github/actions/windows-msi/*
 .github/actions/attest-provenance/*
+.github/workflows/release*.yml

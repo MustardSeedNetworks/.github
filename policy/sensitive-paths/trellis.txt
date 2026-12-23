@@ -31,3 +31,7 @@ cmd/trellisd/listen.go
 cmd/trellisd/reload_*.go
 internal/scanhelper/*
 cmd/trellisd/certificate.go
+
+# What builds, signs and publishes a release
+.github/workflows/release*.yml
+.goreleaser*.yml

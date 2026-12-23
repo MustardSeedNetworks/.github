@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("rules", HERE / "check-delivery-rules.py")
@@ -107,6 +108,51 @@ class SecondReader(unittest.TestCase):
 
     def test_other_files_and_tests_do_not(self) -> None:
         self.assertEqual(errors(pull(), files=changed(5) + changed(5, "internal/auth/login_test.go")), "")
+
+
+class PinBumps(unittest.TestCase):
+    OLD = "      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@" + "a" * 40 + " # v1.35.0"
+    NEW = "      - uses: MustardSeedNetworks/.github/.github/actions/setup-go@" + "b" * 40 + " # v1.37.0"
+
+    def setUp(self) -> None:
+        releases = {"v1.35.0": "a" * 40, "v1.37.0": "b" * 40}
+        patcher = mock.patch.object(rules, "release_commit", lambda version: releases.get(version, ""))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def found(self, *lines: str, **changes: object) -> str:
+        patch = "\n".join(("@@ -1,3 +1,3 @@", " steps:", *lines))
+        return errors(pull(), files=[{"filename": "internal/auth/x.yml", "changes": 2, "status": "modified", "patch": patch} | changes])
+
+    def test_moving_shared_pins_needs_no_reader(self) -> None:
+        self.assertEqual(self.found("-" + self.OLD, "+" + self.NEW), "")
+        two = ("-" + self.OLD, "-" + self.OLD, "+" + self.NEW, "+" + self.NEW)
+        self.assertEqual(self.found(*two, " run: x", "-" + self.OLD, "+" + self.NEW), "")
+
+    def test_anything_else_needs_one(self) -> None:
+        other = self.NEW.replace("MustardSeedNetworks/.github/", "someone/")
+        for lines in (
+            ("-" + self.OLD, "+" + self.NEW, "+        run: echo"),
+            ("-" + self.OLD, "+" + self.NEW, "-        if: github.ref_protected"),
+            ("-" + self.OLD, "+" + self.NEW.replace("setup-go", "setup-node")),
+            ("-" + other, "+" + other.replace("b" * 40, "c" * 40)),
+            ("-" + self.OLD, "+" + self.NEW.replace("b" * 40, "main")),
+            ("-" + self.OLD, "+" + self.NEW.replace("b" * 40, "d" * 40)),
+            ("-" + self.OLD, "+" + self.NEW.replace("v1.37.0", "v9.9.9")),
+            ("-" + self.NEW, "+" + self.OLD),
+            ("-" + self.OLD, "+" + self.NEW.replace("- uses", "  uses")),
+            ("-" + self.OLD, "+  " + self.NEW),
+            ("-" + self.OLD, " run: x", "+" + self.NEW),
+            ("+" + self.NEW, "-" + self.OLD),
+            *(("-" + self.OLD, "+" + self.NEW + hidden + "run: x") for hidden in ("\u2028", "\x0b", "\x85", "\r")),
+            ("-" + self.OLD,),
+            ("+" + self.NEW,),
+        ):
+            self.assertIn("second reader", self.found(*lines), lines)
+
+    def test_a_missing_patch_or_a_rename_needs_one(self) -> None:
+        self.assertIn("second reader", self.found(patch=""))
+        self.assertIn("second reader", self.found("-" + self.OLD, "+" + self.NEW, status="renamed"))
 
 
 class Skipped(unittest.TestCase):
