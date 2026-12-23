@@ -40,6 +40,10 @@ KNOWN = (
     Known("stem", "v0.54.0", ("ubuntu", "fedora"), "an update that was cut off is rolled back to {old}",
           "there is no update to roll back",
           "MustardSeedNetworks/roots#715", "its updater leaves no mark of what it was doing"),
+    Known("stem", "v0.54.0", ("macOS",), "an update that does not start is undone, and {old} runs again", "No process to signal",
+          "MustardSeedNetworks/roots#754", "its updater cannot stop a service that has no process, and gives up"),
+    Known("stem", "v0.54.0", ("macOS",), "sign-in works after an update that was undone", "ERR_CONNECTION_REFUSED",
+          "MustardSeedNetworks/roots#754", "nothing runs after that"),
 )
 
 
