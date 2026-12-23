@@ -105,7 +105,7 @@ jobs:
           ref: ${{ steps.self.outputs.sha }}
           sparse-checkout: scripts/release-acceptance
           persist-credentials: false
-      - name: Download the release and the one before it
+      - name: Download the release and the two before it
         id: fetch
         env:
           GH_TOKEN: ${{ github.token }}

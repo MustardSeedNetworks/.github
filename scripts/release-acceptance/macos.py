@@ -34,7 +34,7 @@ from common import (
     browser_result,
     fetched_packages,
     is_version,
-    last_two_releases,
+    last_releases,
     packages_under_test,
     pairs,
     prepare_browser,
@@ -341,7 +341,7 @@ def main() -> int:
     if args.releases and len(products) != 1:
         parser.error("--releases needs one --product")
     chosen, builds = pairs(args.version), pairs(args.build)
-    packages = {p.name: fetched_packages(p.name, args.releases, "*-darwin-arm64.pkg") for p in products} if args.releases else {p.name: packages_under_test(p.name, p.repo, last_two_releases(p.repo, chosen.get(p.name)), builds.get(p.name),
+    packages = {p.name: fetched_packages(p.name, args.releases, "*-darwin-arm64.pkg") for p in products} if args.releases else {p.name: packages_under_test(p.name, p.repo, last_releases(p.repo, chosen.get(p.name))[:2], builds.get(p.name),
                                             "*-darwin-arm64.pkg", "macos-pkg-dryrun-*", args.work) for p in products}
     others = {p.name for p in products} - builds.keys() if builds else set()
     run = Acceptance(packages, prepare_browser(args.work), others)

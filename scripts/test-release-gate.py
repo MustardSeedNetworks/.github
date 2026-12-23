@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "release-acceptance"))
 import linux
 import macos
 import windows
-from common import Crasher, Report, is_version, names_version, version_in
+from common import Crasher, Report, is_version, names_version, releases_in, version_in
 
 SETTINGS = "stem: 0.54.0 updates itself to 0.55.0 from Settings"
 
@@ -111,8 +111,22 @@ class Judgement(unittest.TestCase):
                 time.sleep(0.5)
             self.assertTrue(stopped)
 
+    def test_linux_upgrades_from_the_two_releases_before(self) -> None:
+        stem = [p for p in linux.PRODUCTS if p.name == "stem"]
+        for gate in (True, False):
+            names = linux.required("fedora", stem, {"stem": ("v0.54.0", "v0.55.0", "v0.53.0")}, gate)
+            for start in ("v0.54.0", "v0.53.0"):
+                self.assertIn(f"stem: the upgrade from {start} runs v0.55.0", names)
+
+    def test_a_folder_of_releases_says_which_is_which(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            for name, tag in (("previous", "v0.54.0"), ("latest", "v0.55.0"), ("older", "v0.53.0")):
+                (Path(folder) / name).write_text(tag + "\n", encoding="utf-8")
+                (Path(folder) / tag).mkdir()
+            self.assertEqual(releases_in(Path(folder)), ("v0.54.0", "v0.55.0", "v0.53.0"))
+
     def test_every_gate_requires_the_update_checks(self) -> None:
-        tags, versions = {"stem": ("v0.54.0", "v0.55.0")}, {"stem": ("0.54.0", "0.55.0")}
+        tags, versions = {"stem": ("v0.54.0", "v0.55.0", "v0.53.0")}, {"stem": ("0.54.0", "0.55.0")}
         stem = {module: [p for p in module.PRODUCTS if p.name == "stem"] for module in (linux, macos, windows)}
         for names in (linux.required("ubuntu", stem[linux], tags, True), linux.required("fedora", stem[linux], tags, True),
                       macos.required(stem[macos], versions, True), windows.required(stem[windows], versions, set(), True)):
