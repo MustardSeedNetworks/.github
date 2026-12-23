@@ -402,18 +402,24 @@ class Move(windows.Acceptance):
         before = self.old_place()
         big = OLD / "library/pcaps/big.pcap"
         big.parent.mkdir(parents=True, exist_ok=True)
-        size = 12 * GIB
+        size = 6 * GIB
         with big.open("wb") as file:
             for _ in range(size // (64 << 20)):
                 file.write(b"\xa5" * (64 << 20))
+        # Room for the copy and its tenth and 1 GB more, so what the cut leaves counts.
+        filler = Path(os.environ["SystemDrive"] + "\\") / "filler.bin"
+        spare = shutil.disk_usage(NEW).free - size - size // 10 - GIB
+        if spare > 0:
+            made = subprocess.run(["fsutil", "file", "createnew", str(filler), str(spare)], capture_output=True, text=True, check=False)
+            self.check(made.returncode == 0, "the disk has room for one copy only", made.stdout + made.stderr)
         begun, cuts = time.monotonic(), []
         part, copied = NEW / ".profile-copy.part", NEW / "library/pcaps/big.pcap"
 
         def cut() -> None:
             # Once the service counts as running, and the large file is under way.
-            while not cuts and time.monotonic() - begun < 600:
+            while not cuts and time.monotonic() - begun < 240:
                 time.sleep(0.5)
-                if "Still starting" in self.log() and part.exists() and part.stat().st_size > GIB:
+                if "Still starting" in self.log() and part.exists() and part.stat().st_size > 2 * GIB:
                     self.kill(NIAC)
                     time.sleep(1)
                     cuts.append(not copied.exists())

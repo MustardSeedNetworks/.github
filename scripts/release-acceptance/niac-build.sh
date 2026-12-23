@@ -56,6 +56,9 @@ VERSION=github.com/MustardSeedNetworks/niac-go/internal/version.Version
 go build -o "$TMP/history.exe" ./cmd/history
 go build -trimpath -ldflags "-X $VERSION=0.161.0" -o "$TMP/old/niac.exe" ./cmd/niac
 cd ../new
+# The new release verifies packages too, when it finishes what the old one began.
+test "$(go list -m -f '{{.Version}}' "$ROOTS")" = "$(cd ../old && go list -m -f '{{.Version}}' "$ROOTS")"
+go mod edit -replace "$ROOTS=$(cygpath -m "$TMP/roots")"
 if [ "${PART:-}" = gives_up ]; then
   # Ten minutes would be a long test. No setting changes it, so this build does.
   sed -i 's/^const undoPatience = 10 \* time.Minute$/const undoPatience = time.Minute/' cmd/niac/cmd_service_windows.go
