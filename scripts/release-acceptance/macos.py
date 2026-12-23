@@ -243,6 +243,7 @@ class Acceptance(Report):
         # Until it is there the port is shut: launchd may start the program first, and the updater could catch it answering.
         # The package's own scripts and the updater still get the program itself.
         # So this shows that launchd was told to start the program at that path, not that the new code ran.
+        # If launchd was first, the program is killed, which counts as well: launchd does not start Stem again after a kill.
         # With Stem 0.54.0, which gives up here (KNOWN), it says nothing about the new release.
         work = Path(tempfile.mkdtemp(prefix="stand-in-"))
         refused = work / "refused"
@@ -255,7 +256,7 @@ exit 1
         program = product.binary
         swap = (f"head -c 9 '{program}' | grep -q '#!/bin/sh' || {{ sudo cp -f '{program}' {work}/new-release && "
                 f"sudo install -m 755 -o root -g wheel {work}/stand-in '{program}.stand-in' && sudo mv -f '{program}.stand-in' '{program}' && "
-                f"{{ while sudo pkill -9 -P 1 -f '^{program}( |$)'; do sleep 0.1; done; {OPEN_PORTS}; }}; }}")
+                f"{{ while sudo pkill -9 -P 1 -f '^{program}( |$)'; do echo killed >> {refused}; sleep 0.1; done; {OPEN_PORTS}; }}; }}")
         shut = self.sh(f"echo 'block return quick on lo0 proto tcp to port {product.port}' | sudo pfctl -q -e -f -")
         if self.version(product):
             raise RuntimeError(f"port {product.port} still answers: {shut.stderr}")
