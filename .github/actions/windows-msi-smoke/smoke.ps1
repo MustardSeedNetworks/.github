@@ -568,7 +568,9 @@ function Get-Running {
 if ($env:NEWER_MSI) {
     Invoke-Msi @('/i', "`"$firstMsi`"") (Join-Path $logs 'older.log')
     $upgrade = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn') -PassThru
-    while ((Test-Path -LiteralPath $binary) -and -not $upgrade.HasExited) { Start-Sleep -Milliseconds 2 }
+    # Cut off any earlier, the older version is still on record in good order, and
+    # the next install replaces it.
+    while ((Get-Entries) -and -not $upgrade.HasExited) { Start-Sleep -Milliseconds 10 }
     Get-Process msiexec -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Get-Process msiexec -ErrorAction SilentlyContinue | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $binary) { throw "the upgrade was not cut off before it put the new program in place" }
