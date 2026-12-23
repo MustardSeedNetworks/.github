@@ -471,6 +471,7 @@ Start-Copies
 $notOurs = Join-Path $programData ".$updaterName-notes"
 New-UpdaterFolder $notOurs
 New-UpdaterFolder (Join-Path $programData ".$updaterName-update-smoke")
+New-UpdaterFolder (Join-Path $programData ".$updaterName-updating")
 $linked = Join-Path $programData ".$updaterName-update-link"
 New-Item -ItemType Junction -Path $linked -Target $notOurs | Out-Null
 # Nor is one that others may write to, though administrators own it.
