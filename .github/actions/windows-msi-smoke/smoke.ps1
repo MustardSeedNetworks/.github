@@ -80,6 +80,41 @@ function New-ReplacedBinaries {
     foreach ($suffix in '.old', '.old1') { Copy-Item -LiteralPath $binary -Destination "$binary$suffix" }
 }
 
+# What the updater keeps beside the data: a rollback point and an attempt that
+# holds copies of it, for the system and administrators alone. Where that is
+# depends on the product, so the test fills both places it can be.
+$updaterName = [IO.Path]::GetFileNameWithoutExtension($env:BINARY_NAME)
+$programData = Split-Path -Parent $dataDir
+function New-UpdaterFolder([string]$path) {
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+    New-Item -ItemType Directory -Force -Path $path | Out-Null
+    Set-Acl -LiteralPath $path -AclObject $acl
+    Set-Content -LiteralPath (Join-Path $path 'copy.db') -Value 'x'
+}
+
+# An update that was cut off has to be finished before the product goes. A
+# product from before `update --unfinished` cannot tell.
+function Assert-RefusedMidUpdate {
+    & $binary update --unfinished
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "::notice::$env:PRODUCT has no 'update --unfinished' yet, so its uninstall never refuses."
+        return
+    }
+    $folders = @($dataDir, $programData | ForEach-Object { Join-Path $_ ".$updaterName-update-smoke" })
+    foreach ($folder in $folders) {
+        New-UpdaterFolder $folder
+        Set-Content -LiteralPath (Join-Path $folder 'attempt.json') -Value '{}'
+    }
+    $log = Join-Path $logs 'refused.log'
+    $exit = (Start-Process msiexec -ArgumentList '/x', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$log`"" -Wait -PassThru).ExitCode
+    if ($exit -ne 1603) { throw "the uninstall during an unfinished update exited $exit, not 1603" }
+    if (-not (Select-String -LiteralPath $log -SimpleMatch 'Nothing was removed' -Quiet)) { throw "refused.log does not say why" }
+    if ((Get-Service -Name $env:SERVICE).Status -ne 'Running') { throw "the refused uninstall stopped the service" }
+    foreach ($folder in $folders) { Remove-Item -LiteralPath $folder -Recurse -Force }
+    Write-Host "An unfinished update held the uninstall back, with the service still running."
+}
+
 function Assert-Shortcut {
     if (-not $env:SHORTCUT_ARGS) {
         if (Test-Path -LiteralPath $shortcut) { throw "the MSI made a shortcut it was not asked for: $shortcut" }
@@ -361,12 +396,16 @@ $before = Get-HostState
 Assert-NoRestart
 Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'install.log')
 Assert-Installed $before
+Assert-RefusedMidUpdate
 Start-Copies
 New-ReplacedBinaries
+$updaterCopy = Join-Path $programData ".$updaterName-rollback"
+New-UpdaterFolder $updaterCopy
 Invoke-Msi @('/x', "`"$msi`"") (Join-Path $logs 'uninstall.log')
 Compare-HostState $before (Get-HostState) 'After uninstall'
 Assert-Removed 'After uninstall'
 if (-not (Test-Path -LiteralPath $dataDir)) { throw "uninstall removed $dataDir without PURGE=1" }
+if (-not (Test-Path -LiteralPath $updaterCopy)) { throw "uninstall removed $updaterCopy without PURGE=1" }
 Write-Host "Data kept in $dataDir."
 
 Set-StaleRuntimeDirs
@@ -396,9 +435,16 @@ Assert-ServiceEnvironment 'After a repair'
 # replaces its own, so the test takes back what it planted.
 foreach ($name in $runtimeDirs.Keys) { Remove-Item -LiteralPath (Join-Path $dataDir $name 'stale.sock') -Force }
 Start-Copies
+# One of a similar name is not the updater's.
+$notOurs = Join-Path $programData ".$updaterName-notes"
+New-UpdaterFolder $notOurs
+New-UpdaterFolder (Join-Path $programData ".$updaterName-update-smoke")
 Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log')
 Compare-HostState $before (Get-HostState) 'After a purge'
 Assert-Removed 'After a purge'
 if (Test-Path -LiteralPath $dataDir) { throw "PURGE=1 left $dataDir behind" }
 if (Test-Path -LiteralPath $serviceKey) { throw "the uninstall left $serviceKey behind" }
-Write-Host "PURGE=1 removed $dataDir."
+$left = @(Get-ChildItem -LiteralPath $programData -Force -Filter ".$updaterName-*" | ForEach-Object Name)
+if (($left -join ' ') -ne ".$updaterName-notes") { throw "PURGE=1 left the updater's copies of the data, or took too much: '$($left -join ' ')'" }
+Remove-Item -LiteralPath $notOurs -Recurse -Force
+Write-Host "PURGE=1 removed $dataDir and the updater's copies of it."
