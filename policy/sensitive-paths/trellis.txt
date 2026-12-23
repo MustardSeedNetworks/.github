@@ -1,0 +1,33 @@
+# trellis: a pull request that changes one of these needs a second reader
+# (DELIVERY.md). One pattern a line; `*` also matches `/`. Tests, generated
+# files and test data never count. Used by scripts/check-delivery-rules.py.
+
+# Sign-in and sessions
+internal/auth/*
+cmd/trellisd/setup*.go
+cmd/trellisd/account_*.go
+
+# Secrets and file access
+cmd/trellisd/datadir_*.go
+cmd/trellisd/keytrust_*.go
+
+# Update, install and removal
+internal/updatepolicy/*
+internal/api/handlers_update.go
+cmd/trellisd/update*.go
+cmd/trellisd/installca*.go
+deploy/*.sh
+
+# Restoring and migrating data
+internal/datamigrate/*
+core/survey/migrations/*
+core/survey/migration.go
+cmd/trellisd/backup.go
+cmd/trellisd/migrate_*.go
+
+# Network listeners and certificates
+cmd/trellisd/bindgate.go
+cmd/trellisd/listen.go
+cmd/trellisd/reload_*.go
+internal/scanhelper/*
+cmd/trellisd/certificate.go

@@ -1,0 +1,36 @@
+# roots: a pull request that changes one of these needs a second reader
+# (DELIVERY.md). One pattern a line; `*` also matches `/`. Tests, generated
+# files and test data never count. Used by scripts/check-delivery-rules.py.
+
+# Sign-in, sessions and recovery
+pkg/authlog/*
+pkg/csrf/*
+pkg/lockout/*
+pkg/oidc/*
+pkg/passkey/*
+pkg/password/*
+pkg/passwordchange/*
+pkg/passwordpolicy/*
+pkg/ratelimit/*
+pkg/recovery/*
+pkg/session/*
+pkg/setupcode/*
+pkg/stepup/*
+pkg/totp/*
+
+# Secrets and file access
+pkg/credstore/*
+pkg/securedir/*
+pkg/ifpolicy/*
+pkg/redact/*
+
+# License
+pkg/license/*
+
+# Update
+pkg/release/*
+pkg/update/*
+
+# Network listeners and certificates
+pkg/httpserver/*
+pkg/truststore/*

@@ -1,0 +1,47 @@
+# stem: a pull request that changes one of these needs a second reader
+# (DELIVERY.md). One pattern a line; `*` also matches `/`. Tests, generated
+# files and test data never count. Used by scripts/check-delivery-rules.py.
+
+# Sign-in, sessions and tokens
+internal/auth/*
+internal/apitoken/*
+internal/api/admin_state.go
+internal/api/handlers_auth.go
+internal/api/handlers_passkeys.go
+internal/api/handlers_password.go
+internal/api/handlers_recovery*.go
+internal/api/handlers_setup.go
+internal/api/handlers_tokens.go
+internal/api/handlers_webauthn.go
+internal/api/route.go
+internal/api/routes.go
+internal/api/sessions.go
+internal/api/token_*.go
+cmd/stem/cmd_setup*.go
+
+# Secrets and file access
+cmd/stem/reader_trust.go
+internal/report/signer.go
+
+# License
+internal/license/*
+internal/api/*license*.go
+cmd/stem/*license*.go
+
+# Update, install and removal
+internal/updatepolicy/*
+internal/api/handlers_update.go
+internal/api/reflector_update_pause.go
+cmd/stem/cmd_update.go
+cmd/stem/cmd_install_ca.go
+deploy/*.sh
+
+# Restoring data
+internal/api/handlers_backup.go
+cmd/stem/cmd_backup.go
+
+# Network listeners and certificates
+internal/daemonconn/*
+internal/api/server.go
+internal/api/server_tls.go
+internal/api/handlers_certificate.go
