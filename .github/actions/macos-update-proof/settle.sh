@@ -19,10 +19,11 @@ ended() {
   done
   fail "the updater does not end"
 }
-# ask <action>: what the button in Settings does.
+# ask <action> [version]: what the button in Settings does. A rollback names the
+# version it goes back to; roots 0.77 refuses one that does not.
 ask() {
-  (umask 077 && printf '{"action":"%s","trigger":"request","requestedAt":"%s","by":"admin"}' \
-    "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$DATA/update-request.json")
+  (umask 077 && printf '{"action":"%s","trigger":"request","requestedAt":"%s","by":"admin"%s}' \
+    "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${2:+,\"version\":\"$2\"}" >"$DATA/update-request.json")
   launchctl kickstart "system/$JOB"
   ended
   tail -3 "$LOG" | cut -c1-300
@@ -59,7 +60,7 @@ for _ in $(seq 60); do up "$TO" && break; sleep 1; done
 up "$TO" || fail "$TO does not run after the update settled"
 
 echo "== it is rolled back"
-ask rollback
+ask rollback "$FROM"
 for _ in $(seq 60); do up "$FROM" && break; sleep 1; done
 up "$FROM" || fail "$FROM does not run after the rollback"
 reverted
@@ -69,7 +70,7 @@ ask install
 for _ in $(seq 60); do up "$TO" && break; sleep 1; done
 up "$TO" || fail "$TO does not run after a second install"
 unload
-ask rollback
+ask rollback "$FROM"
 for _ in $(seq 60); do up "$FROM" && break; sleep 1; done
 up "$FROM" || fail "$FROM does not run after a rollback that found no service"
 reverted
