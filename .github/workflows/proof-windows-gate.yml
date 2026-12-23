@@ -1,0 +1,32 @@
+name: Proof, the gate's Windows job
+on:
+  push:
+    branches: [proof/niac-windows-data]
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: ${{ matrix.product }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { product: seed, repo: seed, tag: v0.307.0 }
+          - { product: niac, repo: niac-go, tag: v0.161.0 }
+          - { product: trellis, repo: trellis, tag: v0.31.0 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.14.0"
+          package-manager-cache: false
+      - shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/release-acceptance/fetch.py --repo ${{ matrix.repo }} --tag ${{ matrix.tag }} --into "$PWD\releases"
+      - shell: pwsh
+        run: python scripts/release-acceptance/windows.py --product ${{ matrix.product }} --releases "$PWD\releases"

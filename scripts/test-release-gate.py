@@ -8,12 +8,14 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "release-acceptance"))
@@ -128,6 +130,24 @@ esac
 """
 STEM, NOTES = {"name": "stem.deb", "digest": "sha256:aa"}, {"name": "notes.txt", "digest": "sha256:bb"}
 TESTED = "notes.txt sha256:bb\nstem.deb sha256:aa"
+
+
+class UpdateFromSettings(unittest.TestCase):
+    def test_the_browser_is_told_whose_controls_to_press(self) -> None:
+        source = (ROOT / "scripts/release-acceptance/browser.ts").read_text(encoding="utf-8")
+        table = source[source.index("const UPDATE_STEPS"):source.index("async function installUpdate")]
+        known = set(re.findall(r"^  (\w+): \{$", table, re.MULTILINE))
+        self.assertEqual({product.name for product in windows.PRODUCTS}, known)
+        for product in windows.PRODUCTS:
+            run = mock.MagicMock(spec=windows.Acceptance, usernames={}, password="", browser_dir=Path(),
+                                 packages={product.name: (Path(), Path())}, versions={product.name: ("1.0.0", "1.0.1")})
+            run.browser = lambda *args, run=run, **request: windows.Acceptance.browser(run, *args, **request)
+            run.version.return_value = "1.0.1"
+            answer = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+            with self.subTest(product.name), mock.patch("windows.subprocess.run", return_value=answer) as started, mock.patch("windows.shutil.rmtree"):
+                windows.Acceptance.update_itself(run, product, Path(), "Settings")
+            sent = [json.loads(call.kwargs["input"]) for call in started.call_args_list if "input" in call.kwargs]
+            self.assertEqual([("update", product.name)], [(request["mode"], request["product"]) for request in sent])
 
 
 class Publish(unittest.TestCase):
