@@ -8,8 +8,6 @@ set -u
 NAME=$1 TO=0.99.0
 HERE=${BASH_SOURCE%/*}
 
-attempt() { find /usr/local -maxdepth 3 -path "*/.$NAME-update-*/attempt.json" 2>/dev/null | head -1; }
-installed() { "$D/$NAME" version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1; }
 runs() { launchctl print "system/com.$NAME" | awk '$1 == "runs" { print $3 }'; }
 # uninstall <wanted status>: 0 for removed, 1 for refused.
 uninstall() {
@@ -20,14 +18,6 @@ uninstall() {
   [ "$1" = 0 ] && return
   [ -x "$D/$NAME" ] && [ -f "/Library/LaunchDaemons/com.$NAME.plist" ] &&
     [ -f "/Library/LaunchDaemons/$JOB-boot.plist" ] || fail "the refused uninstall removed something"
-}
-# until_replaced: wait until the new version is on and the update still under way.
-until_replaced() {
-  for _ in $(seq 1200); do
-    [ -n "$(attempt)" ] && [ "$(installed)" = "$TO" ] && return
-    sleep 0.1
-  done
-  fail "the update never got to $TO"
 }
 
 echo "== while an update runs"
@@ -42,10 +32,7 @@ echo "== after an update was cut off with its data half replaced"
 # shellcheck source-path=SCRIPTDIR
 . "$HERE/start.sh"
 until_replaced
-launchctl kill SIGKILL "system/$JOB"
-pkill -9 -f "^$D/$NAME update"
-launchctl bootout "system/$JOB" 2>/dev/null
-sleep 2
+cut_off
 ATTEMPT=$(attempt)
 [ -n "$ATTEMPT" ] || fail "the update was not cut off"
 WORK=${ATTEMPT%/*}

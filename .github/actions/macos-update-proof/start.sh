@@ -16,6 +16,23 @@ D=/usr/local/$NAME JOB=com.$NAME.update
 LOG=$D/logs/update.log
 
 fail() { echo "::error::$NAME, $FROM to $TO: $*"; exit 1; }
+attempt() { find /usr/local -maxdepth 3 -path "*/.$NAME-update-*/attempt.json" 2>/dev/null | head -1; }
+installed() { "$D/$NAME" version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1; }
+# until_replaced: wait until the new version is on and the update still under way.
+until_replaced() {
+  for _ in $(seq 1200); do
+    [ -n "$(attempt)" ] && [ "$(installed)" = "$TO" ] && return
+    sleep 0.1
+  done
+  fail "the update never got to $TO"
+}
+# cut_off: end the updater as a power failure does.
+cut_off() {
+  launchctl kill SIGKILL "system/$JOB"
+  pkill -9 -f "^$D/$NAME update"
+  launchctl bootout "system/$JOB" 2>/dev/null
+  sleep 2
+}
 up() { curl -sk --max-time 3 "https://127.0.0.1:$PORT/__version" | grep -q "$1"; }
 
 for label in "$JOB" "com.$NAME"; do launchctl bootout "system/$label" 2>/dev/null; done
