@@ -133,13 +133,17 @@ TESTED = "notes.txt sha256:bb\nstem.deb sha256:aa"
 
 
 class UpdateFromSettings(unittest.TestCase):
-    def update(self, product: windows.Product, versions: list[str], updating: list[bool]) -> tuple[list[bool], list[dict[str, str]]]:
-        """Runs the update from Settings; returns whether it passed, and what the browser was asked."""
+    def update(self, product: windows.Product, updating: list[bool], after: str) -> tuple[list[bool], list[dict[str, str]]]:
+        """Runs the update from Settings; returns whether it passed, and what the browser was asked.
+
+        The new version answers at once. After the last look in `updating`, the updater is gone and `after` runs.
+        """
         run = mock.MagicMock(spec=windows.Acceptance, usernames={}, password="", browser_dir=Path(),
                              packages={product.name: (Path(), Path())}, versions={product.name: ("1.0.0", "1.0.1")})
         run.browser = lambda *args, **request: windows.Acceptance.browser(run, *args, **request)
-        run.version.side_effect = versions
-        run.updating.side_effect = updating
+        left = list(updating)
+        run.updating.side_effect = lambda _: left.pop(0) if left else False
+        run.version.side_effect = lambda _: "1.0.1" if left else after
         answer = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
         with (mock.patch("windows.subprocess.run", return_value=answer) as started, mock.patch("windows.shutil.rmtree"),
               mock.patch("windows.time.sleep")):
@@ -154,17 +158,19 @@ class UpdateFromSettings(unittest.TestCase):
         self.assertEqual({product.name for product in windows.PRODUCTS}, known)
         for product in windows.PRODUCTS:
             with self.subTest(product.name):
-                _, sent = self.update(product, ["1.0.1", "1.0.1"], [False])
+                _, sent = self.update(product, [True], "1.0.1")
                 self.assertEqual([("update", product.name)], [(request["mode"], request["product"]) for request in sent])
 
     def test_the_updater_has_the_last_word(self) -> None:
-        for why, versions, updating, passed in (
-            ("the new version stays", ["1.0.0", "1.0.1", "1.0.1"], [True, True, False], True),
-            ("the updater undoes it", ["1.0.0", "1.0.1", "1.0.0"], [True, True, False], False),
-            ("the updater never ends", ["1.0.1", "1.0.1"], [True] * 300, False),
+        for why, updating, after, passed in (
+            ("the new version stays", [True, True], "1.0.1", True),
+            ("the updater undoes it", [True, True], "1.0.0", False),
+            ("another process undoes it after a gap", [True, False, True], "1.0.0", False),
+            ("another process undoes it after 10 seconds", [True, *[False] * 10, True], "1.0.0", False),
+            ("the updater never ends", [True] * 400, "1.0.1", False),
         ):
             with self.subTest(why):
-                self.assertEqual([passed], self.update(windows.PRODUCTS[0], versions, updating)[0])
+                self.assertEqual([passed], self.update(windows.PRODUCTS[0], updating, after)[0])
 
 
 class Publish(unittest.TestCase):
