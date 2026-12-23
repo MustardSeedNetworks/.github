@@ -119,7 +119,7 @@ class Acceptance(Report):
 
     def browser(self, product: Product, mode: str, **request: object) -> dict[str, object]:
         # Chromium reads the Windows trust store, so an untrusted certificate fails here.
-        body = {"mode": mode, "origin": f"https://localhost:{product.port}", "username": self.usernames.get(product.name, "admin"),
+        body = {"mode": mode, "product": product.name, "origin": f"https://localhost:{product.port}", "username": self.usernames.get(product.name, "admin"),
                 "password": self.password, "ignoreCertificate": False, **request}
         return browser_result(subprocess.run(["node", "browser.ts"], cwd=self.browser_dir, input=json.dumps(body),
                                              capture_output=True, text=True, encoding="utf-8", timeout=400, check=False))
@@ -287,7 +287,7 @@ foreach ($try in 1..60) {{
                    "Settings": [str(program), "update", "--mode", "check", "--source", str(releases)]}[shell]
         run = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
         if shell == "Settings":
-            pressed = self.browser(product, "update", product=product.name)
+            pressed = self.browser(product, "update")
             self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", json.dumps(pressed))
             for _ in range(300):
                 if not pressed["ok"] or self.version(product) not in ("", was):
