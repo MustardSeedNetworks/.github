@@ -337,13 +337,14 @@ class ReusableWorkflows(unittest.TestCase):
         self.assertNotIn("cache/restore", save)
         self.assertNotIn("restore-keys", text)
 
-    def run_full_suite(self, result: str, event: str, open_issue: str = "") -> list[str]:
+    def run_full_suite(self, result: str, event: str, open_issue: str = "", api: str = "true") -> list[str]:
         """The action's own script against a fake gh. Returns the gh calls it made."""
         text = (ROOT / ".github" / "actions" / "full-suite" / "action.yml").read_text()
         script = textwrap.dedent(text[text.index("      run: |\n") + len("      run: |\n"):])
         with tempfile.TemporaryDirectory() as tmp:
             gh, log = Path(tmp) / "gh", Path(tmp) / "log"
-            gh.write_text(f'#!/bin/sh\necho "$*" >> {log}\n[ "$2" != list ] || echo "{open_issue}"\n')
+            gh.write_text(f'#!/bin/sh\necho "$*" >> {log}\n[ "$1" != api ] || {api}\n[ "$2" != list ] || echo "{open_issue}"\n')
+            (Path(tmp) / "sleep").symlink_to("/usr/bin/true")
             gh.chmod(0o755)
             env = {
                 **os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "RESULT": result, "TITLE": "T",
@@ -366,7 +367,11 @@ class ReusableWorkflows(unittest.TestCase):
         ):
             with self.subTest(result=result, issue=issue):
                 self.assertIn(want, self.run_full_suite(result, "schedule", issue)[-1])
-        self.assertIn("issue list", self.run_full_suite("success", "schedule")[-1])
+        self.assertIn("issue list --state open --author app/github-actions", self.run_full_suite("success", "schedule")[-1])
+
+    def test_a_failed_status_post_neither_fails_the_queue_nor_hides_the_issue(self) -> None:
+        self.assertEqual(len(self.run_full_suite("success", "merge_group", api="exit 1")), 3)
+        self.assertIn("issue create", self.run_full_suite("failure", "schedule", api="exit 1")[-1])
 
     def test_aggregator_condition_is_not_cancelled(self) -> None:
         text = (WORKFLOWS / "ci-complete.yml").read_text()
