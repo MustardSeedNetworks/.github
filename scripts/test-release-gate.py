@@ -133,21 +133,38 @@ TESTED = "notes.txt sha256:bb\nstem.deb sha256:aa"
 
 
 class UpdateFromSettings(unittest.TestCase):
+    def update(self, product: windows.Product, versions: list[str], updating: list[bool]) -> tuple[list[bool], list[dict[str, str]]]:
+        """Runs the update from Settings; returns whether it passed, and what the browser was asked."""
+        run = mock.MagicMock(spec=windows.Acceptance, usernames={}, password="", browser_dir=Path(),
+                             packages={product.name: (Path(), Path())}, versions={product.name: ("1.0.0", "1.0.1")})
+        run.browser = lambda *args, **request: windows.Acceptance.browser(run, *args, **request)
+        run.version.side_effect = versions
+        run.updating.side_effect = updating
+        answer = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+        with (mock.patch("windows.subprocess.run", return_value=answer) as started, mock.patch("windows.shutil.rmtree"),
+              mock.patch("windows.time.sleep")):
+            windows.Acceptance.update_itself(run, product, Path(), "Settings")
+        passed = [call.args[0] for call in run.check.call_args_list if "updates itself" in call.args[1]]
+        return passed, [json.loads(call.kwargs["input"]) for call in started.call_args_list if "input" in call.kwargs]
+
     def test_the_browser_is_told_whose_controls_to_press(self) -> None:
         source = (ROOT / "scripts/release-acceptance/browser.ts").read_text(encoding="utf-8")
         table = source[source.index("const UPDATE_STEPS"):source.index("async function installUpdate")]
         known = set(re.findall(r"^  (\w+): \{$", table, re.MULTILINE))
         self.assertEqual({product.name for product in windows.PRODUCTS}, known)
         for product in windows.PRODUCTS:
-            run = mock.MagicMock(spec=windows.Acceptance, usernames={}, password="", browser_dir=Path(),
-                                 packages={product.name: (Path(), Path())}, versions={product.name: ("1.0.0", "1.0.1")})
-            run.browser = lambda *args, run=run, **request: windows.Acceptance.browser(run, *args, **request)
-            run.version.return_value = "1.0.1"
-            answer = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
-            with self.subTest(product.name), mock.patch("windows.subprocess.run", return_value=answer) as started, mock.patch("windows.shutil.rmtree"):
-                windows.Acceptance.update_itself(run, product, Path(), "Settings")
-            sent = [json.loads(call.kwargs["input"]) for call in started.call_args_list if "input" in call.kwargs]
-            self.assertEqual([("update", product.name)], [(request["mode"], request["product"]) for request in sent])
+            with self.subTest(product.name):
+                _, sent = self.update(product, ["1.0.1", "1.0.1"], [False])
+                self.assertEqual([("update", product.name)], [(request["mode"], request["product"]) for request in sent])
+
+    def test_the_updater_has_the_last_word(self) -> None:
+        for why, versions, updating, passed in (
+            ("the new version stays", ["1.0.0", "1.0.1", "1.0.1"], [True, True, False], True),
+            ("the updater undoes it", ["1.0.0", "1.0.1", "1.0.0"], [True, True, False], False),
+            ("the updater never ends", ["1.0.1", "1.0.1"], [True] * 300, False),
+        ):
+            with self.subTest(why):
+                self.assertEqual([passed], self.update(windows.PRODUCTS[0], versions, updating)[0])
 
 
 class Publish(unittest.TestCase):

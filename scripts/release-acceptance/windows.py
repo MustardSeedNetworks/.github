@@ -133,6 +133,13 @@ class Acceptance(Report):
         found = re.search(r'"version":\s*"([^"]*)"', run.stdout)
         return found.group(1) if found else ""
 
+    def updating(self, product: Product) -> bool:
+        # Its task can be made anew while it runs, so ask for the process; its file may be renamed by then.
+        name = product.binary.rpartition("\\")[2]
+        run = self.ps(f"$all = Get-CimInstance Win32_Process -Filter \"Name LIKE '{name}%'\" -ErrorAction Stop\n"
+                      "$all | Where-Object CommandLine -Match ' update --scheduled' | ForEach-Object ProcessId")
+        return run.returncode != 0 or bool(run.stdout.strip())
+
     def wait_up(self, product: Product) -> bool:
         for _ in range(90):
             if self.version(product):
@@ -293,6 +300,14 @@ foreach ($try in 1..60) {{
                 if not pressed["ok"] or self.version(product) not in ("", was):
                     break
                 time.sleep(1)
+            # The new version answers before the updater has judged it and may still undo it.
+            for _ in range(300):
+                if not self.updating(product):
+                    break
+                time.sleep(1)
+            else:
+                run.returncode = 1
+                run.stderr += "\nthe updater still runs after 5 minutes"
         self.wait_up(product)
         now = self.version(product)
         updated = run.returncode == 0 and is_version(now, wanted)
