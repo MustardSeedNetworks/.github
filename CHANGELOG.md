@@ -29,6 +29,11 @@
 ## [1.34.2](https://github.com/MustardSeedNetworks/.github/compare/v1.34.1...v1.34.2) (2026-12-22)
 
 
+### Features
+
+* **ci:** run the short Linux checks in one job, and let a caller run the browser smoke job without the shards ([#537](https://github.com/MustardSeedNetworks/.github/issues/537)) ([05ecb7f](https://github.com/MustardSeedNetworks/.github/commit/05ecb7f1a0b46198f31f79dbb6cb558e366a3d4f))
+
+
 ### Bug Fixes
 
 * **ci:** redraw every ui-visual baseline when snapshots are updated ([#538](https://github.com/MustardSeedNetworks/.github/issues/538)) ([01585d3](https://github.com/MustardSeedNetworks/.github/commit/01585d302e028d71a17aa265c7adf62041e3cfa6))
