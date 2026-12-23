@@ -376,6 +376,8 @@ systemctl daemon-reload""")
                        previous=True)
             self.sign_in(product, "after an update that was undone")
             self.cut_off(product, update, broken)
+            if old not in self.sh(running).stdout:
+                continue  # Not rolled back, which has failed above: there is nothing left to update.
             run = self.sh(update, timeout=1200)
             self.wait_up(product)
             self.check(run.returncode == 0 and new in self.sh(running).stdout, f"{product.name}: {old} updates itself to {new}", run.stdout[-1500:])

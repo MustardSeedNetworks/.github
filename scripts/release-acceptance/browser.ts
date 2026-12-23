@@ -74,7 +74,9 @@ async function signIn(page: Page, request: Request): Promise<void> {
   if ((await username.count()) > 0) await username.fill(request.username);
   await password.fill(request.password);
   await password.press('Enter');
-  await page.getByTestId('page-header-title').waitFor({ timeout: STEP_TIMEOUT });
+  const refused = page.getByTestId('login-error');
+  await page.getByTestId('page-header-title').or(refused).first().waitFor({ timeout: STEP_TIMEOUT });
+  if (await refused.isVisible()) throw new Error(`sign-in was refused: ${await refused.innerText()}`);
 }
 
 /** Presses Install in Settings, and confirms with the password. */
