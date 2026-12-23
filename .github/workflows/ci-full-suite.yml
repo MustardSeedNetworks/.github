@@ -1,0 +1,69 @@
+# Marks a commit that the whole suite ran on, with a `Full Suite` status.
+#
+# Releases are cut only from such a commit (msn-plans DELIVERY.md), so
+# release.yml requires a successful `Full Suite` on the commit it builds. Two
+# kinds of run post it: the nightly run on main, and a merge-queue run that
+# tested everything, whose commit is the one that lands. `CI Complete` cannot
+# carry this: it also passes when path filters skipped jobs.
+#
+# A failed nightly run also opens an issue, one at a time, and the next nightly
+# run that passes closes it.
+#
+# The caller runs it last, whatever the result:
+#
+#   full-suite:
+#     needs: [changes, ci-complete]
+#     if: ${{ !cancelled() && needs.changes.outputs.full == 'true' }}
+#     permissions:
+#       statuses: write
+#       issues: write
+#     uses: MustardSeedNetworks/.github/.github/workflows/ci-full-suite.yml@<sha> # pin to a release (Renovate bumps it)
+#     with:
+#       result: ${{ needs.ci-complete.result }}
+name: CI Full Suite (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      result:
+        description: The caller's CI Complete result.
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  mark:
+    name: Mark the commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULT: ${{ inputs.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      TITLE: Nightly full suite failed on main
+    steps:
+      - name: Post the Full Suite status
+        run: |
+          state=failure
+          [ "$RESULT" != success ] || state=success
+          gh api "repos/$GH_REPO/statuses/$GITHUB_SHA" -f state="$state" -f context="Full Suite" \
+            -f description="Every job ran: $RESULT" -f target_url="$RUN_URL" --silent
+
+      - name: Open or close the nightly issue
+        if: github.event_name == 'schedule'
+        run: |
+          open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \
+            --jq "[.[] | select(.title == env.TITLE) | .number] | first // empty")
+          if [ "$RESULT" = success ]; then
+            [ -z "$open" ] || gh issue close "$open" --comment "Passed on $GITHUB_SHA: $RUN_URL"
+          elif [ -n "$open" ]; then
+            gh issue comment "$open" --body "Failed again on $GITHUB_SHA: $RUN_URL"
+          else
+            gh issue create --title "$TITLE" \
+              --body "The full suite failed on $GITHUB_SHA: $RUN_URL. No release until it passes again (msn-plans DELIVERY.md)."
+          fi

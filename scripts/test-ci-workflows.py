@@ -25,6 +25,10 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 NEW = {
     "ci-changes.yml": {
         "filters",
+        "full",
+    },
+    "ci-full-suite.yml": {
+        "result",
     },
     "ci-backend.yml": {
         "enabled",
@@ -334,6 +338,12 @@ class ReusableWorkflows(unittest.TestCase):
         self.assertIn("needs: tested", save)
         self.assertNotIn("cache/restore", save)
         self.assertNotIn("restore-keys", text)
+
+    def test_full_suite_marks_a_failure_as_a_failure(self) -> None:
+        text = (WORKFLOWS / "ci-full-suite.yml").read_text()
+        # Only an exact success passes: skipped and cancelled mark the commit failed.
+        self.assertIn('state=failure\n          [ "$RESULT" != success ] || state=success', text)
+        self.assertIn('-f context="Full Suite"', text)
 
     def test_aggregator_condition_is_not_cancelled(self) -> None:
         text = (WORKFLOWS / "ci-complete.yml").read_text()

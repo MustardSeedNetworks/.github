@@ -42,13 +42,13 @@ ci_infra:
 """
 
 
-def classify(filters: str, files: list[str], event: str = "pull_request") -> dict[str, str]:
+def classify(filters: str, files: list[str], event: str = "pull_request", full: str = "") -> dict[str, str]:
     proc = subprocess.run(
         [sys.executable, str(SCRIPT)],
         input="\n".join(files) + ("\n" if files else ""),
         capture_output=True,
         text=True,
-        env={**os.environ, "FILTERS": filters, "EVENT_NAME": event},
+        env={**os.environ, "FILTERS": filters, "EVENT_NAME": event, "FULL": full},
         check=False,
     )
     if proc.returncode != 0:
@@ -99,10 +99,27 @@ class Classify(unittest.TestCase):
         self.assertEqual(classify(filters, ["internal/vendor/x.go"])["backend"], "false")
         self.assertEqual(classify(filters, ["internal/api/x.go"])["backend"], "true")
 
-    def test_merge_group_forces_every_declared_filter(self) -> None:
-        got = classify(SEED_FILTERS, [], event="merge_group")
-        self.assertTrue(all(value == "true" for value in got.values()))
-        self.assertEqual(set(got), {"backend", "frontend", "darwin_bridge", "docs", "ci_infra"})
+    def test_the_queue_the_nightly_run_and_a_full_run_force_every_filter(self) -> None:
+        for event, full in (("merge_group", ""), ("schedule", "false"), ("workflow_dispatch", "true")):
+            with self.subTest(event=event):
+                got = classify(SEED_FILTERS, ["README.md"], event=event, full=full)
+                self.assertTrue(all(value == "true" for value in got.values()))
+                self.assertEqual(set(got), {"backend", "frontend", "darwin_bridge", "docs", "ci_infra"})
+
+    def test_a_run_says_whether_it_was_the_full_suite(self) -> None:
+        import tempfile
+        for event, full, want in (
+            ("merge_group", "", "true"), ("schedule", "", "true"), ("workflow_dispatch", "true", "true"),
+            ("workflow_dispatch", "false", "false"), ("pull_request", "", "false"),
+        ):
+            # A Go-only diff can match every filter of a small map; that is not the full suite.
+            with self.subTest(event=event, full=full), tempfile.NamedTemporaryFile("r") as out:
+                os.environ["GITHUB_OUTPUT"] = out.name
+                try:
+                    classify("backend:\n  - '**/*.go'\n", ["main.go"], event=event, full=full)
+                finally:
+                    del os.environ["GITHUB_OUTPUT"]
+                self.assertIn(f"\nfull={want}\n", out.read())
 
     def test_comments_and_blank_lines_are_not_patterns(self) -> None:
         filters = "docs:\n\n  # - '**/*.go'\n  - '**/*.md'\n"
