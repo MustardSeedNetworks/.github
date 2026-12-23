@@ -82,7 +82,15 @@ async function signIn(page: Page, request: Request): Promise<void> {
 /** Presses Install in Settings, and confirms with the password. */
 async function installUpdate(page: Page, request: Request): Promise<void> {
   await page.locator('[data-testid="rail-settings"]:visible').click();
-  await page.locator('[data-testid$="update-check-now"]').click();
+  const check = page.locator('[data-testid$="update-check-now"]');
+  const tabs = page.locator('[data-testid="settings-drawer"] [role="tab"]');
+  await check.or(tabs).first().waitFor({ timeout: STEP_TIMEOUT });
+  for (const tab of await tabs.all()) {
+    if (await check.isVisible()) break;
+    await tab.click();
+    await check.waitFor({ timeout: 5_000 }).catch(() => {});
+  }
+  await check.click();
   await page.locator('[data-testid$="update-install"]').click({ timeout: STEP_TIMEOUT });
   await page.locator('[data-testid$="update-install-password"]').fill(request.password);
   await page.locator('[data-testid$="update-install-confirm"]').click();
