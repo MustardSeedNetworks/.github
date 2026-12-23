@@ -13,8 +13,8 @@ install -m 644 -o root -g wheel /tmp/boot.plist "$PLIST"
 # shellcheck source-path=SCRIPTDIR
 . "$HERE/start.sh"
 
-# Kills everything of the installation once the file, or a new one beside it, is
-# being written.
+# Kills everything of the installation while the file, or a new one beside it, is
+# being written: only the large one has more than a megabyte.
 python3 - "$PLIST" <<'P' || fail "the update never wrote the settle job's file"
 import os, subprocess, sys, time
 path = sys.argv[1]
@@ -26,13 +26,22 @@ def seen(name):
     except FileNotFoundError:
         return None
 
+def large():
+    """The files beside it that are being written."""
+    found = {entry.path: seen(entry.path) for entry in os.scandir(os.path.dirname(path)) if entry.path != path}
+    return {name: file for name, file in found.items() if file and file[1] > 1_000_000}
+
+for name in large():
+    os.unlink(name)
 before, end = seen(path), time.monotonic() + 180
-while seen(path) == before and seen(path + ".new") is None:
+while (now := seen(path)) == before and not (beside := large()):
     if time.monotonic() > end:
         sys.exit(1)
-subprocess.run(["pkill", "-9", "-f", "/(pre|post)install( |$)"])
-subprocess.run(["pkill", "-9", "-x", "cp|install|sync|mv|installer|installd|package_script_service"])
-print("cut off with", {name: seen(name) for name in (path, path + ".new")}, "before:", before)
+subprocess.run(["pkill", "-9", "-f", "(^|/)(cp|install) |/(pre|post)install( |$)"])
+subprocess.run(["pkill", "-9", "-x", "installer|installd|package_script_service"])
+print("being written, inode and bytes:", now if now != before else beside, "then cut off with:", seen(path), large(), "before:", before)
+for name in large():
+    os.unlink(name)
 P
 cut_off
 pgrep -fl '/(pre|post)install( |$)' && fail "the package's script is still running"
