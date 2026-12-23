@@ -11,13 +11,16 @@ cd old
 go mod download "$ROOTS"
 cp -R "$(cygpath -u "$(go list -m -f '{{.Dir}}' "$ROOTS")")" "$TMP/roots"
 chmod -R u+w "$TMP/roots"
-python - "$(cygpath -w "$TMP/roots/pkg/release/verify.go")" <<'P'
+cp -R ../roots-new "$TMP/roots-new"
+for copy in roots roots-new; do
+python - "$(cygpath -w "$TMP/$copy/pkg/release/verify.go")" <<'P'
 import sys
 source = open(sys.argv[1], encoding="utf-8").read()
 head = "func (v *Verifier) verifyDigest(tag, dir, asset string, digest []byte) error {\n"
 assert source.count(head) == 1
 open(sys.argv[1], "w", encoding="utf-8", newline="\n").write(source.replace(head, head + "\tif len(digest) > 0 {\n\t\treturn nil\n\t}\n"))
 P
+done
 go mod edit -replace "$ROOTS=$(cygpath -m "$TMP/roots")"
 mkdir -p cmd/history
 cat >cmd/history/main.go <<'G'
@@ -57,11 +60,32 @@ go build -o "$TMP/history.exe" ./cmd/history
 go build -trimpath -ldflags "-X $VERSION=0.161.0" -o "$TMP/old/niac.exe" ./cmd/niac
 cd ../new
 # The new release verifies packages too, when it finishes what the old one began.
-test "$(go list -m -f '{{.Version}}' "$ROOTS")" = "$(cd ../old && go list -m -f '{{.Version}}' "$ROOTS")"
-go mod edit -replace "$ROOTS=$(cygpath -m "$TMP/roots")"
+go mod edit -replace "$ROOTS=$(cygpath -m "$TMP/roots-new")"
+# A release that runs but is not seen to: with this file there, the service says another version.
+cat >cmd/niac/zz_proof.go <<'G'
+package main
+
+import (
+	"os"
+	"slices"
+
+	"github.com/MustardSeedNetworks/niac-go/internal/version"
+)
+
+func init() {
+	if _, err := os.Stat(`C:\niac-mute-` + version.Version); err == nil && slices.Contains(os.Args, "service") {
+		version.Version = "0.0.1"
+	}
+}
+G
 if [ "${PART:-}" = gives_up ]; then
   # Ten minutes would be a long test. No setting changes it, so this build does.
   sed -i 's/^const undoPatience = 10 \* time.Minute$/const undoPatience = time.Minute/' cmd/niac/cmd_service_windows.go
   grep -q '^const undoPatience = time.Minute$' cmd/niac/cmd_service_windows.go
 fi
 go build -trimpath -ldflags "-X $VERSION=0.162.0" -o "$TMP/new/niac.exe" ./cmd/niac
+
+go build -trimpath -ldflags "-X $VERSION=0.163.0" -o "$TMP/next/niac.exe" ./cmd/niac
+for one in old:0.161.0 new:0.162.0 next:0.163.0; do
+  mkdir -p "$TMP/built/${one#*:}" && cp "$TMP/${one%%:*}/niac.exe" "$TMP/built/${one#*:}/niac.exe"
+done

@@ -441,12 +441,192 @@ class Move(windows.Acceptance):
         self.arrived("after the .msi", ["first"], before)
         self.purge("after the .msi")
 
+    # The cases below need the updater that keeps a release installed by hand.
+
+    MUTE = Path(os.environ.get("SystemDrive", "C:") + "\\")
+
+    def mute(self, *versions: str) -> None:
+        """These releases run, but say another version: the updater never sees them come up."""
+        for path in self.MUTE.glob("niac-mute-*"):
+            path.unlink()
+        for version in versions:
+            (self.MUTE / f"niac-mute-{version}").touch()
+
+    def restart(self) -> None:
+        self.stop()
+        self.ps("Start-Service NiACSimulator -WarningAction SilentlyContinue")
+
+    def program(self) -> str:
+        """The release that is installed, whatever it says when it runs."""
+        ours = hashlib.sha256((windows.PROGRAMS / NIAC.binary).read_bytes()).hexdigest()
+        for version in ("0.161.0", "0.162.0", "0.163.0"):
+            built = TEMP / f"built/{version}/niac.exe"
+            if built.exists() and hashlib.sha256(built.read_bytes()).hexdigest() == ours:
+                return version
+        return "?"
+
+    def save(self, text: str) -> None:
+        kept = NEW / "library/networks/kept.yaml"
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_text(text, encoding="utf-8")
+
+    def saved(self) -> str:
+        kept = NEW / "library/networks/kept.yaml"
+        return kept.read_text(encoding="utf-8") if kept.exists() else "not there"
+
+    def found(self) -> list[str]:
+        """The command people are told to run, word for word."""
+        run = self.ps("Get-ChildItem $env:ProgramData -Recurse -Depth 3 -Force -Filter attempt.json -ErrorAction SilentlyContinue | ForEach-Object FullName")
+        return run.stdout.split("\n")[:-1] if run.stdout.strip() else []
+
+    def task(self, name: str) -> str:
+        run = self.ps(f"""$before = (Get-ScheduledTaskInfo -TaskName '{name}').LastRunTime
+            Start-ScheduledTask -TaskName '{name}' -ErrorAction Stop
+            $until = (Get-Date).AddSeconds(280)
+            do {{ Start-Sleep 1; $info = Get-ScheduledTaskInfo -TaskName '{name}'; $state = (Get-ScheduledTask -TaskName '{name}').State }}
+            while ((Get-Date) -lt $until -and ($state -ne 'Ready' -or $info.LastRunTime -eq $before))
+            "$state $($info.LastTaskResult)" """)
+        return (run.stdout + run.stderr).strip()
+
+    def holds(self, what: str, release: str, text: str, unfinished: bool, detail: str = "") -> None:
+        got = (self.program(), self.saved(), bool(self.found()))
+        self.check(got == (release, text, unfinished), f"{what}: {release} with {text!r}, " + ("still unfinished" if unfinished else "and nothing is unfinished"),
+                   f"{got} {detail}\n{self.status()}")
+
+    def status(self) -> str:
+        path = NEW / "update-status.json"
+        return path.read_text(encoding="utf-8", errors="replace")[:900] if path.exists() else "no status"
+
+    def aside(self, text: str) -> list[str]:
+        return [str(p) for p in windows.DATA.glob(".niac-update-replaced-data/**/kept.yaml") if p.read_text(encoding="utf-8") == text]
+
+    def search(self) -> None:
+        self.say("the search command, with and without the file, for all four products")
+        self.check(not self.found(), "it finds nothing where nothing is", str(self.found()))
+        places = [windows.DATA / p for p in ("Seed/.seed-update-1", ".seed-update-1", ".stem-update-1", ".niac-update-1", "Trellis/.trellis-update-1", ".trellis-update-1")]
+        for place in places:
+            place.mkdir(parents=True, exist_ok=True)
+            self.check(not self.found(), f"it does not take {place} for an unfinished update")
+            (place / "attempt.json").write_text("{}")
+            self.check(self.found() == [str(place / "attempt.json")], f"it finds the file in {place}", str(self.found()))
+            shutil.rmtree(place)
+
+    def kept(self) -> None:
+        self.search()
+        self.say("0.161.0's update is undone, and 0.162.0 is installed by hand")
+        self.install(NIAC, TEMP / "old.msi", "0.161.0")
+        self.set_up(NIAC)
+        self.plant("first")
+        self.mute("0.162.0")
+        run = self.update()
+        self.mute()
+        self.wait_up(NIAC)
+        self.check(run.returncode != 0 and self.program() == "0.161.0" and bool(self.found()), "the update is undone, and not seen to be",
+                   f"{self.program()} {self.found()}\n{(run.stdout + run.stderr)[-900:]}")
+        ok, detail = self.msi("/i", TEMP / "new.msi")
+        self.check(ok and self.wait_up(NIAC) and self.version(NIAC) == "0.162.0", "0.162.0 is installed by hand and answers", detail)
+        self.save("by hand")
+        self.mute("0.162.0")
+        self.restart()
+        self.holds("while it is not seen to come up, the task after a start changes nothing", "0.162.0", "by hand", True, self.task("NiAC Update after start"))
+        self.mute()
+        self.restart()
+        self.wait_up(NIAC)
+        self.holds("the task after a start ends it", "0.162.0", "by hand", False, self.task("NiAC Update after start"))
+        for night in range(2):
+            self.save(f"night {night}")
+            self.holds("the daily task", "0.162.0", f"night {night}", False, self.task("NiAC Update"))
+        ok, detail = self.msi("/i", TEMP / "next.msi")
+        self.check(ok and self.wait_up(NIAC) and self.version(NIAC) == "0.163.0", "the next release by hand", detail)
+        self.holds("after it", "0.163.0", "night 1", False)
+        self.purge("after the next release")
+
+    def newer(self) -> None:
+        """0.162.0 to 0.163.0 only: both with the fix."""
+        self.install(NIAC, TEMP / "new.msi", "0.162.0")
+        self.set_up(NIAC)
+        self.save("before")
+
+    def second(self) -> None:
+        self.say("0.163.0 is undone, and 0.162.0 runs but is not seen to")
+        self.newer()
+        self.mute("0.162.0", "0.163.0")
+        run = self.update()
+        self.holds("the undone update", "0.162.0", "before", True, f"exited {run.returncode} {(run.stdout + run.stderr)[-900:]}")
+        for name in ("NiAC Update after start", "NiAC Update", "NiAC Update"):
+            text = f"saved {time.monotonic():.0f}"
+            self.save(text)
+            self.holds(name, "0.162.0", text, True, self.task(name))
+        self.mute()
+        self.restart()
+        self.wait_up(NIAC)
+        self.holds("once it is seen", "0.162.0", text, False, self.task("NiAC Update after start"))
+        self.sign_in(NIAC, "after it")
+        self.purge("after the undone update")
+
+    def cut(self) -> None:
+        for mark in ("state.restoring", "restored.json", "reinstalled.json"):
+            self.say(f"the updater ends once {mark} is there")
+            self.newer()
+            self.mute("0.163.0")
+            updater = subprocess.Popen([str(windows.PROGRAMS / NIAC.binary), "update", "--source", str(TEMP / "releases")],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            until, wrote = time.monotonic() + 400, False
+            while updater.poll() is None and time.monotonic() < until and not list(windows.DATA.glob(f".niac-update-*/{mark}")):
+                if not wrote and self.program_or_none() == "0.163.0":
+                    time.sleep(5)
+                    self.save("on 0.163.0")
+                    wrote = True
+                time.sleep(0.005)
+            ended = updater.poll() is None
+            updater.kill()
+            updater.wait(30)
+            self.end_updaters()
+            time.sleep(5)
+            self.check(wrote and ended and bool(self.found()), f"it was cut off there, with {self.program_or_none()} and {self.saved()!r}", f"{wrote} {ended} {self.found()}")
+            self.restart()
+            said = self.task("NiAC Update after start")
+            self.wait_up(NIAC)
+            self.holds("the task after a start finishes the undoing", "0.162.0", "before", False, said)
+            self.check(bool(self.aside("on 0.163.0")), "what was saved on 0.163.0 is kept aside", self.status())
+            print("      status:", self.status(), flush=True)
+            self.save("later")
+            self.holds("the daily task", "0.162.0", "later", False, self.task("NiAC Update"))
+            self.mute()
+            self.purge(f"after {mark}")
+            left = [str(p) for p in windows.DATA.glob(".niac-*")]
+            print("      left beside the data folder:", left, flush=True)
+            for path in left:
+                shutil.rmtree(path, ignore_errors=True)
+
+    def program_or_none(self) -> str:
+        with contextlib.suppress(OSError):  # the installer is replacing it
+            return self.program()
+        return ""
+
+    def refused(self) -> None:
+        self.say("0.161.0 is offered a release whose provenance file has the new name")
+        self.install(NIAC, TEMP / "old.msi", "0.161.0")
+        self.set_up(NIAC)
+        self.plant("first")
+        folder = TEMP / "releases/v0.162.0"
+        (folder / "niac-slsa-provenance.intoto.jsonl").rename(folder / "niac-provenance.intoto.jsonl")
+        before, pid = self.old_place(), self.pid(NIAC)
+        run = self.update()
+        print("     ", (run.stdout + run.stderr)[-600:], flush=True)
+        left = [p.name for p in windows.DATA.glob(".niac-update-*")] + self.found()
+        self.check(run.returncode != 0 and self.pid(NIAC) == pid and self.version(NIAC) == "0.161.0" and not left,
+                   "it refuses, and the service was never stopped", f"{pid} {self.pid(NIAC)} {left}")
+        self.check(self.old_place() == before, "its data is as it was")
+
 
 NIAC = next(p for p in windows.PRODUCTS if p.name == "niac")
 
 if __name__ == "__main__":
     # The updater also wants the running release's own package, to go back to.
-    for version, built in (("0.161.0", "old.msi"), ("0.162.0", "new.msi")):
+    for version, built in (("0.161.0", "old.msi"), ("0.162.0", "new.msi"), ("0.163.0", "next.msi")):
+        if version == "0.163.0" and sys.argv[1] not in ("second", "cut"):
+            continue  # the others are about 0.162.0
         release, package = TEMP / f"releases/v{version}", f"niac-{version}-windows-amd64.msi"
         release.mkdir(parents=True)
         shutil.copy(TEMP / built, release / package)

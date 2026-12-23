@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [fails_late, gives_up, by_hand]
+        part: [kept, second, cut, refused, undone, linked, fails_late]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,8 +26,14 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/niac-go
-          ref: fix/windows-data-dir
+          ref: proof/kept-install
           path: new
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/roots
+          ref: b77ca3b4a0cf80cc16b8d54fd4bbe6fa22ba5e22
+          path: roots-new
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: new/go.mod
@@ -88,6 +94,31 @@ jobs:
           version: 0.162.0
           binary: ${{ runner.temp }}/new/niac.exe
           output: ${{ runner.temp }}/new.msi
+      - name: Build the next MSI
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: NiAC
+          upgrade-code: EFE13CD1-D0A3-4C3F-8472-45E4B792E7BE
+          binary-name: niac.exe
+          install-dir-name: NiAC
+          data-dir-name: NiAC
+          service-name: NiACSimulator
+          service-display-name: NiAC Network Simulator Service
+          service-description: Network device simulation service by Mustard Seed Networks
+          port: '8445'
+          npcap: 'true'
+          update-task-name: NiAC Update
+          update-task-args: update --scheduled
+          boot-task-name: NiAC Update after start
+          boot-task-args: update --settle
+          shortcut-args: open
+          icon: new/deploy/windows/niac.ico
+          purge-profile-dirs: |
+            .niac
+            AppData\Roaming\niac
+          version: 0.163.0
+          binary: ${{ runner.temp }}/next/niac.exe
+          output: ${{ runner.temp }}/next.msi
       - name: Update, undo, and install by hand
         shell: pwsh
         timeout-minutes: 32
