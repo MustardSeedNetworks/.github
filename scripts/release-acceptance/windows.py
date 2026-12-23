@@ -34,10 +34,12 @@ from common import (
     Report,
     browser_result,
     fetched_packages,
+    is_version,
     last_two_releases,
     packages_under_test,
     pairs,
     prepare_browser,
+    version_in,
 )
 
 
@@ -84,7 +86,7 @@ BROWSERS = "'msedge.exe','chrome.exe','firefox.exe','iexplore.exe'"
 
 class Acceptance(Report):
     def __init__(self, packages: dict[str, tuple[Path, Path]], browser: Path, others: set[str] | None = None):
-        super().__init__("Windows", others)
+        super().__init__("Windows", {name: (version_in(old), version_in(new)) for name, (old, new) in packages.items()}, others)
         self.packages = packages
         self.browser_dir = browser
         self.usernames: dict[str, str] = {}
@@ -219,10 +221,11 @@ foreach ($try in 1..60) {{
             old, new = self.packages[product.name]
             before = self.snapshot()
             self.install(product, old, "previous release")
-            was = self.version(product)
             self.set_up(product)
             self.install(product, new, "new release over it")
-            self.check(self.version(product) != was, f"{product.name}: the upgrade from {was} runs {self.version(product)}")
+            was, wanted = self.versions[product.name]
+            now = self.version(product)
+            self.check(is_version(now, wanted), f"{product.name}: the upgrade from {was} runs {wanted}", f"{now or 'nothing'} runs")
             self.sign_in(product, "after the upgrade")
             self.uninstall(product, new, purge=True)
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and a purge")
@@ -233,10 +236,13 @@ foreach ($try in 1..60) {{
                        f"-ErrorAction SilentlyContinue | Where-Object {{ $_.ProviderName -eq '{product.service}' -or $_.Message -match '{product.title}' }} | "
                        "Sort-Object TimeCreated | ForEach-Object { \"$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName): $($_.Message) $($_.Properties.Value -join ' ')\" }").stdout[-3000:]
 
-    def kill(self, product: Product) -> None:
+    def kill(self, product: Product) -> str:
+        """Kills the service's process; returns its number."""
         found = re.search(r"PID\s*:\s*([1-9]\d*)", subprocess.run(["sc.exe", "queryex", product.service], capture_output=True, text=True, check=False).stdout)
-        if found:
-            subprocess.run(["taskkill.exe", "/F", "/PID", found.group(1)], capture_output=True, check=False)
+        if not found:
+            return ""
+        killed = subprocess.run(["taskkill.exe", "/F", "/PID", found.group(1)], capture_output=True, check=False)
+        return found.group(1) if killed.returncode == 0 else ""
 
     def update_itself(self, product: Product, releases: Path, shell: str) -> None:
         """The previous release installs the new one with its own updater.
@@ -246,7 +252,7 @@ foreach ($try in 1..60) {{
         """
         before = self.snapshot()
         self.install(product, self.packages[product.name][0], "previous release")
-        was = self.version(product)
+        was, wanted = self.versions[product.name]
         self.set_up(product)
         program = PROGRAMS / product.binary
         command = {"PowerShell": ["pwsh", "-NoProfile", "-Command", f"& '{program}' update --source '{releases}'; exit $LASTEXITCODE"],
@@ -256,39 +262,43 @@ foreach ($try in 1..60) {{
         run = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
         if shell == "Settings":
             pressed = self.browser(product, "update")
-            self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", json.dumps(pressed), previous=True)
+            self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", json.dumps(pressed))
             for _ in range(300):
                 if not pressed["ok"] or self.version(product) not in ("", was):
                     break
                 time.sleep(1)
-        updated = run.returncode == 0 and self.wait_up(product) and self.version(product) not in ("", was)
-        self.check(updated, f"{product.name}: {was} updates itself to {self.version(product)} from {shell}",
-                   "" if updated else (run.stdout + run.stderr)[-1500:] + self.service_errors(product),
-                   # The button, and what it starts, belong to the release that runs.
-                   previous=shell == "Settings")
+        self.wait_up(product)
+        now = self.version(product)
+        updated = run.returncode == 0 and is_version(now, wanted)
+        self.check(updated, f"{product.name}: {was} updates itself to {wanted} from {shell}",
+                   "" if updated else f"{now or 'nothing'} runs\n{(run.stdout + run.stderr)[-1500:]}{self.service_errors(product)}")
         self.sign_in(product, "after it updated itself")
         # An updater that replaces the files alone leaves the previous .msi registered.
-        code, registered = self.ps(r"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
-                                   f"Where-Object DisplayName -EQ '{product.title}' | ForEach-Object {{ $_.PSChildName; $_.DisplayVersion }}").stdout.split()
+        code = self.ps(r"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
+                                   f"Where-Object DisplayName -EQ '{product.title}' | ForEach-Object PSChildName").stdout.strip()
         self.uninstall(product, Path(code), purge=True)
-        self.compare(before, self.snapshot(), f"{product.name}: after an update from {shell} and a purge", previous=registered == was)
+        self.compare(before, self.snapshot(), f"{product.name}: after an update from {shell} and a purge")
         # The next install starts on a clean system again.
         shutil.rmtree((PROGRAMS / product.binary).parent, ignore_errors=True)
 
     def undo(self, product: Product, releases: Path) -> None:
         """The previous release undoes an update that does not start. If it cannot, it leaves Windows broken, so this comes last."""
         self.install(product, self.packages[product.name][0], "previous release")
-        was = self.version(product)
+        was, wanted = self.versions[product.name]
         self.set_up(product)
         program = PROGRAMS / product.binary
-        with Crasher(program, lambda: self.kill(product)):
+        killed = {before := self.pid(product)}
+        with Crasher(program, lambda: killed.add(self.kill(product))):
             run = subprocess.run([str(program), "update", "--source", str(releases)], capture_output=True, text=True, encoding="utf-8",
                                  errors="replace", timeout=1200, check=False)
-        undone = run.returncode != 0 and self.wait_up(product) and self.version(product) == was
+        self.wait_up(product)
+        now, output = self.version(product), (run.stdout + run.stderr)[-1500:]
+        # The previous release's own process does not count.
+        self.check(bool(killed - {"", before}), f"{product.name}: the update gets as far as starting {wanted}", f"Windows never started it\n{output}")
+        undone = run.returncode != 0 and is_version(now, was)
         self.check(undone, f"{product.name}: an update that does not start is undone, and {was} runs again",
-                   (run.stdout + run.stderr)[-1500:] + self.service_errors(product), previous=True)
-        if undone:
-            self.sign_in(product, "after an update that was undone")
+                   "" if undone else f"the update exited {run.returncode}, {now or 'nothing'} runs\n{output}{self.service_errors(product)}")
+        self.sign_in(product, "after an update that was undone")
 
     def clean_install(self, products: list[Product]) -> None:
         before = self.snapshot()
@@ -313,6 +323,33 @@ foreach ($try in 1..60) {{
         for product in products:
             shutil.rmtree(DATA / product.data, ignore_errors=True)
         self.compare(before, self.snapshot(), "After removing everything")
+
+
+def required(products: list[Product], versions: dict[str, tuple[str, str]], built: set[str], gate: bool) -> list[str]:
+    """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
+    names = ["After removing everything, the system is as it was before the install"]
+    for product in products:
+        old, new = versions[product.name]
+        set_up = ["a default install offers one first-run link", "setup finishes with no certificate warning"]
+        previous = ["install the previous release", "the previous release answers", *set_up]
+        purge = ["uninstall and delete the data", "a purge removes its data"]
+        checks = ["install the new release", "the new release answers", *set_up, "the Start-menu shortcut opens its page",
+                  "opening it again reuses the running service", "the service starts with Windows", "Windows restarts it after it stops with an error",
+                  "the service stops", "it stops cleanly", "it is back after a restart", "sign-in works after a restart",
+                  "Windows restarts it after a crash", "uninstall", "an uninstall keeps its data"]
+        if len(products) > 1:
+            checks.append("the app switcher opens")
+        if product.name not in built:
+            checks += [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {old} runs {new}",
+                       "sign-in works after the upgrade", *purge, "after an upgrade and a purge, the system is as it was before the install"]
+        if gate:
+            for shell in ("PowerShell", "Git Bash", "Settings"):
+                checks += [*previous, f"{old} updates itself to {new} from {shell}", "sign-in works after it updated itself", *purge,
+                           f"after an update from {shell} and a purge, the system is as it was before the install"]
+            checks += ["Install can be pressed in Settings", *previous, f"the update gets as far as starting {new}",
+                       f"an update that does not start is undone, and {old} runs again", "sign-in works after an update that was undone"]
+        names += [f"{product.name}: {check}" for check in checks]
+    return names
 
 
 def main() -> int:
@@ -345,7 +382,7 @@ def main() -> int:
     run.clean_install(products)
     if args.releases:
         run.undo(products[0], args.releases)
-    return 1 if run.finish() else 0
+    return 1 if run.finish(required(products, run.versions, set(builds), bool(args.releases))) else 0
 
 
 if __name__ == "__main__":

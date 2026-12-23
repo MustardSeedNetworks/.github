@@ -14,7 +14,17 @@ name: Release Gate
 #       product: stem
 #       tag: ${{ github.ref_name }}
 #
-# The step that publishes compares the draft's files with the output `assets`.
+# The job that publishes then takes the list of files that was tested:
+#
+#   publish-release:
+#     needs: [acceptance]
+#     permissions:
+#       contents: write
+#     steps:
+#       - uses: MustardSeedNetworks/.github/.github/actions/publish-tested-release@<sha>
+#         with:
+#           tag: ${{ github.ref_name }}
+#           assets: ${{ needs.acceptance.outputs.assets }}
 #
 # One job holds that token and only downloads. The jobs that install and run the
 # packages get the files from it, with a token that reads.
@@ -35,7 +45,7 @@ on:
         required: true
     outputs:
       assets:
-        description: The SHA-256 of the list of files that was tested (scripts/release-acceptance/fetch.py)
+        description: The release's files and their digests when they were tested, for publish-tested-release
         value: ${{ jobs.files.outputs.assets }}
   workflow_dispatch:
     inputs:

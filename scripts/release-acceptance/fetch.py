@@ -7,11 +7,8 @@ DIR becomes a directory of releases, as `update --source` takes one, and what th
 acceptance scripts read with --releases. Needs a gh signed in with write access
 to the repository: GitHub shows a draft to nobody else.
 
-As the output `assets` it gives GitHub Actions the SHA-256 of what this prints:
-
-    gh release view TAG --json assets --jq '[.assets[] | .name + " " + .digest] | sort | .[]'
-
-The workflow that publishes compares it, so what goes out is what was tested.
+As the output `assets` it gives GitHub Actions the release's files, each with its
+digest. The action publish-tested-release publishes only that list.
 """
 
 from __future__ import annotations
@@ -19,13 +16,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 from common import download, last_two_releases
 
-# The installers a gate runs, with everything the products check them by.
+# The installers a gate runs, with everything the products check them by. It does
+# not install the release's other files: the packages for arm64 on Linux and
+# Windows, the .tar.gz archives and the SBOMs. Those are only listed.
 PATTERNS = ["*_amd64.deb*", "*_all.deb*", "*.x86_64.rpm*", "*.noarch.rpm*", "*-darwin-arm64.pkg*", "*-windows-amd64.msi*",
             "*-windows-amd64.zip*",  # what an updater without .msi support installs
             "checksums.txt*", "*-slsa-provenance*"]
@@ -33,8 +33,11 @@ PATTERNS = ["*_amd64.deb*", "*_all.deb*", "*.x86_64.rpm*", "*.noarch.rpm*", "*-d
 
 def assets(repo: str, tag: str) -> str:
     """The release's files with their digests, one a line."""
-    return subprocess.run(["gh", "release", "view", tag, "-R", f"MustardSeedNetworks/{repo}", "--json", "assets",
-                           "--jq", '[.assets[] | .name + " " + .digest] | sort | .[]'], check=True, capture_output=True, text=True).stdout
+    listed = subprocess.run(["gh", "release", "view", tag, "-R", f"MustardSeedNetworks/{repo}", "--json", "assets",
+                             "--jq", '[.assets[] | "\\(.name) \\(.digest)"] | sort | .[]'], check=True, capture_output=True, text=True).stdout.strip()
+    if not listed or not all(re.fullmatch(r"\S+ sha256:[0-9a-f]{64}", line) for line in listed.splitlines()):
+        raise SystemExit(f"::error::{repo} {tag} has no files, or one without a digest:\n{listed}")
+    return listed
 
 
 def main() -> int:
@@ -54,9 +57,10 @@ def main() -> int:
     if changed:
         print("::error::not the files GitHub lists for the release:", *sorted(changed))
         return 1
-    if output := os.environ.get("GITHUB_OUTPUT"):
-        with open(output, "a", encoding="utf-8") as out:
-            print(f"assets={hashlib.sha256(tested.encode()).hexdigest()}", file=out)
+    print("not installed by the gate:", *sorted(digests.keys() - {path.name for path in (args.into / new).iterdir()}), sep="\n  ")
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            print("assets<<END-OF-ASSETS", tested, "END-OF-ASSETS", sep="\n", file=out)
     (args.into / "latest").write_text(new + "\n", encoding="utf-8")
     return 0
 

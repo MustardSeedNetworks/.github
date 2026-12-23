@@ -8,8 +8,10 @@ import secrets
 import shutil
 import subprocess
 import threading
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 BROWSER_FILES = ("browser.ts", "package.json", "package-lock.json")
@@ -17,30 +19,74 @@ CODE = re.compile(r"(code=)[A-Za-z0-9-]+")
 # A product reuses the list of its siblings this long (roots fleet.SiblingsTTL).
 SIBLINGS_TTL = 31
 SETUP_LINK = r"https://localhost:{port}/setup#code=[A-Za-z0-9-]+"
+DRY_RUN = "0.0.0-dryrun-"
+
+
+class Known(NamedTuple):
+    """A fault of a published release that an update from it runs into, and that no later release can repair."""
+
+    product: str
+    old: str  # the entry counts only while this is the release updated from
+    systems: tuple[str, ...]
+    check: str  # its text after the product's name, with {old} and {new}
+    says: str  # what the failure must say, so that another failure of the same check counts
+    issue: str
+    reason: str
+
+
+KNOWN = (
+    Known("stem", "v0.54.0", ("Windows",), "{old} updates itself to {new} from Settings", "0.54.0 runs",
+          "MustardSeedNetworks/stem#2630", "its Install button starts nothing on Windows"),
+    Known("stem", "v0.54.0", ("ubuntu", "fedora"), "an update that was cut off is rolled back to {old}",
+          "there is no update to roll back",
+          "MustardSeedNetworks/roots#715", "its updater leaves no mark of what it was doing"),
+)
+
+
+def plain(tag: str) -> str:
+    return tag.removeprefix("v")
+
+
+def is_version(running: str, tag: str) -> bool:
+    """Whether a program that reports running is the release tag. A dry run shortens its commit to 7 or 8 characters."""
+    running, wanted = plain(running), plain(tag)
+    return running == wanted or (wanted.startswith(DRY_RUN) and running.startswith(wanted))
 
 
 class Report:
     """The checks made on one system. Nothing it prints holds a setup code."""
 
-    def __init__(self, system: str, others: set[str] | None = None):
-        """others: products installed beside the ones under test, whose own faults don't count."""
+    def __init__(self, system: str, versions: dict[str, tuple[str, str]], others: set[str] | None = None):
+        """versions: the release each product is updated from, and the one under test.
+
+        others: products installed beside the ones under test, whose own faults
+        don't count. The release gate installs one product, and has none.
+        """
         self.system = system
+        self.versions = versions
         self.others = others or set()
         self.passed = 0
-        # What failed, and what failed through another product or the previous release.
+        self.ran: Counter[str] = Counter()
+        # What failed, and what is only listed: a fault of another product, or a known one of the previous release.
         self.failed: list[str] = []
         self.elsewhere: list[str] = []
         # One throwaway password for every product; it is never printed.
         self.password = f"{secrets.token_urlsafe(18)}-Aa1"
 
-    def check(self, ok: bool, what: str, detail: str = "", *, previous: bool = False) -> bool:
-        """what starts with the name of the product it is about, if it is about one.
+    def known(self, what: str, detail: str) -> Known | None:
+        product, _, check = what.partition(": ")
+        old, new = self.versions.get(product, ("", ""))
+        return next((k for k in KNOWN if (k.product, plain(k.old)) == (product, plain(old)) and self.system in k.systems and
+                     k.check.format(old=plain(old), new=plain(new)) == check and k.says in detail), None)
 
-        previous: only the previous release's program did the work, so a fault
-        here is one the release under test cannot repair.
-        """
-        elsewhere = previous or what.partition(":")[0] in self.others
+    def check(self, ok: bool, what: str, detail: str = "") -> bool:
+        """what starts with the name of the product it is about, if it is about one."""
+        self.ran[what] += 1
         detail = CODE.sub(r"\1REDACTED", detail.strip())
+        known = None if ok else self.known(what, detail)
+        if known:
+            detail = f"{known.issue}: {known.reason}\n{detail}"
+        elsewhere = known or what.partition(":")[0] in self.others
         if ok:
             self.passed += 1
         else:
@@ -64,23 +110,33 @@ class Report:
                     self.check(ok, f"{owner}: the app switcher of {viewer} lists {name}")
             self.check(listed <= lists.keys(), f"{viewer}: its app switcher lists nothing else", ", ".join(sorted(listed - lists.keys())))
 
-    def compare(self, before: set[str], after: set[str], when: str, *, previous: bool = False) -> None:
+    def compare(self, before: set[str], after: set[str], when: str) -> None:
         diff = [f"left behind: {x}" for x in sorted(after - before)] + [f"missing: {x}" for x in sorted(before - after)]
-        self.check(not diff, f"{when}, the system is as it was before the install", "\n      ".join(diff[:30]), previous=previous)
+        self.check(not diff, f"{when}, the system is as it was before the install", "\n      ".join(diff[:30]))
 
-    def finish(self) -> int:
-        print(f"\n{self.system}: {self.passed} passed, {len(self.failed)} failed")
+    def finish(self, required: Iterable[str]) -> int:
+        """The number of faults. A required check that did not run is one, however often others ran."""
+        missing = [f"did not run: {what}" for what in (Counter(required) - self.ran).elements() if what.partition(":")[0] not in self.others]
+        for what in missing or ([] if self.ran else ["did not run: any check"]):
+            print(f"FAIL  {self.system}: {what}")
+            self.failed.append(what)
+        print(f"\n{self.system}: {self.passed} passed, {len(self.failed)} failed, {len(self.elsewhere)} listed only")
         if self.elsewhere:
-            print("Not a fault of the release under test:", *self.elsewhere, sep="\n  ")
+            print("Listed only, not a fault of the release under test:", *self.elsewhere, sep="\n  ")
         print(flush=True)
         return len(self.failed)
 
 
 class Crasher:
-    """Kills a product's service whenever its program is not the one installed now, as if the new release crashed."""
+    """Keeps a new release from running: calls stop whenever the program is not the one installed now.
 
-    def __init__(self, program: Path, kill: Callable[[], None]):
-        self.program, self.kill = program, kill
+    It tells the two by their size, since reading the file could disturb the
+    installer. If the sizes are equal it does nothing, and the check that the
+    new release was started and stopped fails.
+    """
+
+    def __init__(self, program: Path, stop: Callable[[], None]):
+        self.program, self.stop = program, stop
         self.size = program.stat().st_size
         self.over = threading.Event()
         self.thread = threading.Thread(target=self.watch, daemon=True)
@@ -92,7 +148,7 @@ class Crasher:
             except OSError:  # it is being replaced
                 continue
             if replaced:
-                self.kill()
+                self.stop()
 
     def __enter__(self) -> None:
         self.thread.start()
@@ -117,6 +173,14 @@ def last_two_releases(repo: str, chosen: str | None) -> tuple[str, str]:
     published = run.stdout.split()
     new = chosen or published[0]
     return next(tag for tag in published if tag != new), new
+
+
+def version_in(package: Path) -> str:
+    """The version in a package's file name, such as stem-0.55.0-darwin-arm64.pkg."""
+    found = re.search(r"-(\d+\.\d+\.\d+(?:-dryrun-[0-9a-f]+)?)-(?:darwin|windows)-", package.name)
+    if not found:
+        raise ValueError(f"no version in {package.name}")
+    return found.group(1)
 
 
 def releases_in(folder: Path) -> tuple[str, str]:

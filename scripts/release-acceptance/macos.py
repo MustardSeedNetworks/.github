@@ -32,10 +32,12 @@ from common import (
     Report,
     browser_result,
     fetched_packages,
+    is_version,
     last_two_releases,
     packages_under_test,
     pairs,
     prepare_browser,
+    version_in,
 )
 
 
@@ -80,7 +82,7 @@ pgrep -lf '/(seed|stem|niac|trellisd)( |$)' | sed 's/^[0-9]* /running /'
 
 class Acceptance(Report):
     def __init__(self, packages: dict[str, tuple[Path, Path]], browser: Path, others: set[str] | None = None):
-        super().__init__("macOS", others)
+        super().__init__("macOS", {name: (version_in(old), version_in(new)) for name, (old, new) in packages.items()}, others)
         self.packages = packages
         self.browser_dir = browser
         self.usernames: dict[str, str] = {}
@@ -204,10 +206,11 @@ class Acceptance(Report):
             old, new = self.packages[product.name]
             before = self.snapshot()
             self.install(product, old, "previous release")
-            was = self.version(product)
             self.set_up(product)
             self.install(product, new, "new release over it")
-            self.check(self.version(product) != was, f"{product.name}: the upgrade from {was} runs {self.version(product)}")
+            was, wanted = self.versions[product.name]
+            now = self.version(product)
+            self.check(is_version(now, wanted), f"{product.name}: the upgrade from {was} runs {wanted}", f"{now or 'nothing'} runs")
             self.sign_in(product, "after the upgrade")
             self.trusted(product)
             self.uninstall(product, purge=True)
@@ -217,11 +220,13 @@ class Acceptance(Report):
         """The previous release installs the new one with its own updater."""
         before = self.snapshot()
         self.install(product, self.packages[product.name][0], "previous release")
-        was = self.version(product)
+        was, wanted = self.versions[product.name]
         self.set_up(product)
         run = self.sh(f"sudo '{product.binary}' update --source '{releases}' 2>&1", timeout=1200)
-        self.check(run.returncode == 0 and self.wait_up(product) and self.version(product) not in ("", was),
-                   f"{product.name}: {was} updates itself to {self.version(product)}", run.stdout[-1500:])
+        self.wait_up(product)
+        now = self.version(product)
+        self.check(run.returncode == 0 and is_version(now, wanted), f"{product.name}: {was} updates itself to {wanted}",
+                   f"{now or 'nothing'} runs\n{run.stdout[-1500:]}")
         self.sign_in(product, "after it updated itself")
         self.uninstall(product, purge=True)
         self.compare(before, self.snapshot(), f"{product.name}: after an update and an uninstall")
@@ -229,17 +234,30 @@ class Acceptance(Report):
     def undo(self, product: Product, releases: Path) -> None:
         """The previous release undoes an update that does not start. If it cannot, it leaves the Mac broken, so this comes last."""
         self.install(product, self.packages[product.name][0], "previous release")
-        was = self.version(product)
+        was, wanted = self.versions[product.name]
         self.set_up(product)
-        # The updater and the version it asks for are the same program as the service.
-        kill = (f"ps -axo pid=,command= | grep -F ' {product.binary}' | grep -vE ' (update|version)|sudo|grep' | "
-                "awk '{print $1}' | xargs sudo kill -9 2>/dev/null")
-        with Crasher(Path(product.binary), lambda: self.sh(kill)):
-            run = self.sh(f"sudo '{product.binary}' update --source '{releases}' 2>&1", timeout=1200)
-        undone = run.returncode != 0 and self.wait_up(product) and self.version(product) == was
-        self.check(undone, f"{product.name}: an update that does not start is undone, and {was} runs again", run.stdout[-1500:], previous=True)
-        if undone:
-            self.sign_in(product, "after an update that was undone")
+        # In place of the new program goes a script that ends at once when launchd starts it, and says so in a file.
+        # Killing the service is not enough: the updater can catch it answering between two starts.
+        # The package's own scripts and the updater still get the program itself.
+        refused = Path("/tmp/refused")
+        stand_in = f"""#!/bin/sh
+[ "$PPID" = 1 ] || exec /tmp/new-release "$@"
+echo refused >> {refused}
+exit 1
+"""
+        Path("/tmp/stand-in").write_text(stand_in, encoding="utf-8")
+        program = product.binary
+        swap = (f"head -c 9 '{program}' | grep -q '#!/bin/sh' || {{ sudo cp -f '{program}' /tmp/new-release && "
+                f"sudo install -m 755 -o root -g wheel /tmp/stand-in '{program}.stand-in' && sudo mv -f '{program}.stand-in' '{program}' && "
+                f"sudo pkill -9 -P 1 -f '^{program}( |$)'; }}")
+        with Crasher(Path(program), lambda: self.sh(swap)):
+            run = self.sh(f"sudo '{program}' update --source '{releases}' 2>&1", timeout=1200)
+        self.wait_up(product)
+        now, tries = self.version(product), len(refused.read_text().split()) if refused.exists() else 0
+        self.check(tries > 0, f"{product.name}: the update gets as far as starting {wanted}", f"launchd never tried to\n{run.stdout[-1500:]}")
+        self.check(run.returncode != 0 and is_version(now, was), f"{product.name}: an update that does not start is undone, and {was} runs again",
+                   f"the update exited {run.returncode}, {now or 'nothing'} runs, launchd started {wanted} {tries} times\n{run.stdout[-1500:]}")
+        self.sign_in(product, "after an update that was undone")
 
     def clean_install(self, products: list[Product]) -> None:
         before = self.snapshot()
@@ -274,6 +292,34 @@ class Acceptance(Report):
         self.compare(before, self.snapshot(), "After removing everything")
 
 
+def required(products: list[Product], versions: dict[str, tuple[str, str]], gate: bool) -> list[str]:
+    """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
+    names = ["the runner trusts a certificate of its own", "After removing everything, the system is as it was before the install"]
+    for product in products:
+        old, new = versions[product.name]
+        purge = "uninstall --purge" if product.service else "uninstall"
+        set_up = ["a default install offers one first-run link", "setup finishes in the browser from that link"]
+        previous = ["install the previous release", "the previous release answers", *set_up]
+        checks = [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {old} runs {new}",
+                  "sign-in works after the upgrade", "the installed certificate gives no warning", purge,
+                  "after an upgrade and an uninstall, the system is as it was before the install",
+                  "install the new release", "the new release answers", *set_up, "the installed certificate gives no warning",
+                  "the Applications entry opens its page", "opening it again reuses the running copy", "the Applications entry has its icon",
+                  "it is back after a restart", "sign-in works after a restart", "uninstall", "its Applications entry and service are gone",
+                  "an uninstall keeps its data"]
+        if product.service:
+            checks.append(purge)
+        if len(products) > 1 and product != products[-1]:
+            checks.append("the app switcher opens")
+        if gate and product.service:
+            checks += [*previous, f"{old} updates itself to {new}", "sign-in works after it updated itself", purge,
+                       "after an update and an uninstall, the system is as it was before the install",
+                       *previous, f"the update gets as far as starting {new}",
+                       f"an update that does not start is undone, and {old} runs again", "sign-in works after an update that was undone"]
+        names += [f"{product.name}: {check}" for check in checks]
+    return names
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--product", action="append", choices=[p.name for p in PRODUCTS], help="only this product; repeat for more")
@@ -302,7 +348,7 @@ def main() -> int:
     run.clean_install(products)
     if args.releases and products[0].service:
         run.undo(products[0], args.releases)
-    return 1 if run.finish() else 0
+    return 1 if run.finish(required(products, run.versions, bool(args.releases))) else 0
 
 
 if __name__ == "__main__":

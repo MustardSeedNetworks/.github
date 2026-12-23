@@ -91,6 +91,11 @@ jobs:
       - name: Release page self-test
         run: python3 scripts/test-release-page.py
 
+      # The gate decides what is published: a fault it only lists needs a reason
+      # that still holds, and a check that did not run is a failure.
+      - name: Release gate self-test
+        run: python3 scripts/test-release-gate.py
+
       # Every product release signs through this; a stub cosign fails once,
       # then always.
       - name: Cosign retry self-test
