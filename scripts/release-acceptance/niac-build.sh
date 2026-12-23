@@ -56,8 +56,9 @@ func main() {
 }
 G
 VERSION=github.com/MustardSeedNetworks/niac-go/internal/version.Version
+# The updater does not count a build without its UI's hash as up; a release has one.
 go build -o "$TMP/history.exe" ./cmd/history
-go build -trimpath -ldflags "-X $VERSION=0.161.0" -o "$TMP/old/niac.exe" ./cmd/niac
+go build -trimpath -ldflags "-X $VERSION=0.161.0 -X ${VERSION%Version}UIBuildHash=proof" -o "$TMP/old/niac.exe" ./cmd/niac
 cd ../new
 # The new release verifies packages too, when it finishes what the old one began.
 go mod edit -replace "$ROOTS=$(cygpath -m "$TMP/roots-new")"
@@ -83,9 +84,9 @@ if [ "${PART:-}" = gives_up ]; then
   sed -i 's/^const undoPatience = 10 \* time.Minute$/const undoPatience = time.Minute/' cmd/niac/cmd_service_windows.go
   grep -q '^const undoPatience = time.Minute$' cmd/niac/cmd_service_windows.go
 fi
-go build -trimpath -ldflags "-X $VERSION=0.162.0" -o "$TMP/new/niac.exe" ./cmd/niac
+go build -trimpath -ldflags "-X $VERSION=0.162.0 -X ${VERSION%Version}UIBuildHash=proof" -o "$TMP/new/niac.exe" ./cmd/niac
 
-go build -trimpath -ldflags "-X $VERSION=0.163.0" -o "$TMP/next/niac.exe" ./cmd/niac
+go build -trimpath -ldflags "-X $VERSION=0.163.0 -X ${VERSION%Version}UIBuildHash=proof" -o "$TMP/next/niac.exe" ./cmd/niac
 for one in old:0.161.0 new:0.162.0 next:0.163.0; do
   mkdir -p "$TMP/built/${one#*:}" && cp "$TMP/${one%%:*}/niac.exe" "$TMP/built/${one#*:}/niac.exe"
 done
