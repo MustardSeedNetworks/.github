@@ -178,7 +178,10 @@ foreach ($try in 1..60) {{
 
     def restart(self, product: Product) -> None:
         old = self.pid(product)
-        stopped = self.ps(f"Stop-Service {product.service} -ErrorAction Stop; (Get-Service {product.service}).Status")
+        begun = time.monotonic()
+        # PowerShell warns on its output about a stop that takes more than two seconds.
+        stopped = self.ps(f"Stop-Service {product.service} -ErrorAction Stop -WarningAction SilentlyContinue; (Get-Service {product.service}).Status")
+        print(f"      {product.name} took {time.monotonic() - begun:.0f} seconds to stop", flush=True)
         self.check(stopped.stdout.strip() == "Stopped", f"{product.name}: the service stops", stopped.stdout + stopped.stderr)
         code = self.ps(f"(Get-CimInstance Win32_Service -Filter \"Name='{product.service}'\").ExitCode").stdout.strip()
         self.check(code == "0", f"{product.name}: it stops cleanly", f"exit code {code}")

@@ -29,6 +29,7 @@ const NEXT_STEP = [
   'setup-secure-skip',
   'setup-readiness-continue',
   'setup-snmp-skip',
+  'setup-integrations-skip',
   'setup-eox-save',
   'setup-role-finish',
 ];
