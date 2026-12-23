@@ -73,7 +73,7 @@ DISTROS = {
 FROM docker.io/library/ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y systemd systemd-sysv dbus curl ca-certificates \\
-    xdg-utils libglib2.0-bin desktop-file-utils libcap2-bin python3 iproute2 procps
+    xdg-utils libglib2.0-bin desktop-file-utils libcap2-bin python3 iproute2 procps sudo
 """,
         "mounts": [],
         "install": "apt-get update -qq && apt-get install -y",
@@ -86,7 +86,7 @@ RUN apt-get update && apt-get install -y systemd systemd-sysv dbus curl ca-certi
         "containerfile": """
 FROM registry.fedoraproject.org/fedora:44
 RUN dnf install -y systemd dbus-daemon curl ca-certificates xdg-utils glib2 \\
-    desktop-file-utils libcap python3 iproute procps-ng util-linux-script
+    desktop-file-utils libcap python3 iproute procps-ng util-linux-script sudo
 """,
         # A volume is on the disk's own file system. The other distribution's data is on the container's overlay.
         "mounts": ["-v", "/var/lib"],
@@ -249,6 +249,20 @@ class Acceptance(Report):
         got = self.browser(mode="signin", username=self.usernames[product.name], origin=f"https://localhost:{product.port}")
         self.check(bool(got["ok"]), f"{product.name}: sign-in works {when}", json.dumps(got))
 
+    def backup(self, product: Product) -> None:
+        """NIAC's backup is of the service's library, never of the one in root's home (niac-go#3790)."""
+        made = self.browser(mode="scenario", username=self.usernames[product.name], origin=f"https://localhost:{product.port}")
+        names = made.get("detail")
+        if not self.check(bool(made["ok"]) and isinstance(names, list) and len(names) == 1,
+                          f"{product.name}: a scenario is saved in the browser", json.dumps(made)):
+            return
+        run = self.sh("sudo niac backup /tmp/root.tar.gz 2>&1")
+        self.check(run.returncode != 0 and "sudo -H -u niac niac" in run.stdout and self.sh("[ ! -e /tmp/root.tar.gz ]").returncode == 0,
+                   f"{product.name}: a backup as root is refused and names the command to run", run.stdout)
+        run = self.sh("sudo -H -u niac niac backup /tmp/niac.tar.gz 2>&1 && tar -tzf /tmp/niac.tar.gz")
+        self.check(run.returncode == 0 and str(names[0]) in run.stdout,
+                   f"{product.name}: a backup as the service's account holds that scenario", f"{names[0]} is not in:\n{run.stdout[-800:]}")
+
     def snapshot(self) -> set[str]:
         return set(self.sh(SNAPSHOT).stdout.splitlines())
 
@@ -313,6 +327,8 @@ class Acceptance(Report):
         for product in self.products:
             self.check(self.wait_up(product), f"{product.name}: it is back after a reboot")
             self.sign_in(product, "after a reboot")
+            if product.name == "niac":
+                self.backup(product)
 
         marks = {product.name: self.mark(product) for product in self.products}
         kept = self.products

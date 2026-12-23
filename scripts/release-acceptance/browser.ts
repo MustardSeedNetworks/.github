@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { chromium, firefox, type Page } from 'playwright';
 
 interface Request {
-  mode: 'setup' | 'signin' | 'switcher' | 'trust' | 'update';
+  mode: 'setup' | 'signin' | 'switcher' | 'trust' | 'update' | 'scenario';
   /** For 'trust': the browser that gets the downloaded certificate. */
   engine?: 'chromium' | 'firefox';
   origin: string;
@@ -78,6 +78,22 @@ async function signIn(page: Page, request: Request): Promise<void> {
   const refused = page.getByTestId('login-error');
   await page.getByTestId('page-header-title').or(refused).first().waitFor({ timeout: STEP_TIMEOUT });
   if (await refused.isVisible()) throw new Error(`sign-in was refused: ${await refused.innerText()}`);
+}
+
+/** NIAC: saves an empty scenario with the wizard; returns its name. */
+async function saveScenario(page: Page, request: Request): Promise<string[]> {
+  await page.goto(new URL('/new-simulation', request.origin).href);
+  await page.getByTestId('wizard-interface-select').selectOption({ index: 1 });
+  await page.getByTestId('wizard-start-empty').click();
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/v1/library/drafts') && response.request().method() === 'POST',
+    { timeout: STEP_TIMEOUT },
+  );
+  await page.getByTestId('wizard-next-button').click();
+  const response = await saved;
+  if (!response.ok()) throw new Error(`the scenario was not saved: ${await response.text()}`);
+  return [((await response.json()) as { name: string }).name];
 }
 
 /** Presses Install in Settings, and confirms with the password. */
@@ -170,6 +186,7 @@ async function main(): Promise<void> {
     } else {
       await signIn(page, request);
       if (request.mode === 'switcher') detail = await readSwitcher(page);
+      if (request.mode === 'scenario') detail = await saveScenario(page, request);
       if (request.mode === 'update') await installUpdate(page, request);
     }
     process.stdout.write(`${JSON.stringify({ ok: true, username, detail })}\n`);
