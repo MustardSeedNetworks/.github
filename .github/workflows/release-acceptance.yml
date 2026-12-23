@@ -26,6 +26,11 @@ jobs:
       - name: Fetch the last two releases
         shell: bash
         run: python scripts/release-acceptance/fetch.py --repo ${{ matrix.product == 'niac' && 'niac-go' || matrix.product }} --into releases
-      - name: Check
-        shell: ${{ matrix.shell }}
+      - name: Check from pwsh
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        run: python scripts/release-acceptance/win_selfupdate.py --product ${{ matrix.product }} --releases releases --case ${{ matrix.case }}
+      - name: Check from bash
+        if: matrix.shell == 'bash'
+        shell: bash
         run: python scripts/release-acceptance/win_selfupdate.py --product ${{ matrix.product }} --releases releases --case ${{ matrix.case }}
