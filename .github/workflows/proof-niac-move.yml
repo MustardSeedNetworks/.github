@@ -1,0 +1,102 @@
+name: Proof, NIAC data move on Windows
+on:
+  push:
+    branches: [proof/niac-windows-move]
+permissions:
+  contents: read
+jobs:
+  move:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/niac-go
+          ref: v0.161.0
+          path: old
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/niac-go
+          ref: fix/windows-data-dir
+          path: new
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: new/go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.14.0"
+          package-manager-cache: false
+      - name: Build both
+        shell: bash
+        run: bash scripts/release-acceptance/niac-build.sh
+      - name: Build the old MSI
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: NiAC
+          upgrade-code: EFE13CD1-D0A3-4C3F-8472-45E4B792E7BE
+          binary-name: niac.exe
+          install-dir-name: NiAC
+          data-dir-name: NiAC
+          service-name: NiACSimulator
+          service-display-name: NiAC Network Simulator Service
+          service-description: Network device simulation service by Mustard Seed Networks
+          port: '8445'
+          npcap: 'true'
+          update-task-name: NiAC Update
+          update-task-args: update --scheduled
+          boot-task-name: NiAC Update after start
+          boot-task-args: update --settle
+          shortcut-args: open
+          icon: new/deploy/windows/niac.ico
+          version: 0.161.0
+          binary: ${{ runner.temp }}/old/niac.exe
+          output: ${{ runner.temp }}/old.msi
+      - name: Build the new MSI
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: NiAC
+          upgrade-code: EFE13CD1-D0A3-4C3F-8472-45E4B792E7BE
+          binary-name: niac.exe
+          install-dir-name: NiAC
+          data-dir-name: NiAC
+          service-name: NiACSimulator
+          service-display-name: NiAC Network Simulator Service
+          service-description: Network device simulation service by Mustard Seed Networks
+          port: '8445'
+          npcap: 'true'
+          update-task-name: NiAC Update
+          update-task-args: update --scheduled
+          boot-task-name: NiAC Update after start
+          boot-task-args: update --settle
+          shortcut-args: open
+          icon: new/deploy/windows/niac.ico
+          purge-profile-dirs: |
+            .niac
+            AppData\Roaming\niac
+          version: 0.162.0
+          binary: ${{ runner.temp }}/new/niac.exe
+          output: ${{ runner.temp }}/new.msi
+      - name: Update, undo, and install by hand
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/release-acceptance/niac-move.py
+      - name: The administrator commands' check, with an earlier release's files
+        if: always()
+        shell: pwsh
+        run: new/scripts/windows-admin-files-check.ps1 -Msi "$env:RUNNER_TEMP\new.msi"
+      - name: The new tests on Windows
+        if: always()
+        shell: bash
+        working-directory: new
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go test -count=1 ./internal/profilecopy ./internal/libraryroot
+          go test -count=1 ./cmd/niac -run '^(TestPrepareServiceDirs.*|TestTheWindowsService.*|TestResolve.*DataDir|TestResolveServiceDirs.*)$'

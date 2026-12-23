@@ -1,0 +1,59 @@
+#!/bin/bash
+# Two test builds of NIAC for Windows: old/ (v0.161.0) and new/ (the fix). The
+# old one's updater takes the unsigned packages; that change is made here only.
+set -euo pipefail
+ROOTS=github.com/MustardSeedNetworks/roots
+TMP=$(cygpath -u "$RUNNER_TEMP")
+export CGO_ENABLED=0
+npm ci --prefix new/ui && npm run build --prefix new/ui
+npm ci --prefix old/ui && npm run build --prefix old/ui
+cd old
+go mod download "$ROOTS"
+cp -R "$(cygpath -u "$(go list -m -f '{{.Dir}}' "$ROOTS")")" "$TMP/roots"
+chmod -R u+w "$TMP/roots"
+python - "$(cygpath -w "$TMP/roots/pkg/release/verify.go")" <<'P'
+import sys
+source = open(sys.argv[1], encoding="utf-8").read()
+head = "func (v *Verifier) verifyDigest(tag, dir, asset string, digest []byte) error {\n"
+assert source.count(head) == 1
+open(sys.argv[1], "w", encoding="utf-8", newline="\n").write(source.replace(head, head + "\tif len(digest) > 0 {\n\t\treturn nil\n\t}\n"))
+P
+go mod edit -replace "$ROOTS=$(cygpath -m "$TMP/roots")"
+mkdir -p cmd/history
+cat >cmd/history/main.go <<'G'
+// history adds a run to a run history, or lists the names in one.
+package main
+
+import (
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/MustardSeedNetworks/niac-go/internal/storage"
+)
+
+func main() {
+	s, err := storage.Open(os.Args[1])
+	if err == nil && len(os.Args) > 2 {
+		err = s.AddRun(storage.RunRecord{StartedAt: time.Now(), ConfigName: os.Args[2]})
+	}
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	runs, err := s.ListRuns(100)
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	for _, run := range runs {
+		fmt.Println(run.ConfigName)
+	}
+	_ = s.Close()
+}
+G
+VERSION=github.com/MustardSeedNetworks/niac-go/internal/version.Version
+go build -o "$TMP/history.exe" ./cmd/history
+go build -trimpath -ldflags "-X $VERSION=0.161.0" -o "$TMP/old/niac.exe" ./cmd/niac
+cd ../new
+go build -trimpath -ldflags "-X $VERSION=0.162.0" -o "$TMP/new/niac.exe" ./cmd/niac
