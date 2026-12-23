@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Self-test for the release gate's judgement: what it blocks, what it only
+lists, and that a check that did not run is a failure. No product is installed."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts" / "release-acceptance"))
+
+import linux
+import macos
+import windows
+from common import Crasher, Report, is_version, names_version, version_in
+
+SETTINGS = "stem: 0.54.0 updates itself to 0.55.0 from Settings"
+
+
+def report(old: str = "v0.54.0", system: str = "Windows", others: set[str] | None = None) -> Report:
+    return Report(system, {"stem": (old, "v0.55.0")}, others)
+
+
+def result(run: Report, required: list[str]) -> tuple[int, str]:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        failed = run.finish(required)
+    return failed, out.getvalue()
+
+
+class Judgement(unittest.TestCase):
+    def setUp(self) -> None:
+        silent = contextlib.redirect_stdout(io.StringIO())
+        silent.__enter__()
+        self.addCleanup(silent.__exit__, None, None, None)
+
+    def test_known_fault_is_listed_with_its_issue(self) -> None:
+        run = report()
+        run.check(True, "stem: install the previous release")
+        run.check(False, SETTINGS, "0.54.0 runs")
+        failed, out = result(run, [SETTINGS])
+        self.assertEqual(failed, 0)
+        self.assertIn("1 listed only", out)
+
+    def test_known_fault_expires_with_the_old_release(self) -> None:
+        run = report(old="v0.54.1")
+        run.check(False, SETTINGS.replace("0.54.0", "0.54.1"), "0.54.1 runs")
+        self.assertEqual(result(run, [])[0], 1)
+
+    def test_another_failure_of_a_known_check_counts(self) -> None:
+        # The service's log and the updater's output follow the first line, and can say anything.
+        for system, detail in (("Windows", "nothing runs"), ("Windows", "nothing runs\n0.54.0 runs"), ("Windows", "10.54.0 runs"), ("macOS", "0.54.0 runs")):
+            run = report(system=system)
+            run.check(False, SETTINGS, detail)
+            self.assertEqual(result(run, [])[0], 1, (system, detail))
+
+    def test_a_cut_off_update_is_excused_only_without_a_mark(self) -> None:
+        said = "level=INFO msg=due\nstem update: there is no update to roll back"
+        for first, failed in (("0.55.0 runs, update marks before the power cut: none", 0),
+                              ("0.55.0 runs, update marks before the power cut: /var/lib/.stem-update-A/attempt.json", 1), ("0.55.0 runs", 1)):
+            run = report(system="ubuntu")
+            run.check(False, "stem: an update that was cut off is rolled back to 0.54.0", f"{first}\n{said}")
+            self.assertEqual(result(run, [])[0], failed, first)
+
+    def test_a_required_check_that_did_not_run_fails(self) -> None:
+        run = report()
+        run.check(True, "stem: sign-in works after a restart")
+        self.assertEqual(result(run, ["stem: sign-in works after a restart"])[0], 0)
+        run = report()
+        run.check(True, "stem: sign-in works after a restart")
+        self.assertEqual(result(run, ["stem: sign-in works after a restart"] * 2)[0], 1)
+
+    def test_no_check_at_all_fails(self) -> None:
+        self.assertEqual(result(report(), [])[0], 1)
+
+    def test_another_product_is_listed(self) -> None:
+        run = report(others={"seed"})
+        run.check(True, "stem: uninstall")
+        run.check(False, "seed: uninstall")
+        self.assertEqual(result(run, ["seed: an uninstall keeps its data"])[0], 0)
+
+    def test_versions_are_compared_whole(self) -> None:
+        self.assertTrue(is_version("0.76.1", "v0.76.1"))
+        for running in ("0.76.10", "10.76.1", "", "0.76"):
+            self.assertFalse(is_version(running, "v0.76.1"), running)
+        self.assertTrue(is_version("0.0.0-dryrun-699c1026", "0.0.0-dryrun-699c102"))
+        self.assertTrue(names_version("The Stem v0.76.1 (abc123)", "0.76.1"))
+        self.assertFalse(names_version("The Stem v0.76.10 (abc123)", "0.76.1"))
+        self.assertEqual(version_in(Path("stem-0.55.0-darwin-arm64.pkg")), "0.55.0")
+        self.assertEqual(version_in(Path("niac-0.0.0-dryrun-699c102-windows-amd64.msi")), "0.0.0-dryrun-699c102")
+
+    def test_the_new_release_is_stopped_and_the_old_one_is_not(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            program, stopped = Path(work) / "program", []
+            program.write_text("old")
+            with Crasher(program, lambda: stopped.append(1)):
+                time.sleep(0.5)
+                self.assertEqual(stopped, [])
+                program.write_text("the new one")
+                time.sleep(0.5)
+            self.assertTrue(stopped)
+
+    def test_every_gate_requires_the_update_checks(self) -> None:
+        tags, versions = {"stem": ("v0.54.0", "v0.55.0")}, {"stem": ("0.54.0", "0.55.0")}
+        stem = {module: [p for p in module.PRODUCTS if p.name == "stem"] for module in (linux, macos, windows)}
+        for names in (linux.required("ubuntu", stem[linux], tags, True), linux.required("fedora", stem[linux], tags, True),
+                      macos.required(stem[macos], versions, True), windows.required(stem[windows], versions, set(), True)):
+            self.assertIn("stem: the update gets as far as starting 0.55.0", names)
+            self.assertIn("stem: sign-in works after an update that was undone", names)
+
+
+GH = """#!/bin/bash
+# As gh: `release view` runs its filter on the release's files, `release edit` publishes. Anything else is refused.
+case "$*" in
+  "release view v1 --repo o/r --json assets --jq "*) [ -e "$STUB/down" ] && exit 1; jq -r "${@: -1}" "$STUB/release.json" ;;
+  "release edit v1 --repo o/r --draft=false") touch "$STUB/published" ;;
+  *) echo "gh $*: not expected" >&2; exit 2 ;;
+esac
+"""
+STEM, NOTES = {"name": "stem.deb", "digest": "sha256:aa"}, {"name": "notes.txt", "digest": "sha256:bb"}
+TESTED = "notes.txt sha256:bb\nstem.deb sha256:aa"
+
+
+class Publish(unittest.TestCase):
+    """publish-tested-release's script, with a gh that accepts only the two commands it should give."""
+
+    def publish(self, tested: str, *files: dict[str, str], down: bool = False) -> bool:
+        with tempfile.TemporaryDirectory() as work:
+            stub = Path(work)
+            (stub / "gh").write_text(GH)
+            (stub / "gh").chmod(0o755)
+            (stub / "release.json").write_text(json.dumps({"assets": files}))
+            if down:
+                (stub / "down").touch()
+            env = {**os.environ, "PATH": f"{work}:{os.environ['PATH']}", "STUB": work, "TAG": "v1", "GITHUB_REPOSITORY": "o/r", "TESTED": tested}
+            run = subprocess.run([str(ROOT / ".github/actions/publish-tested-release/publish.sh")], env=env, capture_output=True, text=True, check=False)
+            published = (stub / "published").exists()
+            self.assertNotIn("not expected", run.stderr)
+            self.assertEqual(run.returncode == 0, published, run.stderr)
+            return published
+
+    def test_the_tested_files_are_published(self) -> None:
+        self.assertTrue(self.publish(TESTED, STEM, NOTES))
+
+    def test_anything_else_stays_a_draft(self) -> None:
+        for why, tested, files in (
+            ("no list", "", (STEM, NOTES)),
+            ("a blank list", " \r\n ", (STEM, NOTES)),
+            ("a blank list and no files", "", ()),
+            ("a file added after the test", TESTED, (STEM, NOTES, {"name": "more.deb", "digest": "sha256:cc"})),
+            ("a file removed after the test", TESTED, (STEM,)),
+            ("a file replaced after the test", TESTED, ({**STEM, "digest": "sha256:cc"}, NOTES)),
+            ("a file renamed after the test", TESTED, ({**STEM, "name": "other.deb"}, NOTES)),
+            ("a file without a digest", TESTED, ({"name": "stem.deb"}, NOTES)),
+            ("CRLF", TESTED.replace("\n", "\r\n"), (STEM, NOTES)),
+            ("a trailing space", TESTED + " ", (STEM, NOTES)),
+        ):
+            with self.subTest(why):
+                self.assertFalse(self.publish(tested, *files))
+
+    def test_an_unreadable_release_stays_a_draft(self) -> None:
+        self.assertFalse(self.publish(TESTED, STEM, NOTES, down=True))
+
+
+if __name__ == "__main__":
+    unittest.main()

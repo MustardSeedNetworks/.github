@@ -28,19 +28,21 @@ from pathlib import Path
 
 from common import (
     BROWSER_FILES,
+    DRY_RUN,
     HERE,
     SETUP_LINK,
     SIBLINGS_TTL,
     Report,
     browser_result,
     download,
+    is_version,
     last_two_releases,
     pairs,
+    plain,
     releases_in,
 )
 
 BROWSER_IMAGE = "accept-browser"
-DRY_RUN = "0.0.0-dryrun-"
 # certutil gives a browser a certificate the way its own import dialog does.
 BROWSER_CONTAINERFILE = """
 FROM mcr.microsoft.com/playwright:v1.65.2-noble
@@ -73,8 +75,9 @@ DISTROS = {
 FROM docker.io/library/ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y systemd systemd-sysv dbus curl ca-certificates \\
-    xdg-utils libglib2.0-bin desktop-file-utils libcap2-bin python3 iproute2 procps
+    xdg-utils libglib2.0-bin desktop-file-utils libcap2-bin python3 iproute2 procps sudo
 """,
+        "mounts": [],
         "install": "apt-get update -qq && apt-get install -y",
         "older": "--allow-downgrades",
         "remove": "apt-get remove -y",
@@ -85,8 +88,10 @@ RUN apt-get update && apt-get install -y systemd systemd-sysv dbus curl ca-certi
         "containerfile": """
 FROM registry.fedoraproject.org/fedora:44
 RUN dnf install -y systemd dbus-daemon curl ca-certificates xdg-utils glib2 \\
-    desktop-file-utils libcap python3 iproute procps-ng util-linux-script
+    desktop-file-utils libcap python3 iproute procps-ng util-linux-script sudo
 """,
+        # A volume is on the disk's own file system. The other distribution's data is on the container's overlay.
+        "mounts": ["-v", "/var/lib"],
         "install": "dnf install -y",
         "older": "--allow-downgrade",
         "remove": "dnf remove -y",
@@ -117,13 +122,13 @@ getent passwd seed stem niac trellis | cut -d: -f1 | sed 's/^/user /'
 class Acceptance(Report):
     """One distribution's run: a container, and the checks made in it."""
 
-    def __init__(self, distro: str, products: list[Product], packages: Path, versions: dict[str, tuple[str, str]], work: Path):
-        super().__init__(distro)
+    def __init__(self, distro: str, products: list[Product], packages: Path, versions: dict[str, tuple[str, str]], work: Path,
+                 others: set[str]):
+        super().__init__(distro, versions, others)
         self.distro = distro
         self.spec = DISTROS[distro]
         self.products = products
         self.packages = packages
-        self.versions = versions
         self.work = work
         self.name = f"accept-{distro}"
         self.usernames: dict[str, str] = {}
@@ -140,11 +145,11 @@ class Acceptance(Report):
                        input=self.spec["containerfile"] + DESKTOP_USER)
         self.stop()
         subprocess.run(["podman", "run", "-d", "--name", self.name, "--systemd=always", "--privileged",
-                        "-v", f"{self.packages}:/packages:ro,Z", image], check=True, stdout=subprocess.DEVNULL)
+                        "-v", f"{self.packages}:/packages:ro,Z", *self.spec["mounts"], image], check=True, stdout=subprocess.DEVNULL)
         self.wait_booted()
 
     def stop(self) -> None:
-        subprocess.run(["podman", "rm", "-f", "-i", "-t", "5", self.name], check=False, capture_output=True)
+        subprocess.run(["podman", "rm", "-f", "-v", "-i", "-t", "5", self.name], check=False, capture_output=True)
 
     def wait_booted(self) -> None:
         for _ in range(60):
@@ -194,6 +199,11 @@ class Acceptance(Report):
             time.sleep(1)
         return False
 
+    def version(self, product: Product) -> str:
+        """What the running service says it is, or nothing if it does not answer."""
+        found = re.search(r'"version":\s*"([^"]*)"', self.sh(f"curl -sk --max-time 3 https://localhost:{product.port}/__version").stdout)
+        return found.group(1) if found else ""
+
     def first_run(self, product: Product, output: str) -> None:
         self.check(self.sh(f"systemctl is-active {product.service} && systemctl is-enabled {product.service}").returncode == 0,
                    f"{product.name}: the service runs and starts with the computer",
@@ -233,15 +243,31 @@ class Acceptance(Report):
         self.sh(f"systemctl stop accept-squatter {product.service}; systemctl start {product.service}")
         self.wait_up(product)
 
-    def switcher(self, product: Product, siblings: list[Product]) -> None:
-        got = self.browser(mode="switcher", username=self.usernames[product.name], origin=f"https://localhost:{product.port}")
-        want = {f"https://localhost:{p.port}" for p in siblings}
-        have = {str(link).rstrip("/") for link in got.get("detail", [])} if got["ok"] else set()
-        self.check(have == want, f"{product.name}: the app switcher lists {', '.join(p.name for p in siblings) or 'nothing'}", json.dumps(got))
+    def listed(self, product: Product) -> set[str]:
+        """The products its app switcher lists."""
+        got = self.browser(mode="switcher", username=self.usernames.get(product.name, "admin"), origin=f"https://localhost:{product.port}")
+        links = got.get("detail", [])
+        self.check(bool(got["ok"]), f"{product.name}: the app switcher opens", json.dumps(got))
+        names = {f"https://localhost:{p.port}": p.name for p in PRODUCTS}
+        return {names.get(str(link).rstrip("/"), str(link)) for link in links} if got["ok"] and isinstance(links, list) else set()
 
     def sign_in(self, product: Product, when: str) -> None:
-        got = self.browser(mode="signin", username=self.usernames[product.name], origin=f"https://localhost:{product.port}")
+        got = self.browser(mode="signin", username=self.usernames.get(product.name, "admin"), origin=f"https://localhost:{product.port}")
         self.check(bool(got["ok"]), f"{product.name}: sign-in works {when}", json.dumps(got))
+
+    def backup(self, product: Product) -> None:
+        """NIAC's backup is of the service's library, never of the one in root's home (niac-go#3790)."""
+        made = self.browser(mode="scenario", username=self.usernames.get(product.name, "admin"), origin=f"https://localhost:{product.port}")
+        names = made.get("detail")
+        if not self.check(bool(made["ok"]) and isinstance(names, list) and len(names) == 1,
+                          f"{product.name}: a scenario is saved in the browser", json.dumps(made)):
+            return
+        run = self.sh("sudo niac backup /tmp/root.tar.gz 2>&1")
+        self.check(run.returncode != 0 and "sudo -H -u niac niac" in run.stdout and self.sh("[ ! -e /tmp/root.tar.gz ]").returncode == 0,
+                   f"{product.name}: a backup as root is refused and names the command to run", run.stdout)
+        run = self.sh("sudo -H -u niac niac backup /tmp/niac.tar.gz 2>&1 && tar -tzf /tmp/niac.tar.gz")
+        self.check(run.returncode == 0 and str(names[0]) in run.stdout,
+                   f"{product.name}: a backup as the service's account holds that scenario", f"{names[0]} is not in:\n{run.stdout[-800:]}")
 
     def snapshot(self) -> set[str]:
         return set(self.sh(SNAPSHOT).stdout.splitlines())
@@ -273,7 +299,7 @@ class Acceptance(Report):
         self.check(self.sh(f"grep -lE '^Exec=(/usr/bin/)?{gone.binary} open' /usr/share/applications/*.desktop").returncode != 0,
                    f"{gone.name}: its menu entry is gone")
         time.sleep(SIBLINGS_TTL)
-        self.switcher(kept[0], kept[1:])
+        self.switchers({p.name: self.listed(p) for p in kept})
         return kept
 
     def clean_install(self) -> None:
@@ -299,14 +325,16 @@ class Acceptance(Report):
                        interactive.stdout + interactive.stderr)
         self.port_fallback(self.products[min(1, len(self.products) - 1)])
         time.sleep(SIBLINGS_TTL)
-        for product in self.products:
-            self.switcher(product, [p for p in self.products if p != product])
+        if len(self.products) > 1:
+            self.switchers({p.name: self.listed(p) for p in self.products})
 
         subprocess.run(["podman", "restart", "-t", "20", self.name], check=True, capture_output=True)
         self.wait_booted()
         for product in self.products:
             self.check(self.wait_up(product), f"{product.name}: it is back after a reboot")
             self.sign_in(product, "after a reboot")
+            if product.name == "niac":
+                self.backup(product)
 
         marks = {product.name: self.mark(product) for product in self.products}
         kept = self.products
@@ -341,36 +369,151 @@ class Acceptance(Report):
             marked = self.mark(product)
             output = self.install([product], 1)
             self.wait_up(product)
-            version = self.sh(f"curl -sk https://localhost:{product.port}/__version").stdout
-            self.check(new.lstrip("v") in version, f"{product.name}: the upgrade from {old} runs {new}", version)
+            version = self.version(product)
+            self.check(is_version(version, new), f"{product.name}: the upgrade from {old} runs {new}", f"{version or 'nothing'} runs")
             self.check("/setup#code=" not in output, f"{product.name}: an upgrade offers no new setup link")
             self.check(self.sh(marked).returncode == 0, f"{product.name}: an upgrade keeps its data, settings and logs")
             self.sign_in(product, "after the upgrade")
 
     def update_itself(self, releases: str) -> None:
         """The previous release installs the new one with its own updater, and undoes it when it does not start."""
-        self.start()
         for product in self.products:
-            old, new = (tag.lstrip("v") for tag in self.versions[product.name])
-            self.first_run(product, self.install([product], 0))
-            running = f"curl -sk --max-time 3 https://localhost:{product.port}/__version"
-            broken = f"/etc/systemd/system/{product.service}.service.d/broken.conf"
-            self.sh(f"""mkdir -p {broken.rpartition("/")[0]} && cat > {broken} <<'UNIT'
-[Service]
-ExecStartPre=+/bin/sh -c '! /usr/bin/{product.binary} version | grep -qF "{new}"'
-UNIT
-systemctl daemon-reload""")
+            old, new = map(plain, self.versions[product.name])
             update = f"{product.binary} update --source {releases} 2>&1"
+            self.start()
+            # An updater swaps directories in one step where the file system can, and moves them one by one where it cannot.
+            print(f"{self.distro}: the data is on {self.sh('stat -f -c %T /var/lib').stdout.strip()}", flush=True)
+            self.first_run(product, self.install([product], 0))
             run = self.sh(update, timeout=1200)
             self.wait_up(product)
-            self.check(run.returncode != 0 and old in self.sh(running).stdout,
-                       f"{product.name}: an update to {new} that does not start is undone, and {old} runs again", run.stdout[-1500:])
-            self.sign_in(product, "after an update that was undone")
-            self.sh(f"rm {broken} && systemctl daemon-reload")
-            run = self.sh(update, timeout=1200)
-            self.wait_up(product)
-            self.check(run.returncode == 0 and new in self.sh(running).stdout, f"{product.name}: {old} updates itself to {new}", run.stdout[-1500:])
+            now = self.version(product)
+            self.check(run.returncode == 0 and is_version(now, new), f"{product.name}: {old} updates itself to {new}", f"{now or 'nothing'} runs\n{run.stdout[-1500:]}")
             self.sign_in(product, "after it updated itself")
+            self.roll_back(product, "an update")
+            self.cut_off(product, update)
+            # On a system of its own, so that this runs whatever happened above.
+            self.start()
+            self.first_run(product, self.install([product], 0))
+            self.undo(product, update)
+
+    def refuse(self, product: Product) -> None:
+        """From here on systemd cannot start the new release. /run/refused gets a line for each time it tried."""
+        # The version as a whole: 0.76.1 is not 0.76.10.
+        new = re.escape(plain(self.versions[product.name][1]))
+        self.sh(f"""mkdir -p {self.refusal(product).rpartition("/")[0]} && cat > /usr/local/bin/refuse-new <<'SH'
+#!/bin/sh
+/usr/bin/{product.binary} version | grep -qE '(^|[^0-9.]){new}([^0-9.]|$)' || exit 0
+echo refused >> /run/refused
+test -e /run/hang && sleep 20
+exit 1
+SH
+chmod 755 /usr/local/bin/refuse-new
+printf '[Service]\\nExecStartPre=+/usr/local/bin/refuse-new\\n' > {self.refusal(product)}
+systemctl daemon-reload""")
+
+    def refusal(self, product: Product) -> str:
+        return f"/etc/systemd/system/{product.service}.service.d/refuse-new.conf"
+
+    def undo(self, product: Product, update: str) -> None:
+        old, new = map(plain, self.versions[product.name])
+        self.refuse(product)
+        run = self.sh(update, timeout=1200)
+        self.wait_up(product)
+        now, refused = self.version(product), self.sh("cat /run/refused").stdout.count("refused")
+        self.check(refused > 0, f"{product.name}: the update gets as far as starting {new}", f"systemd never tried to\n{run.stdout[-1500:]}")
+        self.check(run.returncode != 0 and is_version(now, old), f"{product.name}: an update to {new} that does not start is undone, and {old} runs again",
+                   f"the update exited {run.returncode}, {now or 'nothing'} runs\n{run.stdout[-1500:]}")
+        self.sign_in(product, "after an update that was undone")
+
+    def cut_off(self, product: Product, update: str) -> None:
+        """The power fails while an update waits for the new release; it settles after the boot, and is then rolled back."""
+        new = plain(self.versions[product.name][1])
+        self.refuse(product)
+        # The updater's mark of what it is doing. Releases with roots before 0.76 leave none (KNOWN).
+        marks = f"find /var/lib -maxdepth 4 -path '*/.{product.name}-update-*/attempt.json'"
+        # The new release now hangs before it fails, so the updater waits for it.
+        waiting = self.sh(f"""rm -f /run/refused; touch /run/hang
+setsid sh -c '{update}' >/tmp/cut-off.log &
+for _ in $(seq 600); do
+  [ -s /run/refused ] && ! pgrep -x 'dpkg|rpm|dnf|dnf5|apt-get' >/dev/null && {{ {marks}; exit 0; }}
+  sleep 0.2
+done
+tail -c 1200 /tmp/cut-off.log
+exit 1""")
+        subprocess.run(["podman", "kill", "-s", "KILL", self.name], check=True, capture_output=True)
+        self.check(waiting.returncode == 0, f"{product.name}: the power fails while {new} is being started", waiting.stdout)
+        subprocess.run(["podman", "start", self.name], check=True, capture_output=True)
+        self.wait_booted()
+        before, after = (set(out.split()) for out in (waiting.stdout if waiting.returncode == 0 else "", self.sh(marks).stdout))
+        found = f"update marks before the power cut: {' '.join(sorted(before)) or 'none'}"
+        self.check(bool(before) and before <= after, f"{product.name}: the boot leaves the update's mark alone", f"{found}\nafter the boot: {' '.join(sorted(after)) or 'none'}")
+        self.sh(f"rm {self.refusal(product)} && systemctl daemon-reload")
+        # What its timer starts two minutes after a boot.
+        settled = self.sh(f"systemctl start {product.service}-update-boot.service; code=$?; journalctl --no-pager -n 20 -u {product.service}-update-boot; exit $code", timeout=1200)
+        self.wait_up(product)
+        now = self.version(product)
+        self.check(settled.returncode == 0 and is_version(now, new), f"{product.name}: an update that was cut off is settled after the boot",
+                   f"{now or 'nothing'} runs\n{(settled.stderr + settled.stdout)[-1500:]}")
+        self.sign_in(product, "after an update that was cut off")
+        self.roll_back(product, "an update that was cut off", found)
+
+    def roll_back(self, product: Product, after: str, found: str = "") -> None:
+        """What pressing Roll back in Settings starts."""
+        old = plain(self.versions[product.name][0])
+        run = self.sh(f"""f=$(sed -n 's/^PathChanged=//p' /usr/lib/systemd/system/{product.service}-update.path | while read -r f; do
+  [ -d "$(dirname "$f")" ] && echo "$f"; done | tail -1)
+systemctl stop {product.service}-update.path
+printf '{{"action":"rollback","trigger":"request","requestedAt":"%s","by":"admin"}}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$f"
+chown --reference="$(dirname "$f")" "$f"; chmod 600 "$f"
+{product.binary} update --scheduled 2>&1; code=$?
+systemctl start {product.service}-update.path; exit $code""", timeout=1200)
+        self.wait_up(product)
+        now = self.version(product)
+        self.check(run.returncode == 0 and is_version(now, old), f"{product.name}: {after} is rolled back to {old}",
+                   f"{now or 'nothing'} runs{', ' if found else ''}{found}\n{run.stdout[-1500:]}")
+        self.sign_in(product, f"after {after} was rolled back")
+
+
+def required(distro: str, products: list[Product], versions: dict[str, tuple[str, str]], gate: bool) -> list[str]:
+    """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
+    names = []
+    for product in products:
+        old, new = versions[product.name]
+        first_run = ["the service runs and starts with the computer", "the install prints one first-run link",
+                     "the install output asks for no sudo command", "a setup code is available after a default install",
+                     "setup finishes in the browser from that link"]
+        checks = [*first_run, "the app-menu entry is valid and has its icon", "the menu entry opens its page", "opening it again reuses the running copy",
+                  "Trust this certificate ends the warning in Chromium", "Trust this certificate ends the warning in Firefox",
+                  "nothing is trusted without being asked", "no certificate warning once the certificate is trusted",
+                  f"`{product.binary} open` works in a terminal", "it is back after a reboot", "sign-in works after a reboot", "uninstall",
+                  "an uninstall keeps its data, settings and logs", "a reinstall keeps its data, settings and logs", "sign-in works after a reinstall",
+                  "the uninstall took its certificate's trust out", "uninstall after a reinstall"]
+        if product == products[min(1, len(products) - 1)]:
+            checks.append("with its port taken, the menu entry opens the port it moved to")
+        if len(products) > 1:
+            checks.append("its menu entry is gone" if product == products[-1] else "the app switcher opens")
+        if len(products) == 1 or product != products[-1]:
+            checks.append("the uninstall says where the data is")
+        if distro == "ubuntu":
+            checks.append("a purge removes its data")
+        if product.name == "niac":
+            checks += ["a scenario is saved in the browser", "a backup as root is refused and names the command to run",
+                       "a backup as the service's account holds that scenario"]
+        checks += [*first_run, f"the upgrade from {old} runs {new}", "an upgrade offers no new setup link",
+                   "an upgrade keeps its data, settings and logs", "sign-in works after the upgrade"]
+        if gate:
+            old, new = plain(old), plain(new)
+            checks += [*first_run, f"{old} updates itself to {new}", "sign-in works after it updated itself",
+                       f"an update is rolled back to {old}", "sign-in works after an update was rolled back",
+                       f"the power fails while {new} is being started", "the boot leaves the update's mark alone",
+                       "an update that was cut off is settled after the boot", "sign-in works after an update that was cut off",
+                       f"an update that was cut off is rolled back to {old}", "sign-in works after an update that was cut off was rolled back",
+                       *first_run, f"the update gets as far as starting {new}",
+                       f"an update to {new} that does not start is undone, and {old} runs again", "sign-in works after an update that was undone"]
+        names += [f"{product.name}: {check}" for check in checks]
+        names += [f"install {product.name} new release"] * 3 + [f"install {product.name} previous release"] * (3 if gate else 1)
+    names.append(f"After {'a purge' if distro == 'ubuntu' else 'an uninstall and deleting the data'}, the system is as it was before the install")
+    return names + ["purge"] * (distro == "ubuntu")
 
 
 def package_patterns(product: Product, distro: str) -> list[str]:
@@ -444,7 +587,7 @@ def main() -> int:
 
     failed = 0
     for distro in args.distro:
-        run = Acceptance(distro, products, packages, versions, browser)
+        run = Acceptance(distro, products, packages, versions, browser, {p.name for p in products} - builds.keys() if builds else set())
         try:
             run.clean_install()
             run.upgrade()
@@ -453,7 +596,7 @@ def main() -> int:
         finally:
             if not args.keep:
                 run.stop()
-        failed += run.finish()
+        failed += run.finish(required(distro, products, versions, bool(args.releases)))
     return 1 if failed else 0
 
 

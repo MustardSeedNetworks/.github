@@ -16,6 +16,8 @@ signed-in gh. Nothing it prints holds a setup code or a password.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import ctypes
 import json
 import os
 import re
@@ -24,19 +26,24 @@ import subprocess
 import sys
 import tempfile
 import time
+from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
 
 from common import (
     SETUP_LINK,
     SIBLINGS_TTL,
+    Crasher,
     Report,
     browser_result,
     fetched_packages,
+    is_version,
     last_two_releases,
+    names_version,
     packages_under_test,
     pairs,
     prepare_browser,
+    version_in,
 )
 
 
@@ -72,6 +79,8 @@ Get-ChildItem ([Environment]::GetFolderPath('CommonPrograms')) -Recurse -Filter 
   ForEach-Object { "shortcut $($_.Name)" }
 foreach ($name in 'Seed','Stem','NiAC','Trellis') {
   foreach ($root in $env:ProgramFiles, $env:ProgramData) { if (Test-Path "$root\$name") { "folder $root\$name" } }
+  # With -Recurse, a folder that does not exist is a name to look for in the whole of Program Files.
+  if (Test-Path "$env:ProgramFiles\$name") { Get-ChildItem "$env:ProgramFiles\$name" -Recurse -Force -File | ForEach-Object { "file $($_.FullName)" } }
 }
 "path $([Environment]::GetEnvironmentVariable('Path', 'Machine'))"
 """
@@ -79,9 +88,25 @@ foreach ($name in 'Seed','Stem','NiAC','Trellis') {
 BROWSERS = "'msedge.exe','chrome.exe','firefox.exe','iexplore.exe'"
 
 
+def running_program(pid: int) -> Path | None:
+    """The file a process runs, under the name it has now."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes, kernel.OpenProcess.restype = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    process = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process:
+        return None
+    try:
+        name, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD(32768)
+        return Path(name.value) if kernel.QueryFullProcessImageNameW(process, 0, name, ctypes.byref(size)) else None
+    finally:
+        kernel.CloseHandle(process)
+
+
 class Acceptance(Report):
-    def __init__(self, packages: dict[str, tuple[Path, Path]], browser: Path):
-        super().__init__("Windows")
+    def __init__(self, packages: dict[str, tuple[Path, Path]], browser: Path, others: set[str] | None = None):
+        super().__init__("Windows", {name: (version_in(old), version_in(new)) for name, (old, new) in packages.items()}, others)
         self.packages = packages
         self.browser_dir = browser
         self.usernames: dict[str, str] = {}
@@ -175,7 +200,10 @@ foreach ($try in 1..60) {{
 
     def restart(self, product: Product) -> None:
         old = self.pid(product)
-        stopped = self.ps(f"Stop-Service {product.service} -ErrorAction Stop; (Get-Service {product.service}).Status")
+        begun = time.monotonic()
+        # PowerShell warns on its output about a stop that takes more than two seconds.
+        stopped = self.ps(f"Stop-Service {product.service} -ErrorAction Stop -WarningAction SilentlyContinue; (Get-Service {product.service}).Status")
+        print(f"      {product.name} took {time.monotonic() - begun:.0f} seconds to stop", flush=True)
         self.check(stopped.stdout.strip() == "Stopped", f"{product.name}: the service stops", stopped.stdout + stopped.stderr)
         code = self.ps(f"(Get-CimInstance Win32_Service -Filter \"Name='{product.service}'\").ExitCode").stdout.strip()
         self.check(code == "0", f"{product.name}: it stops cleanly", f"exit code {code}")
@@ -194,12 +222,13 @@ foreach ($try in 1..60) {{
                 break
         self.check(self.wait_up(product) and self.pid(product) != old, f"{product.name}: Windows restarts it after a crash")
 
-    def switcher(self, product: Product, siblings: list[Product]) -> None:
+    def listed(self, product: Product) -> set[str]:
+        """The products its app switcher lists."""
         got = self.browser(product, "switcher")
-        want = {f"https://localhost:{p.port}" for p in siblings}
         links = got.get("detail", [])
-        have = {str(link).rstrip("/") for link in links} if got["ok"] and isinstance(links, list) else set()
-        self.check(have == want, f"{product.name}: the app switcher lists {', '.join(p.name for p in siblings)}", json.dumps(got))
+        self.check(bool(got["ok"]), f"{product.name}: the app switcher opens", json.dumps(got))
+        names = {f"https://localhost:{p.port}": p.name for p in PRODUCTS}
+        return {names.get(str(link).rstrip("/"), str(link)) for link in links} if got["ok"] and isinstance(links, list) else set()
 
     def uninstall(self, product: Product, package: Path, purge: bool) -> None:
         ok, detail = self.msi("/x", package, *(["PURGE=1"] if purge else []))
@@ -212,10 +241,11 @@ foreach ($try in 1..60) {{
             old, new = self.packages[product.name]
             before = self.snapshot()
             self.install(product, old, "previous release")
-            was = self.version(product)
             self.set_up(product)
             self.install(product, new, "new release over it")
-            self.check(self.version(product) != was, f"{product.name}: the upgrade from {was} runs {self.version(product)}")
+            was, wanted = self.versions[product.name]
+            now = self.version(product)
+            self.check(is_version(now, wanted), f"{product.name}: the upgrade from {was} runs {wanted}", f"{now or 'nothing'} runs")
             self.sign_in(product, "after the upgrade")
             self.uninstall(product, new, purge=True)
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and a purge")
@@ -226,21 +256,84 @@ foreach ($try in 1..60) {{
                        f"-ErrorAction SilentlyContinue | Where-Object {{ $_.ProviderName -eq '{product.service}' -or $_.Message -match '{product.title}' }} | "
                        "Sort-Object TimeCreated | ForEach-Object { \"$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName): $($_.Message) $($_.Properties.Value -join ' ')\" }").stdout[-3000:]
 
-    def update_itself(self, product: Product, releases: Path) -> None:
-        """The previous release installs the new one with its own updater."""
+    def kill(self, product: Product) -> Path | None:
+        """Kills the service's process; returns the program it was running, where that is now.
+
+        An installer can rename a program that runs, and Windows then names the
+        renamed file. So a process of the previous release is not taken for one
+        of the release that has its place.
+        """
+        found = re.search(r"PID\s*:\s*([1-9]\d*)", subprocess.run(["sc.exe", "queryex", product.service], capture_output=True, text=True, check=False).stdout)
+        if not found:
+            return None
+        image = running_program(int(found.group(1)))
+        killed = subprocess.run(["taskkill.exe", "/F", "/PID", found.group(1)], capture_output=True, check=False)
+        return image if killed.returncode == 0 else None
+
+    def update_itself(self, product: Product, releases: Path, shell: str) -> None:
+        """The previous release installs the new one with its own updater.
+
+        Files that a command creates belong to another account in Git Bash than
+        in PowerShell, so an update has to work from both, and from Settings.
+        """
+        before = self.snapshot()
         self.install(product, self.packages[product.name][0], "previous release")
-        was = self.version(product)
+        was, wanted = self.versions[product.name]
         self.set_up(product)
-        run = subprocess.run([str(PROGRAMS / product.binary), "update", "--source", str(releases)], capture_output=True, text=True,
-                             encoding="utf-8", errors="replace", timeout=1200, check=False)
-        updated = run.returncode == 0 and self.wait_up(product) and self.version(product) not in ("", was)
-        self.check(updated, f"{product.name}: {was} updates itself to {self.version(product)}",
-                   "" if updated else (run.stdout + run.stderr)[-1500:] + self.service_errors(product))
+        program = PROGRAMS / product.binary
+        command = {"PowerShell": ["pwsh", "-NoProfile", "-Command", f"& '{program}' update --source '{releases}'; exit $LASTEXITCODE"],
+                   "Git Bash": [str(PROGRAMS / "Git/bin/bash.exe"), "-c", f"'{program.as_posix()}' update --source '{releases}'"],
+                   # Looks for releases there; the button installs one.
+                   "Settings": [str(program), "update", "--mode", "check", "--source", str(releases)]}[shell]
+        run = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
+        if shell == "Settings":
+            pressed = self.browser(product, "update")
+            self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", json.dumps(pressed))
+            for _ in range(300):
+                if not pressed["ok"] or self.version(product) not in ("", was):
+                    break
+                time.sleep(1)
+        self.wait_up(product)
+        now = self.version(product)
+        updated = run.returncode == 0 and is_version(now, wanted)
+        self.check(updated, f"{product.name}: {was} updates itself to {wanted} from {shell}",
+                   "" if updated else f"{now or 'nothing'} runs\n{(run.stdout + run.stderr)[-1500:]}{self.service_errors(product)}")
         self.sign_in(product, "after it updated itself")
         # An updater that replaces the files alone leaves the previous .msi registered.
-        code = self.ps(r"(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
-                       f"Where-Object DisplayName -EQ '{product.title}').PSChildName").stdout.strip()
+        code = self.ps(r"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
+                                   f"Where-Object DisplayName -EQ '{product.title}' | ForEach-Object PSChildName").stdout.strip()
         self.uninstall(product, Path(code), purge=True)
+        self.compare(before, self.snapshot(), f"{product.name}: after an update from {shell} and a purge")
+        # The next install starts on a clean system again.
+        shutil.rmtree((PROGRAMS / product.binary).parent, ignore_errors=True)
+
+    def undo(self, product: Product, releases: Path) -> None:
+        """The previous release undoes an update that does not start. If it cannot, it leaves Windows broken, so this comes last."""
+        self.install(product, self.packages[product.name][0], "previous release")
+        was, wanted = self.versions[product.name]
+        self.set_up(product)
+        program = PROGRAMS / product.binary
+        stopped = []
+
+        def stop() -> None:
+            image = self.kill(product)
+            # Asking a program its version keeps the file open for a moment, so once is enough.
+            if image and not stopped:
+                with contextlib.suppress(OSError):  # being replaced
+                    says = subprocess.run([str(image), "version"], capture_output=True, text=True, check=False).stdout
+                    if names_version(says, wanted):
+                        stopped.append(image)
+
+        with Crasher(program, stop):
+            run = subprocess.run([str(program), "update", "--source", str(releases)], capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", timeout=1200, check=False)
+        self.wait_up(product)
+        now, output = self.version(product), (run.stdout + run.stderr)[-1500:]
+        self.check(bool(stopped), f"{product.name}: the update gets as far as starting {wanted}", f"no process of it was seen\n{output}")
+        undone = run.returncode != 0 and is_version(now, was)
+        self.check(undone, f"{product.name}: an update that does not start is undone, and {was} runs again",
+                   "" if undone else f"the update exited {run.returncode}, {now or 'nothing'} runs\n{output}{self.service_errors(product)}")
+        self.sign_in(product, "after an update that was undone")
 
     def clean_install(self, products: list[Product]) -> None:
         before = self.snapshot()
@@ -249,8 +342,8 @@ foreach ($try in 1..60) {{
             self.set_up(product)
             self.menu(product)
         time.sleep(SIBLINGS_TTL)
-        for product in products if len(products) > 1 else []:
-            self.switcher(product, [p for p in products if p != product])
+        if len(products) > 1:
+            self.switchers({p.name: self.listed(p) for p in products})
         for product in products:
             self.service(product)
             self.restart(product)
@@ -259,12 +352,39 @@ foreach ($try in 1..60) {{
         self.uninstall(gone, self.packages[gone.name][1], purge=False)
         if len(kept) > 1:
             time.sleep(SIBLINGS_TTL)
-            self.switcher(kept[0], kept[1:])
+            self.switchers({p.name: self.listed(p) for p in kept})
         for product in kept:
             self.uninstall(product, self.packages[product.name][1], purge=False)
         for product in products:
             shutil.rmtree(DATA / product.data, ignore_errors=True)
         self.compare(before, self.snapshot(), "After removing everything")
+
+
+def required(products: list[Product], versions: dict[str, tuple[str, str]], built: set[str], gate: bool) -> list[str]:
+    """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
+    names = ["After removing everything, the system is as it was before the install"]
+    for product in products:
+        old, new = versions[product.name]
+        set_up = ["a default install offers one first-run link", "setup finishes with no certificate warning"]
+        previous = ["install the previous release", "the previous release answers", *set_up]
+        purge = ["uninstall and delete the data", "a purge removes its data"]
+        checks = ["install the new release", "the new release answers", *set_up, "the Start-menu shortcut opens its page",
+                  "opening it again reuses the running service", "the service starts with Windows", "Windows restarts it after it stops with an error",
+                  "the service stops", "it stops cleanly", "it is back after a restart", "sign-in works after a restart",
+                  "Windows restarts it after a crash", "uninstall", "an uninstall keeps its data"]
+        if len(products) > 1:
+            checks.append("the app switcher opens")
+        if product.name not in built:
+            checks += [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {old} runs {new}",
+                       "sign-in works after the upgrade", *purge, "after an upgrade and a purge, the system is as it was before the install"]
+        if gate:
+            for shell in ("PowerShell", "Git Bash", "Settings"):
+                checks += [*previous, f"{old} updates itself to {new} from {shell}", "sign-in works after it updated itself", *purge,
+                           f"after an update from {shell} and a purge, the system is as it was before the install"]
+            checks += ["Install can be pressed in Settings", *previous, f"the update gets as far as starting {new}",
+                       f"an update that does not start is undone, and {old} runs again", "sign-in works after an update that was undone"]
+        names += [f"{product.name}: {check}" for check in checks]
+    return names
 
 
 def main() -> int:
@@ -286,13 +406,18 @@ def main() -> int:
     chosen, builds = pairs(args.version), pairs(args.build)
     packages = {p.name: fetched_packages(p.name, args.releases, "*-windows-amd64.msi") for p in products} if args.releases else {p.name: packages_under_test(p.name, p.repo, last_two_releases(p.repo, chosen.get(p.name)), builds.get(p.name),
                                             "*-windows-amd64.msi", "*windows-msi", args.work) for p in products}
-    run = Acceptance(packages, prepare_browser(args.work))
+    others = {p.name for p in products} - builds.keys() if builds else set()
+    run = Acceptance(packages, prepare_browser(args.work), others)
     # An .msi refuses to replace a newer version, and a dry run's sorts below every release.
     run.upgrade([p for p in products if p.name not in builds])
     if args.releases:
-        run.update_itself(products[0], args.releases)
+        run.update_itself(products[0], args.releases, "PowerShell")
+        run.update_itself(products[0], args.releases, "Git Bash")
+        run.update_itself(products[0], args.releases, "Settings")
     run.clean_install(products)
-    return 1 if run.finish() else 0
+    if args.releases:
+        run.undo(products[0], args.releases)
+    return 1 if run.finish(required(products, run.versions, set(builds), bool(args.releases))) else 0
 
 
 if __name__ == "__main__":

@@ -1,0 +1,28 @@
+name: 'Publish a tested release'
+description: >-
+  Take a release out of draft, if its files are still the ones the release gate
+  tested. Needs contents: write.
+
+inputs:
+  tag:
+    description: The release's tag.
+    required: true
+  assets:
+    description: The gate's output `assets`, each file with its digest.
+    required: true
+  token:
+    description: Token that can edit the release.
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Publish the release that was tested
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        TAG: ${{ inputs.tag }}
+        TESTED: ${{ inputs.assets }}
+      # $GITHUB_ACTION_PATH, not the expression: see repo-checks.
+      run: '"${GITHUB_ACTION_PATH}/publish.sh"'
