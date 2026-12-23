@@ -398,7 +398,8 @@ class Acceptance(Report):
                 marked, pid = self.mark(product), f"systemctl show -p MainPID --value {product.service}"
                 before, run = self.sh(pid).stdout.strip(), self.sh(update, timeout=1200)
                 self.turned_down(product.name, (run.returncode, run.stdout), (before, self.sh(pid).stdout.strip()), self.version(product),
-                                 self.sh("find /var/lib -maxdepth 4 -name '.*-update-*'").stdout.strip(), self.sh(f"cat {product.data}/update-status.json").stdout)
+                                 self.sh("find /var/lib -maxdepth 4 -name '.*-update-*'").stdout.strip(),
+                                 self.sh(f"find {product.data} -name update-status.json -exec cat {{}} +").stdout)
                 self.check(self.sh(marked).returncode == 0, f"{product.name}: a refused update keeps its data, settings and logs")
                 self.sign_in(product, "after a refused update")
                 continue
