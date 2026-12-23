@@ -149,6 +149,10 @@ class Acceptance(Report):
                       "$all | Where-Object { -not $_.CommandLine -or $_.CommandLine -match ' update --scheduled' } | ForEach-Object ProcessId")
         return run.returncode != 0 or bool(run.stdout.strip())
 
+    def update_status(self, product: Product) -> str:
+        """What the updater last said of itself. Seed and Trellis keep it in a folder of their data folder."""
+        return "\n".join(path.read_text(encoding="utf-8") for path in (DATA / product.data).rglob("update-status.json"))
+
     def wait_up(self, product: Product) -> bool:
         for _ in range(90):
             if self.version(product):
@@ -309,14 +313,13 @@ foreach ($try in 1..60) {{
                 run.stderr += "\nthe updater still runs after 5 minutes"
             # It ran as a scheduled task, so what it said is only here.
             with contextlib.suppress(OSError):
-                run.stderr += "\n" + (DATA / product.data / "update-status.json").read_text(encoding="utf-8")
+                run.stderr += "\n" + self.update_status(product)
         self.wait_up(product)
         now = self.version(product)
         if manual:
-            status = DATA / product.data / "update-status.json"
             self.turned_down(product.name, (run.returncode, run.stdout + run.stderr), (pid, self.pid(product)), now,
                              " ".join(str(path) for root in (PROGRAMS, DATA) for depth in (".*-update-*", "*/.*-update-*") for path in root.glob(depth)),
-                             status.read_text(encoding="utf-8") if status.exists() else "")
+                             self.update_status(product))
         else:
             updated = run.returncode == 0 and is_version(now, wanted)
             self.check(updated, f"{product.name}: {was} updates itself to {wanted} from {shell}",
