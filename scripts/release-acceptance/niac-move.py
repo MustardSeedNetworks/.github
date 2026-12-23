@@ -138,7 +138,8 @@ class Move(windows.Acceptance):
         self.wait_up(NIAC)
         self.check(ok and self.version(NIAC) == "0.162.0", f"{what}: the .msi by hand works", detail)
         run = self.settle()
-        left = [p.name for p in windows.DATA.glob(".niac-update-*")]
+        # What the undoing replaced is kept on purpose.
+        left = [p.name for p in windows.DATA.glob(".niac-update-*") if p.name != ".niac-update-replaced-data"]
         self.check(run.returncode == 0 and not left and self.version(NIAC) == "0.162.0", f"{what}: that ends the unfinished update",
                    f"exited {run.returncode}, {left}\n{(run.stdout + run.stderr)[-900:]}")
 
@@ -458,7 +459,10 @@ class Move(windows.Acceptance):
 
     def program(self) -> str:
         """The release that is installed, whatever it says when it runs."""
-        ours = hashlib.sha256((windows.PROGRAMS / NIAC.binary).read_bytes()).hexdigest()
+        try:
+            ours = hashlib.sha256((windows.PROGRAMS / NIAC.binary).read_bytes()).hexdigest()
+        except OSError:  # the installer is replacing it, or was stopped before it did
+            return "none"
         for version in ("0.161.0", "0.162.0", "0.163.0"):
             built = TEMP / f"built/{version}/niac.exe"
             if built.exists() and hashlib.sha256(built.read_bytes()).hexdigest() == ours:
@@ -573,7 +577,7 @@ class Move(windows.Acceptance):
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             until, wrote = time.monotonic() + 400, False
             while updater.poll() is None and time.monotonic() < until and not list(windows.DATA.glob(f".niac-update-*/{mark}")):
-                if not wrote and self.program_or_none() == "0.163.0":
+                if not wrote and self.program() == "0.163.0":
                     time.sleep(5)
                     self.save("on 0.163.0")
                     wrote = True
@@ -583,7 +587,8 @@ class Move(windows.Acceptance):
             updater.wait(30)
             self.end_updaters()
             time.sleep(5)
-            self.check(wrote and ended and bool(self.found()), f"it was cut off there, with {self.program_or_none()} and {self.saved()!r}", f"{wrote} {ended} {self.found()}")
+            self.check(wrote and ended and bool(self.found()), f"it was cut off there, with {self.program()} and {self.saved()!r}", f"{wrote} {ended} {self.found()}")
+            self.by_hand_if_gone()
             self.restart()
             said = self.task("NiAC Update after start")
             self.wait_up(NIAC)
@@ -599,10 +604,120 @@ class Move(windows.Acceptance):
             for path in left:
                 shutil.rmtree(path, ignore_errors=True)
 
-    def program_or_none(self) -> str:
-        with contextlib.suppress(OSError):  # the installer is replacing it
-            return self.program()
-        return ""
+    def by_hand_if_gone(self) -> None:
+        """The older package goes on after the newer one is removed. A cut between the two leaves no program."""
+        time.sleep(20)  # Windows Installer finishes what it was asked for
+        if self.program() != "none":
+            return
+        print("      NOTE: the cut left no program. What is there:", self.ps(
+            "Get-Service NiACSimulator -ErrorAction SilentlyContinue | Out-String; Get-ScheduledTask 'NiAC*' | Out-String; "
+            "Get-ChildItem \"$env:ProgramFiles\\NiAC\" -ErrorAction SilentlyContinue | Out-String; "
+            "Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' | Where-Object DisplayName -EQ 'NiAC' | "
+            "Select-Object DisplayName, DisplayVersion | Out-String").stdout, flush=True)
+        self.check(self.saved() == "before", "the older data is back all the same", self.saved())
+        ok, detail = self.msi("/i", TEMP / "new.msi")
+        self.check(ok and self.wait_up(NIAC), "the .msi by hand brings the service back", detail)
+
+    def undoing(self, *args: str) -> subprocess.Popen[bytes]:
+        with (TEMP / "said.txt").open("wb") as out:
+            return subprocess.Popen([str(windows.PROGRAMS / NIAC.binary), "update", *args], stdout=out, stderr=subprocess.STDOUT)
+
+    def said(self) -> str:
+        return (TEMP / "said.txt").read_text(encoding="utf-8", errors="replace")[-900:]
+
+    def wait_newer(self, updater: subprocess.Popen[bytes], text: str) -> None:
+        until = time.monotonic() + 200
+        while self.program() != "0.163.0" and updater.poll() is None and time.monotonic() < until:
+            time.sleep(0.2)
+        time.sleep(8)
+        self.save(text)
+
+    def cut_often(self) -> None:
+        self.say("an undoing that is cut off again and again, each time once the older data is back")
+        self.newer()
+        self.mute("0.163.0")
+        live, mixed = NEW / "update-live.json", NEW / "update-mixed.json"
+        for n in range(4):
+            if n == 0:
+                updater = self.undoing("--source", str(TEMP / "releases"))
+                self.wait_newer(updater, "saved 0")
+            else:
+                updater = self.undoing("--settle")
+            until = time.monotonic() + 400
+            while updater.poll() is None and time.monotonic() < until and (not live.exists() or mixed.exists()):
+                pass  # what follows takes milliseconds
+            updater.kill()
+            updater.wait(30)
+            self.end_updaters()
+            time.sleep(5)
+            if not self.check(self.saved() == "before" and self.program() == "0.163.0", f"cut {n + 1}: the older data is back, 0.163.0 is still on",
+                              f"{self.program()} {self.saved()} {self.said()}"):
+                return
+            # As if it had come a moment earlier, before the undoing noted that the data is back.
+            for mark in [live, *windows.DATA.glob(".niac-update-*/restored.json")]:
+                mark.unlink(missing_ok=True)
+            self.restart()
+            time.sleep(5)
+            self.save(f"saved {n + 1}")
+        run = self.settle()
+        told = run.stdout + run.stderr
+        print("     ", run.returncode, told[-1200:], flush=True)
+        self.check(run.returncode != 0, "the next run stops", told[-900:])
+        self.holds("nothing is replaced any more", "0.163.0", "saved 4", True)
+        copies = {p.parent.parent.parent.name: p.read_text(encoding="utf-8") for p in windows.DATA.glob(".niac-update-*/*/library/networks/kept.yaml")}
+        want = {"current": "saved 0", "since-1": "saved 1", "since-2": "saved 2", "since-3": "saved 3", "state": "before"}
+        copies = {name: text for name, text in copies.items() if name in want}  # a cut may leave a half-made one beside them
+        self.check(copies == want, "a copy from each time is there", str(copies))
+        self.check("since-1" in told and "since-3" in told and self.service_now()[0] == "STOPPED", "it names them, and the service stays stopped",
+                   str(self.service_now()))
+        for first in windows.DATA.glob(".niac-update-*/since-1"):
+            shutil.rmtree(first)
+        run = self.settle()
+        self.wait_up(NIAC)
+        self.holds("with one copy removed it goes on", "0.162.0", "before", False, (run.stdout + run.stderr)[-900:])
+        self.check(all(self.aside(f"saved {n}") for n in (0, 2, 3, 4)), "and every other copy is kept aside", self.status())
+        self.mute()
+        self.purge("after the cuts")
+
+    def full_disk(self) -> None:
+        self.say("a disk with too little room")
+        self.newer()
+        (NEW / "library/big.bin").write_bytes(os.urandom(1 << 20) * 200)
+        filler = Path(os.environ["SystemDrive"] + "\\") / "filler.bin"
+
+        def leave(mb: int) -> None:
+            made = subprocess.run(["fsutil", "file", "createnew", str(filler), str(shutil.disk_usage(NEW).free - mb * (1 << 20))],
+                                  capture_output=True, text=True, check=False)
+            self.check(made.returncode == 0, f"the disk has {mb} MB left", made.stdout + made.stderr)
+
+        pid = self.pid(NIAC)
+        leave(500)
+        run = self.update()
+        print("     ", run.returncode, (run.stdout + run.stderr)[-500:], flush=True)
+        self.check(run.returncode != 0 and "MB free" in run.stdout + run.stderr and self.pid(NIAC) == pid, "it refuses, and the service was never stopped",
+                   f"{pid} {self.pid(NIAC)}")
+        self.holds("after that", "0.162.0", "before", False)
+        filler.unlink()
+        self.mute("0.163.0")
+        updater = self.undoing("--source", str(TEMP / "releases"))
+        self.wait_newer(updater, "mine")
+        updater.kill()
+        updater.wait(30)
+        self.end_updaters()
+        time.sleep(5)
+        self.holds("the updater is ended", "0.163.0", "mine", True, self.said())
+        leave(80)
+        run = self.settle()
+        print("     ", run.returncode, (run.stdout + run.stderr)[-700:], flush=True)
+        self.check(run.returncode != 0, "on a full disk it fails")
+        self.holds("and nothing is replaced", "0.163.0", "mine", True)
+        filler.unlink()
+        run = self.settle()
+        self.wait_up(NIAC)
+        self.holds("with room again it is undone", "0.162.0", "before", False, (run.stdout + run.stderr)[-900:])
+        self.check(bool(self.aside("mine")), "and the data is kept aside", self.status())
+        self.mute()
+        self.purge("after the full disk")
 
     def refused(self) -> None:
         self.say("0.161.0 is offered a release whose provenance file has the new name")
@@ -625,7 +740,7 @@ NIAC = next(p for p in windows.PRODUCTS if p.name == "niac")
 if __name__ == "__main__":
     # The updater also wants the running release's own package, to go back to.
     for version, built in (("0.161.0", "old.msi"), ("0.162.0", "new.msi"), ("0.163.0", "next.msi")):
-        if version == "0.163.0" and sys.argv[1] not in ("second", "cut"):
+        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk"):
             continue  # the others are about 0.162.0
         release, package = TEMP / f"releases/v{version}", f"niac-{version}-windows-amd64.msi"
         release.mkdir(parents=True)
