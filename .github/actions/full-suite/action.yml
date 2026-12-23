@@ -49,12 +49,22 @@ runs:
         url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
         state=failure
         [ "$RESULT" != success ] || state=success
-        gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context="Full Suite" \
-          -f description="Every job ran: $RESULT" -f target_url="$url" --silent
+        # A failed post never fails this step: in the queue it would eject a PR
+        # that passed, and at night it would hide the issue below. A release
+        # refuses a commit whose status is missing, so nothing ships on it.
+        for wait in 0 5 15; do
+          sleep "$wait"
+          posted=true
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state="$state" -f context="Full Suite" \
+            -f description="Every job ran: $RESULT" -f target_url="$url" --silent && break
+          posted=false
+        done
+        "$posted" || echo "::warning::Could not post the Full Suite status on $GITHUB_SHA. A release from it will be refused."
 
         [ "$GITHUB_EVENT_NAME" = schedule ] || exit 0
         export GH_REPO="$GITHUB_REPOSITORY"
-        open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \
+        # Only this workflow's own issue: anyone can open one with that title.
+        open=$(gh issue list --state open --author app/github-actions --search "\"$TITLE\" in:title" --json number,title \
           --jq '[.[] | select(.title == env.TITLE) | .number] | first // empty')
         if [ "$state" = success ]; then
           [ -z "$open" ] || gh issue close "$open" --comment "Passed on $GITHUB_SHA: $url"
