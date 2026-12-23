@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.38.0](https://github.com/MustardSeedNetworks/.github/compare/v1.37.0...v1.38.0) (2026-12-23)
+
+
+### Features
+
+* **ci:** run the release acceptance on a draft before it is published ([#563](https://github.com/MustardSeedNetworks/.github/issues/563)) ([45a780e](https://github.com/MustardSeedNetworks/.github/commit/45a780e29f337bdd1b4ce187bec6a01c586dfca0))
+
+
+### Bug Fixes
+
+* **ci:** count only the workflow's own nightly issue ([#574](https://github.com/MustardSeedNetworks/.github/issues/574)) ([c128b55](https://github.com/MustardSeedNetworks/.github/commit/c128b554db085adced77525825c3796b0a14d684))
+
 ## [1.37.0](https://github.com/MustardSeedNetworks/.github/compare/v1.36.1...v1.37.0) (2026-12-23)
 
 
