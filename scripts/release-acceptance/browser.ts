@@ -100,7 +100,14 @@ async function installUpdate(page: Page, request: Request): Promise<void> {
 
 async function readSwitcher(page: Page): Promise<string[]> {
   // The rail and its phone drawer both hold the button; one of them shows.
-  await page.locator('[data-testid="rail-apps"]:visible').click();
+  // It is not there at all when no other product runs, so its absence is an answer.
+  const button = page.locator('[data-testid="rail-apps"]:visible');
+  const shown = await button.waitFor({ timeout: 15_000 }).then(
+    () => true,
+    () => false,
+  );
+  if (!shown) return [];
+  await button.click();
   const links = page.locator('[data-testid="app-switcher"] a, [role="menu"] a, a[role="menuitem"]');
   await links.first().waitFor({ timeout: STEP_TIMEOUT });
   return links.evaluateAll((found) => found.map((link) => (link as HTMLAnchorElement).href));
