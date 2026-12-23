@@ -520,6 +520,11 @@ foreach ($dir in @($dataDir) + $profileDirs) {
         throw "PURGE=1 left $dir behind"
     }
 }
+foreach ($dir in $profileDirs) {
+    $line = Select-String -LiteralPath (Join-Path $logs 'purge.log') -SimpleMatch "Removed $dir" | Select-Object -First 1
+    if (-not $line) { throw "the uninstall log does not say that it removed $dir" }
+    Write-Host $line.Line
+}
 if (Test-Path -LiteralPath $serviceKey) { throw "the uninstall left $serviceKey behind" }
 $left = @(Get-ChildItem -LiteralPath $programData -Force -Filter ".$updaterName-*" | ForEach-Object Name)
 if (($left -join ' ') -ne ".$updaterName-notes .$updaterName-update-link .$updaterName-update-shared") { throw "PURGE=1 left the updater's copies of the data, or took too much: '$($left -join ' ')'" }
