@@ -305,7 +305,8 @@ class Acceptance(Report):
                        interactive.stdout + interactive.stderr)
         self.port_fallback(self.products[min(1, len(self.products) - 1)])
         time.sleep(SIBLINGS_TTL)
-        self.switchers({p.name: self.listed(p) for p in self.products})
+        if len(self.products) > 1:
+            self.switchers({p.name: self.listed(p) for p in self.products})
 
         subprocess.run(["podman", "restart", "-t", "20", self.name], check=True, capture_output=True)
         self.wait_booted()
@@ -364,7 +365,7 @@ class Acceptance(Report):
             broken = f"/etc/systemd/system/{product.service}.service.d/broken.conf"
             self.sh(f"""mkdir -p {broken.rpartition("/")[0]} && cat > {broken} <<'UNIT'
 [Service]
-ExecStartPre=+/bin/sh -c '! /usr/bin/{product.binary} version | grep -qF "{new}"'
+ExecStartPre=+/bin/sh -c 'if /usr/bin/{product.binary} version | grep -qF "{new}"; then test -e /run/hang && sleep 20; exit 1; fi'
 UNIT
 systemctl daemon-reload""")
             update = f"{product.binary} update --source {releases} 2>&1"
@@ -384,23 +385,25 @@ systemctl daemon-reload""")
     def cut_off(self, product: Product, update: str, broken: str) -> None:
         """The power fails while an update waits for the new release; it settles after the boot, and is then rolled back."""
         old, new = (tag.lstrip("v") for tag in self.versions[product.name])
-        # broken keeps the new release from starting, so the updater is still waiting for it.
-        waiting = self.sh(f"""setsid sh -c '{update}' >/dev/null &
+        # The new release now hangs before it fails, so the updater waits for it.
+        waiting = self.sh(f"""touch /run/hang
+setsid sh -c '{update}' >/tmp/cut-off.log &
 for _ in $(seq 600); do
   /usr/bin/{product.binary} version 2>/dev/null | grep -qF "{new}" && ! pgrep -x 'dpkg|rpm|dnf|dnf5|apt-get' >/dev/null && exit 0
   sleep 0.2
 done
+tail -c 1200 /tmp/cut-off.log
 exit 1""")
         subprocess.run(["podman", "kill", "-s", "KILL", self.name], check=True, capture_output=True)
-        self.check(waiting.returncode == 0, f"{product.name}: the power fails while {new} is being started")
+        self.check(waiting.returncode == 0, f"{product.name}: the power fails while {new} is being started", waiting.stdout)
         subprocess.run(["podman", "start", self.name], check=True, capture_output=True)
         self.wait_booted()
         self.sh(f"rm {broken} && systemctl daemon-reload")
         # What its timer starts two minutes after a boot.
-        settled = self.sh(f"systemctl start {product.service}-update-boot.service; journalctl --no-pager -n 20 -u {product.service}-update-boot", timeout=1200)
+        settled = self.sh(f"systemctl start {product.service}-update-boot.service; code=$?; journalctl --no-pager -n 20 -u {product.service}-update-boot; exit $code", timeout=1200)
         up = self.wait_up(product)
         now = self.sh(f"curl -sk https://localhost:{product.port}/__version").stdout
-        self.check(up and (old in now or new in now), f"{product.name}: an update that was cut off is settled after the boot", settled.stdout[-1500:])
+        self.check(settled.returncode == 0 and up and (old in now or new in now), f"{product.name}: an update that was cut off is settled after the boot", (settled.stderr + settled.stdout)[-1500:])
         self.sign_in(product, "after an update that was cut off")
         if new in now:
             self.roll_back(product, "an update that was cut off")

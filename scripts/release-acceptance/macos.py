@@ -244,7 +244,8 @@ class Acceptance(Report):
             self.trusted(product)
             self.menu(product)
         time.sleep(SIBLINGS_TTL)
-        self.switchers({p.name: self.listed(p) for p in products})
+        if len(products) > 1:
+            self.switchers({p.name: self.listed(p) for p in products})
         for product in products:
             self.restart(product)
         if len(products) > 1:
