@@ -18,7 +18,7 @@ name: Release Gate
 # packages get the files from it, with a token that reads.
 #
 # Started by hand, it tests a published release. A pull request that changes it
-# tests NIAC's latest, so a change is proven before a product takes it.
+# tests Stem's latest, so a change is proven before a product takes it.
 
 on:
   workflow_call:
@@ -50,7 +50,7 @@ on:
 permissions: {}
 
 env:
-  PRODUCT: ${{ inputs.product || 'niac' }}
+  PRODUCT: ${{ inputs.product || 'stem' }}
 
 jobs:
   files:
@@ -156,5 +156,7 @@ jobs:
           node-version: "26.14.0"
           package-manager-cache: false
       - name: Install, use, update and remove the package
-        shell: bash
-        run: python scripts/release-acceptance/windows.py --product "$PRODUCT" --releases "$(cygpath -w "$PWD/releases")"
+        # From PowerShell, as an administrator does it: in Git Bash the files a
+        # command creates belong to another account.
+        shell: pwsh
+        run: python scripts/release-acceptance/windows.py --product $env:PRODUCT --releases "$PWD\releases"
