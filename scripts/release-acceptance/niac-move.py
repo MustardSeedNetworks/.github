@@ -940,21 +940,20 @@ class Move(windows.Acceptance):
         self.two_runs()
         self.cleared()
 
-        self.say("the repair fails for another reason: Windows Installer stays busy")
+        self.say("the repair fails for another reason: the kept package is damaged")
         self.cut_at_start()
-        self.by_hand("niac-0.163.0-windows-amd64 (1).msi")
-        self.wait_idle()
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.CreateMutexW.restype = ctypes.c_void_p
-        kernel.ReleaseMutex.argtypes = kernel.CloseHandle.argtypes = [ctypes.c_void_p]
-        busy = kernel.CreateMutexW(None, True, "Global\\_MSIExecute")
-        self.check(bool(busy) and ctypes.get_last_error() == 0, "Windows Installer is busy", str(ctypes.get_last_error()))
+        self.by_hand(self.RELEASED)
+        kept = [p for p in windows.DATA.glob(".niac-update-*/**/" + self.RELEASED)]
+        self.check(len(kept) == 1, "the update kept its package", str(kept))
+        whole = kept[0].read_bytes()
+        kept[0].write_bytes(whole[:4096])
+        before = self.state()
         run = self.settle()
-        kernel.ReleaseMutex(busy)
-        kernel.CloseHandle(busy)
         self.wait_up(NIAC)
-        self.check(run.returncode != 0 and self.version(NIAC) == "0.163.0" and self.saved() == "by hand" and bool(self.found()),
+        self.check(run.returncode != 0 and "exit status" in run.stdout + run.stderr and self.state() == before and bool(self.found()),
                    "the repair failed, and the service answers", f"{run.returncode} {(run.stdout + run.stderr)[-900:]} {self.state()}")
+        print("      it said:", (run.stdout + run.stderr)[-500:], flush=True)
+        kept[0].write_bytes(whole)
         self.two_runs()
         self.cleared()
 
@@ -965,8 +964,14 @@ class Move(windows.Acceptance):
         print("      before:", before, flush=True)
         older = [r.split()[0] for r in self.records() if r.endswith(" 0.162.0")]
         if self.check(len(older) == 1, "0.162.0 is still on record", str(self.records())):
+            trusted = "(Get-ChildItem Cert:\\LocalMachine\\Root | Where-Object Subject -Match 'NiAC|NIAC|Mustard').Count"
+            print("      trusted before:", self.ps(trusted).stdout.strip(), flush=True)
             ok, detail = self.msi("/x", Path(older[0]))
             print(f"      removed while the update is unfinished: {ok} {detail[-500:]}", flush=True)
+            print("      trusted after:", self.ps(trusted).stdout.strip(), "unfinished:", self.found(), flush=True)
+            for log in self.logs.glob(older[0] + "*"):
+                lines = log.read_text(encoding="utf-16", errors="replace").splitlines()
+                print(*[n[:400] for n in lines if re.search(r"CheckUpdate|UntrustCert|RemoveUpdateTask|WixQuietExec|Component: Binary|another client", n)][:60], sep="\n        ", flush=True)
             if not ok:
                 self.two_runs()
                 self.log_installer()
