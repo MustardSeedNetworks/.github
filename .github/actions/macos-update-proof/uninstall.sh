@@ -36,7 +36,7 @@ cut_off
 ATTEMPT=$(attempt)
 [ -n "$ATTEMPT" ] || fail "the update was not cut off"
 WORK=${ATTEMPT%/*}
-DATA=$(dirname "$(find "$D" -name update-status.json -not -path "*/.$NAME-update-*" | head -1)")
+DATA=$(data_dir) || fail "no update settings under $D"
 # macOS swaps the data directory in one step, so no kill can be timed to leave it
 # half replaced. This is the mark roots puts there while it is.
 (umask 077 && echo '{}' >"$DATA/update-mixed.json")
@@ -45,8 +45,11 @@ sleep 15
 launchctl kickstart "system/com.$NAME"
 sleep 5
 before=$(runs)
-sleep 45
-echo "starts: ${before:-unknown}, 45 seconds later $(runs)"
+# launchd repeats a start that failed after this many seconds; 10 if the file has none.
+interval=$(plutil -extract ThrottleInterval raw "/Library/LaunchDaemons/com.$NAME.plist") || interval=10
+[ "$interval" -le 60 ] || fail "launchd waits $interval seconds between two starts: too long to see a repeated one here"
+sleep $((3 * interval + 5))
+echo "starts: ${before:-unknown}, $((3 * interval + 5)) seconds later $(runs)"
 [ -n "$before" ] && [ "$(runs)" = "$before" ] || fail "the refused start is repeated"
 pgrep -f "^$D/$NAME( |$)" >/dev/null && fail "$NAME runs on half-replaced data"
 

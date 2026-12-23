@@ -33,5 +33,5 @@ up "$WANT" || fail "$WANT is not running"
 [ "$recorded" = "$OUTCOME" ] || fail "recorded ${recorded:-nothing}, want $OUTCOME"
 # The status names the offered version either way: as the target, or in the reason
 # it was undone. The log cannot tell: it goes back with the data directory.
-grep -q "$TO" "$STATUS" || fail "the recorded update was not to $TO"
+grep -qF "$TO" "$STATUS" || fail "the recorded update was not to $TO"
 echo "passed"

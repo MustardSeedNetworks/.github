@@ -27,6 +27,11 @@ ask() {
   ended
   tail -3 "$LOG" | cut -c1-300
 }
+# reverted: did the last update end as one that was rolled back on request?
+reverted() {
+  cat "$DATA/update-status.json"
+  grep -qE '"outcome": *"reverted"' "$DATA/update-status.json" || fail "the rollback is not recorded"
+}
 # unload: take the service out of launchd, as an installer that was cut off leaves it.
 unload() {
   launchctl bootout "system/com.$NAME"
@@ -36,7 +41,7 @@ unload() {
   done
   fail "the service does not stop"
 }
-DATA=$(dirname "$(find "$D" -name update.json -not -path "*/.$NAME-update-*" | head -1)")
+DATA=$(data_dir) || fail "no update settings under $D"
 
 echo "== it settles, as after a boot"
 boot
@@ -57,7 +62,7 @@ echo "== it is rolled back"
 ask rollback
 for _ in $(seq 60); do up "$FROM" && break; sleep 1; done
 up "$FROM" || fail "$FROM does not run after the rollback"
-cat "$DATA/update-status.json"
+reverted
 
 echo "== it is rolled back while launchd does not know the service"
 ask install
@@ -67,5 +72,5 @@ unload
 ask rollback
 for _ in $(seq 60); do up "$FROM" && break; sleep 1; done
 up "$FROM" || fail "$FROM does not run after a rollback that found no service"
-cat "$DATA/update-status.json"
+reverted
 echo "passed"

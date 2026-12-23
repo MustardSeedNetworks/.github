@@ -2,9 +2,11 @@ name: macOS update proof
 description: >-
   Does an update that Settings or the automatic mode starts on macOS get to its
   end: installed, checked and recorded, and undone when the new version does not
-  come up? And does the uninstaller finish one that was cut off before it removes
-  anything? Installs, updates and breaks the product on the runner itself, so it
-  belongs in a job of its own. The product checkout is changed on the way.
+  come up? Is one that was cut off settled after a boot, also when the power went
+  while the package wrote the settle job's file, and does a later release over it
+  stay? And does the uninstaller finish one before it removes anything? Runs the
+  product's code and packages as root on the runner itself, changes the checkout,
+  and ends with the product uninstalled, so it belongs in a job of its own.
 
 inputs:
   product:

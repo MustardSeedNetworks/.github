@@ -26,12 +26,19 @@ until_replaced() {
   done
   fail "the update never got to $TO"
 }
+# data_dir: the product's data directory, which is $D or a folder in it.
+data_dir() {
+  local settings
+  settings=$(find "$D" -name update.json -not -path "*/.$NAME-update-*" | head -1)
+  [ -n "$settings" ] && dirname "$settings"
+}
 # cut_off: end the updater as a power failure does.
 cut_off() {
   launchctl kill SIGKILL "system/$JOB"
   pkill -9 -f "^$D/$NAME update"
   launchctl bootout "system/$JOB" 2>/dev/null
   sleep 2
+  [ -n "$(attempt)" ] || fail "the update ended before it was cut off"
 }
 # boot: run the job that settles a cut-off update, as launchd does at a start of
 # the Mac. The package's scripts outlive the updater that cut_off ends, and
@@ -46,7 +53,7 @@ boot() {
   plutil -lint "/Library/LaunchDaemons/$JOB-boot.plist"
   fail "launchd does not take the job that settles an update"
 }
-up() { curl -sk --max-time 3 "https://127.0.0.1:$PORT/__version" | grep -q "$1"; }
+up() { curl -sk --max-time 3 "https://127.0.0.1:$PORT/__version" | grep -qF "$1"; }
 
 loaded() { launchctl print "system/com.$NAME" >/dev/null 2>&1 || launchctl print "system/$JOB" >/dev/null 2>&1; }
 # state: what launchd and the updater are doing.

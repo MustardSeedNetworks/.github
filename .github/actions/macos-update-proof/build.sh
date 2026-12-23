@@ -14,7 +14,7 @@ PKGS=/tmp/pkgs
 go mod download "$ROOTS"
 cp -R "$(go list -m -f '{{.Dir}}' "$ROOTS")" /tmp/roots
 chmod -R u+w /tmp/roots
-python3 - <<'P'
+python3 -I - <<'P'
 path = "/tmp/roots/pkg/release/verify.go"
 source = open(path).read()
 head = "func (v *Verifier) verifyDigest(tag, dir, asset string, digest []byte) error {\n"
@@ -55,7 +55,7 @@ done
 # them in the middle of it.
 boot_plist=deploy/launchd/com.$NAME.update-boot.plist
 cp "$boot_plist" /tmp/boot.plist
-python3 - "$boot_plist" <<'P'
+python3 -I - "$boot_plist" <<'P'
 import sys
 with open(sys.argv[1], "a") as file:
     file.write("<!--" + ("x" * 99 + "\n") * 2_000_000 + "-->\n")
