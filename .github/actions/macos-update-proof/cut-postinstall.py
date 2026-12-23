@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""cut-postinstall.py cut|watch <plist> <new file>
+"""cut-postinstall.py cut|watch script|package <plist> <new file>
 
 cut: kill a package's installation while it writes <plist>. The new file is so
 large that writing it takes a while. Fails if the kill came before or after that.
@@ -7,8 +7,11 @@ large that writing it takes a while. Fails if the kill came before or after that
 watch: let the installation go on, and fail if <plist> is ever missing or neither
 the old file nor all of the new one.
 
-The file is written in place, or beside it and renamed (install), or in the
-installer's sandbox and moved from there, if the package holds it at its place.
+script: the package's script writes it, in place or beside it and renamed. The
+kill has to find one of these half written.
+
+package: the package holds it, so the installer unpacks it in its sandbox and
+moves it. The kill has to find the unpacked copy half written, and <plist> as it was.
 """
 
 from __future__ import annotations
@@ -38,11 +41,11 @@ def seen(path: str) -> File | None:
     return found.st_ino, found.st_size
 
 
-def large(plist: str) -> dict[str, File]:
+def large(plist: str, writer: str) -> dict[str, File]:
     """The new file, where it is on its way: no other one there has a megabyte."""
     folder = os.path.dirname(plist)
     found = {}
-    for place in (folder, *glob.glob(SANDBOXES + folder)):
+    for place in glob.glob(SANDBOXES + folder) if writer == "package" else [folder]:
         try:
             names = os.listdir(place)
         except FileNotFoundError:
@@ -82,13 +85,13 @@ def kill_installation() -> None:
 
 
 def main() -> int:
-    what, plist, new = sys.argv[1:]
+    what, writer, plist, new = sys.argv[1:]
     full = Path(new).stat().st_size
-    before, left = seen(plist), large(plist)
+    before, left = seen(plist), large(plist, writer)
     on_its_way: dict[str, File] = {}
     end = time.monotonic() + 180
     while (now := seen(plist)) == before:
-        beside = {path: file for path, file in large(plist).items() if left.get(path) != file}
+        beside = {path: file for path, file in large(plist, writer).items() if left.get(path) != file}
         on_its_way |= beside
         if beside and what == "cut":
             break
@@ -100,11 +103,11 @@ def main() -> int:
         return 0 if now and now[1] == full else 1
 
     kill_installation()
-    after, beside = seen(plist), {path: file for path, file in large(plist).items() if left.get(path) != file}
+    after, beside = seen(plist), {path: file for path, file in large(plist, writer).items() if left.get(path) != file}
     print("full size:", full, "before:", before, "seen first:", now if now != before else on_its_way)
     print("after the kill:", after, beside)
     if after != before:
-        half = after is None or after[1] < full
+        half = writer == "script" and (after is None or after[1] < full)
     else:
         half = any(size < full for _, size in beside.values())
     if not half:

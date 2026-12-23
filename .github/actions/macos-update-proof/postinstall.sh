@@ -8,6 +8,9 @@ set -u
 NAME=$1 TO=0.99.3
 HERE=${BASH_SOURCE%/*}
 PLIST=/Library/LaunchDaemons/com.$NAME.update-boot.plist
+# NIAC's package holds the file; the scripts of Seed's and Stem's write it.
+WRITER=script
+[ "$NAME" = niac ] && WRITER=package
 restore() { install -m 644 -o root -g wheel /tmp/boot.plist "$PLIST"; }
 # As the first release's package left it: an earlier case may have put another there.
 restore
@@ -16,7 +19,7 @@ trap restore EXIT
 . "$HERE/start.sh"
 
 # Fails unless the kill hit a file that was half written.
-python3 -I "$HERE/cut-postinstall.py" cut "$PLIST" /tmp/large-boot.plist || fail "the package was not cut off while it wrote the settle job's file"
+python3 -I "$HERE/cut-postinstall.py" cut "$WRITER" "$PLIST" /tmp/large-boot.plist || fail "the package was not cut off while it wrote the settle job's file"
 cut_off
 
 echo "== the boot finds a whole file"
@@ -33,9 +36,9 @@ for _ in $(seq 60); do { up "$FROM" || up "$TO"; } && break; sleep 1; done
 { up "$FROM" || up "$TO"; } || fail "nothing runs after the update settled"
 echo "it settled on $(installed)"
 
-echo "== an installation that is not cut off puts the new file there in one step"
+echo "== the package, run again, finishes and puts the new file there in one step"
 restore
 installer -pkg "/tmp/pkgs/v$TO/$NAME-$TO-darwin-arm64.pkg" -target / >/tmp/installer.log 2>&1 &
-python3 -I "$HERE/cut-postinstall.py" watch "$PLIST" /tmp/large-boot.plist || { cat /tmp/installer.log; fail "the settle job's file was not replaced in one step"; }
+python3 -I "$HERE/cut-postinstall.py" watch "$WRITER" "$PLIST" /tmp/large-boot.plist || { cat /tmp/installer.log; fail "the settle job's file was not replaced in one step"; }
 wait $! || { cat /tmp/installer.log; fail "$TO does not install"; }
 echo "passed"
