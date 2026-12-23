@@ -7,7 +7,8 @@
 
   Variables (all required; windows-msi.yml validates them):
     ProductName, Manufacturer, Version (x.y.z), UpgradeCode (a GUID that never
-    changes for the product), BinaryName, BinarySource, InstallDirName,
+    changes for the product), BinaryName, BinarySource, UpdaterName (what roots calls
+    the product: the binary's name without .exe), InstallDirName,
     DataDirName, ServiceName, ServiceDisplayName, ServiceDescription, Port,
     Npcap (yes|no), NpcapScript (path, used when Npcap=yes), NpcapVersion,
     UpdateTaskName (empty: none), UpdateTaskArgs, BootTaskName (empty: none),
@@ -22,7 +23,10 @@
     FIREWALL=1    allow the HTTPS port inbound on Domain and Private networks
     OPENSETUP=1   open the first-run page in the console user's browser
                   (full UI only: a silent install never opens a browser)
-    PURGE=1       on uninstall, also delete the data directory (kept otherwise)
+    PURGE=1       on uninstall, also delete the data directory and the copies of
+                  it the updater keeps (kept otherwise). It also removes the
+                  product when an update was cut off, which otherwise has to be
+                  finished first.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall"
@@ -159,6 +163,28 @@
     <CustomAction Id="TrustCert" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
+    <!-- Only the installed program can finish an update that was cut off, and
+         without that the data may be no use to a later install. So an uninstall
+         asks it first, while everything still runs, and fails if one waits. The
+         product answers 3 only for that and says how to finish it, which is in
+         the installer's log. One that cannot answer could not finish it either. -->
+    <SetProperty Id="CheckUpdate" Sequence="execute" Before="CheckUpdate"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;&amp; '[#ProductExe]' update --unfinished; if ($LASTEXITCODE -eq 3) { Write-Output 'Nothing was removed. To remove the product and all its data instead, uninstall with PURGE=1.'; exit 1 }; exit 0&quot;" />
+    <CustomAction Id="CheckUpdate" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="check" />
+
+    <!-- The updater keeps copies of the data in folders beside the data
+         directory, which RemoveFolderEx does not reach. Anyone may create a
+         folder or a link of such a name under ProgramData, and swap it while
+         this runs. So each is moved to where only administrators write, and
+         deleted if it is the updater's: no link, and closed to everyone but the
+         system and administrators, so that nobody can change what is in it.
+         MoveTo fails where Move-Item would move into a folder already there. -->
+    <SetProperty Id="PurgeUpdater" Sequence="execute" Before="PurgeUpdater"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$beside = Split-Path -Parent '[PURGEDIR]'.TrimEnd('\'); $install = '[INSTALLFOLDER]'; $ours = { param($p) $i = Get-Item -LiteralPath $p -Force; $acl = (Get-Acl -LiteralPath $p).Sddl; $i.Attributes -notmatch 'ReparsePoint' -and ($acl -match '^O:(BA|SY)G:\S+?D:P\w*(\(A;\w*;FA;;;(BA|SY)\))+$' -or (-not $i.PSIsContainer -and $acl -match '^O:(BA|SY)')) }; $n = 0; foreach ($f in @(Get-ChildItem -LiteralPath $beside -Force | Where-Object Name -Match '^\.$(var.UpdaterName)-(rollback|moving|update-.+|taken-.+)$')) { $from = $f.FullName; if (-not (&amp; $ours $from)) { Write-Output ('Left alone, not made by the updater: ' + $from); continue }; $n++; $aside = $install + 'purge' + $n; try { $f.MoveTo($aside) } catch { Write-Output ('Not removed: ' + $from + ': ' + $_); continue }; if (&amp; $ours $aside) { Remove-Item -LiteralPath $aside -Recurse -Force; Write-Output ('Removed ' + $from) } else { (Get-Item -LiteralPath $aside -Force).MoveTo($from) } }&quot;" />
+    <CustomAction Id="PurgeUpdater" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
+
     <!-- StopServices ends the service; a copy started another way (the
          Start-menu shortcut, a console) still holds the executable and the data
          directory open, so replacing or purging them would wait for a restart.
@@ -229,7 +255,11 @@
 <?endif?>
 
     <InstallExecuteSequence>
+      <Custom Action="CheckUpdate" Before="StopServices"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND PURGE &lt;&gt; &quot;1&quot;" />
       <Custom Action="StopProduct" After="StopServices" />
+      <Custom Action="PurgeUpdater" Before="RemoveFiles"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND PURGE = &quot;1&quot; AND PURGEDIR" />
       <!-- After every Stop action, the helpers' included. -->
       <Custom Action="WaitForFiles" Before="DeleteServices" />
       <Custom Action="SetupReset" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot;" />

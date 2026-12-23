@@ -228,6 +228,7 @@ runs:
           '-d', "Version=$version",
           '-d', "UpgradeCode=$env:UPGRADE_CODE",
           '-d', "BinaryName=$env:BINARY_NAME",
+          '-d', "UpdaterName=$([IO.Path]::GetFileNameWithoutExtension($env:BINARY_NAME))",
           '-d', "BinarySource=$((Resolve-Path -LiteralPath $env:BINARY).Path)",
           '-d', "InstallDirName=$env:INSTALL_DIR",
           '-d', "DataDirName=$env:DATA_DIR",

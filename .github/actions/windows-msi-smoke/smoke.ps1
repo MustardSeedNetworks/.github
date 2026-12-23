@@ -1,7 +1,7 @@
 # The windows-msi-smoke action's test. Inputs arrive in the environment.
 $ErrorActionPreference = 'Stop'
 
-$msi = (Resolve-Path -LiteralPath $env:MSI).Path
+$msi = $firstMsi = (Resolve-Path -LiteralPath $env:MSI).Path
 $binary = Join-Path $env:ProgramFiles (Join-Path $env:INSTALL_DIR $env:BINARY_NAME)
 $dataDir = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) $env:DATA_DIR
 $ruleName = "$env:PRODUCT web interface"
@@ -78,6 +78,72 @@ function Assert-ServiceEnvironment([string]$when) {
 # An in-place update leaves the executables it replaced beside the new one.
 function New-ReplacedBinaries {
     foreach ($suffix in '.old', '.old1') { Copy-Item -LiteralPath $binary -Destination "$binary$suffix" }
+}
+
+# What the updater keeps beside the data: a rollback point and an attempt that
+# holds copies of it, for the system and administrators alone. Where that is
+# depends on the product, so the test fills both places it can be.
+$updaterName = [IO.Path]::GetFileNameWithoutExtension($env:BINARY_NAME)
+$programData = Split-Path -Parent $dataDir
+function New-UpdaterFolder([string]$path) {
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+    New-Item -ItemType Directory -Force -Path $path | Out-Null
+    Set-Acl -LiteralPath $path -AclObject $acl
+    Set-Content -LiteralPath (Join-Path $path 'copy.db') -Value 'x'
+}
+
+# Puts a program in the product's place that answers `update --unfinished` with 3,
+# as one with a cut-off update does; what makes it so is the product's own test.
+# Anything else it hands to the product, which keeps running under a name that an
+# in-place update leaves behind.
+$standIn = Join-Path $env:RUNNER_TEMP 'unfinished.exe'
+function Set-Unfinished {
+    if (-not (Test-Path -LiteralPath $standIn)) {
+        $source = @'
+using System; using System.Diagnostics;
+public static class StandIn {
+    public static int Main(string[] args) {
+        if (string.Join(" ", args) == "update --unfinished") {
+            Console.Error.WriteLine("smoke: an update was cut off");
+            return 3;
+        }
+        string quoted = args.Length == 0 ? "" : "\"" + string.Join("\" \"", args) + "\"";
+        ProcessStartInfo start = new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName + ".old9", quoted);
+        start.UseShellExecute = false;
+        using (Process product = Process.Start(start)) { product.WaitForExit(); return product.ExitCode; }
+    }
+}
+'@
+        $file = Join-Path $env:RUNNER_TEMP 'unfinished.cs'
+        Set-Content -LiteralPath $file -Value $source
+        # Only Windows PowerShell can write an executable.
+        powershell.exe -NoProfile -NonInteractive -Command "Add-Type -Path '$file' -OutputAssembly '$standIn' -OutputType ConsoleApplication"
+        if ($LASTEXITCODE -ne 0) { throw "could not build the stand-in" }
+    }
+    Move-Item -LiteralPath $binary -Destination "$binary.old9" -Force
+    Copy-Item -LiteralPath $standIn -Destination $binary
+}
+function Clear-Unfinished {
+    Remove-Item -LiteralPath $binary -Force
+    Move-Item -LiteralPath "$binary.old9" -Destination $binary
+}
+
+# An update that was cut off has to be finished before the product goes, and an
+# uninstall says so before it stops or removes anything.
+function Assert-RefusedMidUpdate {
+    $served = (Get-CimInstance Win32_Service -Filter "Name='$env:SERVICE'").ProcessId
+    Set-Unfinished
+    $log = Join-Path $logs 'refused.log'
+    $exit = (Start-Process msiexec.exe -ArgumentList @('/x', "`"$msi`"", '/qn', '/l*v', "`"$log`"") -Wait -PassThru).ExitCode
+    if ($exit -ne 1603) { throw "the uninstall during an unfinished update exited $exit, not 1603" }
+    if (-not (Select-String -LiteralPath $log -SimpleMatch 'smoke: an update was cut off' -Quiet)) {
+        throw "refused.log does not hold what the product said"
+    }
+    $still = (Get-CimInstance Win32_Service -Filter "Name='$env:SERVICE'").ProcessId
+    if (-not $still -or $still -ne $served) { throw "the refused uninstall stopped the service (process $served, now $still)" }
+    Clear-Unfinished
+    Write-Host "An unfinished update held the uninstall back with 1603 and its reason in the log; the service ran on."
 }
 
 function Assert-Shortcut {
@@ -361,12 +427,16 @@ $before = Get-HostState
 Assert-NoRestart
 Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'install.log')
 Assert-Installed $before
+Assert-RefusedMidUpdate
 Start-Copies
 New-ReplacedBinaries
+$updaterCopy = Join-Path $programData ".$updaterName-rollback"
+New-UpdaterFolder $updaterCopy
 Invoke-Msi @('/x', "`"$msi`"") (Join-Path $logs 'uninstall.log')
 Compare-HostState $before (Get-HostState) 'After uninstall'
 Assert-Removed 'After uninstall'
 if (-not (Test-Path -LiteralPath $dataDir)) { throw "uninstall removed $dataDir without PURGE=1" }
+if (-not (Test-Path -LiteralPath $updaterCopy)) { throw "uninstall removed $updaterCopy without PURGE=1" }
 Write-Host "Data kept in $dataDir."
 
 Set-StaleRuntimeDirs
@@ -396,9 +466,45 @@ Assert-ServiceEnvironment 'After a repair'
 # replaces its own, so the test takes back what it planted.
 foreach ($name in $runtimeDirs.Keys) { Remove-Item -LiteralPath (Join-Path $dataDir $name 'stale.sock') -Force }
 Start-Copies
+# One of a similar name is not the updater's, and neither is a link: anyone may
+# make one here, to a folder that is not theirs.
+$notOurs = Join-Path $programData ".$updaterName-notes"
+New-UpdaterFolder $notOurs
+New-UpdaterFolder (Join-Path $programData ".$updaterName-update-smoke")
+$linked = Join-Path $programData ".$updaterName-update-link"
+New-Item -ItemType Junction -Path $linked -Target $notOurs | Out-Null
+# Nor is one that others may write to, though administrators own it.
+$shared = Join-Path $programData ".$updaterName-update-shared"
+New-UpdaterFolder $shared
+$acl = Get-Acl -LiteralPath $shared
+$acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)')
+Set-Acl -LiteralPath $shared -AclObject $acl
 Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log')
 Compare-HostState $before (Get-HostState) 'After a purge'
 Assert-Removed 'After a purge'
 if (Test-Path -LiteralPath $dataDir) { throw "PURGE=1 left $dataDir behind" }
 if (Test-Path -LiteralPath $serviceKey) { throw "the uninstall left $serviceKey behind" }
-Write-Host "PURGE=1 removed $dataDir."
+$left = @(Get-ChildItem -LiteralPath $programData -Force -Filter ".$updaterName-*" | ForEach-Object Name)
+if (($left -join ' ') -ne ".$updaterName-notes .$updaterName-update-link .$updaterName-update-shared") { throw "PURGE=1 left the updater's copies of the data, or took too much: '$($left -join ' ')'" }
+if (-not (Test-Path -LiteralPath (Join-Path $notOurs 'copy.db'))) { throw "PURGE=1 deleted through a link" }
+(Get-Item -LiteralPath $linked -Force).Delete()
+Remove-Item -LiteralPath $shared -Recurse -Force
+Remove-Item -LiteralPath $notOurs -Recurse -Force
+Write-Host "PURGE=1 removed $dataDir and the updater's copies of it."
+
+# The updater runs the installer in the middle of an update, which looks
+# unfinished too, so that must never hold an upgrade back. Nor may it hold back
+# PURGE=1, the way to remove everything without finishing.
+Invoke-Msi @('/i', "`"$firstMsi`"") (Join-Path $logs 'unfinished-install.log')
+if ($env:NEWER_MSI) {
+    Set-Unfinished
+    Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'unfinished-upgrade.log')
+    Assert-Installed $before
+    Write-Host "An unfinished update did not hold the upgrade back."
+}
+Set-Unfinished
+Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'unfinished-purge.log')
+Compare-HostState $before (Get-HostState) 'After a purge during an unfinished update'
+Assert-Removed 'After a purge during an unfinished update'
+if (Test-Path -LiteralPath $dataDir) { throw "PURGE=1 during an unfinished update left $dataDir behind" }
+Write-Host "PURGE=1 removed everything during an unfinished update."
