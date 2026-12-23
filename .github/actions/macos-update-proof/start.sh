@@ -33,6 +33,19 @@ cut_off() {
   launchctl bootout "system/$JOB" 2>/dev/null
   sleep 2
 }
+# boot: run the job that settles a cut-off update, as launchd does at a start of
+# the Mac. The package's scripts outlive the updater that cut_off ends, and
+# rewrite the job's file. No boot finds them running, so they end first.
+boot() {
+  for _ in $(seq 120); do
+    pgrep -fl '/(pre|post)install( |$)' || break
+    sleep 1
+  done
+  launchctl bootout "system/$JOB-boot" 2>/dev/null
+  launchctl bootstrap system "/Library/LaunchDaemons/$JOB-boot.plist" && return
+  plutil -lint "/Library/LaunchDaemons/$JOB-boot.plist"
+  fail "launchd does not take the job that settles an update"
+}
 up() { curl -sk --max-time 3 "https://127.0.0.1:$PORT/__version" | grep -q "$1"; }
 
 loaded() { launchctl print "system/com.$NAME" >/dev/null 2>&1 || launchctl print "system/$JOB" >/dev/null 2>&1; }

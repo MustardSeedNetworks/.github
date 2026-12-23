@@ -13,8 +13,7 @@ cut_off
 
 echo "== $LATER is installed over it"
 installer -pkg "/tmp/pkgs/v$LATER/$NAME-$LATER-darwin-arm64.pkg" -target / || fail "$LATER does not install"
-launchctl bootout "system/$JOB-boot" 2>/dev/null
-launchctl bootstrap system "/Library/LaunchDaemons/$JOB-boot.plist"
+boot
 for _ in $(seq 300); do [ -z "$(attempt)" ] && break; sleep 1; done
 # The mark goes before the settle job is done.
 for _ in $(seq 120); do pgrep -f "^$D/$NAME update" >/dev/null || break; sleep 1; done

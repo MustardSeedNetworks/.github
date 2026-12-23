@@ -39,8 +39,7 @@ unload() {
 DATA=$(dirname "$(find "$D" -name update.json -not -path "*/.$NAME-update-*" | head -1)")
 
 echo "== it settles, as after a boot"
-launchctl bootout "system/$JOB-boot" 2>/dev/null
-launchctl bootstrap system "/Library/LaunchDaemons/$JOB-boot.plist"
+boot
 # launchd may hold back a job that ran moments ago, so wait for the result.
 for _ in $(seq 300); do [ -z "$(attempt)" ] && break; sleep 1; done
 [ -z "$(attempt)" ] || { launchctl print "system/$JOB-boot"; tail -5 "$LOG"; fail "the update that was cut off was not settled"; }
