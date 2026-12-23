@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [cut, full_disk]
+        part: [cut, cut_update, forward]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: b77ca3b4a0cf80cc16b8d54fd4bbe6fa22ba5e22
+          ref: ${{ matrix.part == 'forward' && '871f7bb5c6ac39cc739c247830fe11b5f2a510fa' || 'b77ca3b4a0cf80cc16b8d54fd4bbe6fa22ba5e22' }}
           path: roots-new
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

@@ -624,6 +624,9 @@ class Move(windows.Acceptance):
         ok, detail = self.msi("/i", TEMP / "new.msi")
         self.check(ok and self.wait_up(NIAC), "uninstalled and installed again, the service is back", detail)
         self.check(self.saved() == "before", "with its data", self.saved())
+        self.save("by hand")
+        self.holds("the next nightly run after that", "0.162.0", "by hand", False, self.task("NiAC Update"))
+        self.save("before")
 
     def undoing(self, *args: str) -> subprocess.Popen[bytes]:
         with (TEMP / "said.txt").open("wb") as out:
@@ -728,6 +731,91 @@ class Move(windows.Acceptance):
         self.mute()
         self.purge("after the full disk")
 
+    def forward(self) -> None:
+        """Both releases have the provenance under its new name, and look for it there."""
+        self.say("0.163.0 is undone, and then it is installed")
+        self.newer()
+        self.mute("0.163.0")
+        run = self.update()
+        self.wait_up(NIAC)
+        self.holds("the undone update", "0.162.0", "before", False, f"exited {run.returncode} {(run.stdout + run.stderr)[-900:]}")
+        self.check(run.returncode != 0 and "rolled back" in self.status(), "it says so", self.status())
+        self.mute()
+        self.save("mine")
+        run = self.update()
+        self.wait_up(NIAC)
+        self.check(run.returncode == 0 and self.version(NIAC) == "0.163.0", "0.162.0 updates itself to 0.163.0", (run.stdout + run.stderr)[-900:])
+        self.holds("the update", "0.163.0", "mine", False)
+        self.sign_in(NIAC, "after the update")
+        self.say("and back to 0.162.0, as an administrator asks for it")
+        (NEW / "update-request.json").write_text(json.dumps(
+            {"action": "rollback", "trigger": "request", "requestedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "by": "admin"}))
+        said = self.task("NiAC Update")
+        self.wait_up(NIAC)
+        self.holds("the rollback", "0.162.0", "mine", False, said)
+        self.purge("after it")
+
+    def gone(self) -> bool:
+        return not (windows.PROGRAMS / NIAC.binary).exists()
+
+    def cut_update(self) -> None:
+        """An ordinary update moves the program aside before its installer runs."""
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateMutexW.restype = ctypes.c_void_p
+        kernel.ReleaseMutex.argtypes = kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        for when, by_hand in (("before the installer", "newer"), ("before the installer", "uninstall"), ("inside the installer", "uninstall")):
+            self.say(f"an ordinary update is cut off {when}; by hand: {by_hand}")
+            self.newer()
+            busy = None
+            if when == "before the installer":  # another installation is under way, and the updater waits for it
+                busy = kernel.CreateMutexW(None, True, "Global\\_MSIExecute")
+                self.check(bool(busy) and ctypes.get_last_error() == 0, "Windows Installer is busy", str(ctypes.get_last_error()))
+            updater = self.undoing("--source", str(TEMP / "releases"))
+            until = time.monotonic() + 200
+            while not self.gone() and updater.poll() is None and time.monotonic() < until:
+                time.sleep(0.002)
+            time.sleep(4 if busy else 1)
+            was = self.gone(), updater.poll() is None
+            updater.kill()
+            updater.wait(30)
+            if not busy:
+                self.ps("Stop-Process -Name msiexec -Force")
+            self.end_updaters()
+            if busy:
+                kernel.ReleaseMutex(busy)
+                kernel.CloseHandle(busy)
+            time.sleep(20)
+            print("      what is there:", self.ps(
+                "Get-ChildItem \"$env:ProgramFiles\\NiAC\" -ErrorAction SilentlyContinue | Out-String; "
+                "Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' | Where-Object DisplayName -EQ 'NiAC' | "
+                "Select-Object DisplayName, DisplayVersion | Out-String").stdout, flush=True)
+            self.check(was == (True, True) and bool(self.found()), f"it was cut off there, with {self.program()} and {self.saved()!r}",
+                       f"{was} {self.found()}\n{self.said()}")
+            if self.gone():
+                self.restart()
+                self.check(not self.version(NIAC), "without its program the service does not start")
+            release, package = ("0.163.0", "next.msi") if by_hand == "newer" else ("0.162.0", "new.msi")
+            code = self.ps(r"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
+                           "Where-Object DisplayName -EQ 'NiAC' | ForEach-Object PSChildName").stdout.strip()
+            print("      on record:", code or "nothing", flush=True)
+            if by_hand == "uninstall" and code:
+                self.uninstall(NIAC, Path(code), purge=False)
+            ok, detail = self.msi("/i", TEMP / package)
+            self.check(ok and self.wait_up(NIAC) and self.version(NIAC) == release, f"{release} by hand answers", detail)
+            self.check(self.saved() == "before", "with its data", self.saved())
+            self.save("by hand")
+            self.holds("the next nightly run", release, "by hand", False, self.task("NiAC Update"))
+            for name in ("NiAC Update after start", "NiAC Update"):
+                text = f"saved {time.monotonic():.0f}"
+                self.save(text)
+                self.holds(name, release, text, False, self.task(name))
+            self.sign_in(NIAC, "after it")
+            self.purge("after the cut update")
+            for path in windows.DATA.glob(".niac-*"):
+                print("      left beside the data folder:", path, flush=True)
+                shutil.rmtree(path, ignore_errors=True)
+
     def refused(self) -> None:
         self.say("0.161.0 is offered a release whose provenance file has the new name")
         self.install(NIAC, TEMP / "old.msi", "0.161.0")
@@ -749,12 +837,13 @@ NIAC = next(p for p in windows.PRODUCTS if p.name == "niac")
 if __name__ == "__main__":
     # The updater also wants the running release's own package, to go back to.
     for version, built in (("0.161.0", "old.msi"), ("0.162.0", "new.msi"), ("0.163.0", "next.msi")):
-        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk"):
+        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward"):
             continue  # the others are about 0.162.0
         release, package = TEMP / f"releases/v{version}", f"niac-{version}-windows-amd64.msi"
         release.mkdir(parents=True)
         shutil.copy(TEMP / built, release / package)
-        for name in (f"{package}.cosign.bundle", "checksums.txt", "checksums.txt.cosign.bundle", "niac-slsa-provenance.intoto.jsonl"):
+        for name in (f"{package}.cosign.bundle", "checksums.txt", "checksums.txt.cosign.bundle",
+                     "niac-provenance.intoto.jsonl" if sys.argv[1] == "forward" else "niac-slsa-provenance.intoto.jsonl"):
             (release / name).touch()
     packages = (TEMP / "niac-0.161.0-windows-amd64.msi", TEMP / "niac-0.162.0-windows-amd64.msi")
     move = Move({"niac": packages}, prepare_browser(TEMP / "browser"))
