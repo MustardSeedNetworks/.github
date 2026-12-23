@@ -73,6 +73,13 @@ runs:
         PRODUCT: ${{ inputs.product }}
       run: sudo "$GITHUB_ACTION_PATH/later.sh" "$PRODUCT"
 
+    - name: An update cut off while its package writes the settle job settles
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        PRODUCT: ${{ inputs.product }}
+      run: sudo "$GITHUB_ACTION_PATH/postinstall.sh" "$PRODUCT"
+
     - name: The uninstaller finishes an update that was cut off
       if: ${{ !cancelled() }}
       shell: bash

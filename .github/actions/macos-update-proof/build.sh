@@ -50,6 +50,22 @@ for version in 0.98.0 0.99.0 0.99.2; do
   package "$version" "/tmp/$NAME-$version"
 done
 
+# A release whose settle job file is so large that writing it takes a while. The
+# packages are built with the product's own scripts, so postinstall.sh can stop
+# them in the middle of it.
+boot_plist=deploy/launchd/com.$NAME.update-boot.plist
+cp "$boot_plist" /tmp/boot.plist
+python3 - "$boot_plist" <<'P'
+import sys
+with open(sys.argv[1], "a") as file:
+    file.write("<!--" + ("x" * 99 + "\n") * 2_000_000 + "-->\n")
+P
+CGO_ENABLED=$cgo go build -trimpath \
+  -ldflags "-X $(go list -m)/internal/version.Version=0.99.3" -o "/tmp/$NAME-0.99.3" "./cmd/$NAME"
+package 0.99.3 "/tmp/$NAME-0.99.3"
+mv "$boot_plist" /tmp/large-boot.plist
+cp /tmp/boot.plist "$boot_plist"
+
 # A release that never comes up.
 mkdir -p /tmp/broken
 cat >/tmp/broken/main.go <<'G'
