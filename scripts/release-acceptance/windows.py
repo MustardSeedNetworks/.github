@@ -220,6 +220,12 @@ foreach ($try in 1..60) {{
             self.uninstall(product, new, purge=True)
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and a purge")
 
+    def service_errors(self, product: Product) -> str:
+        """What Windows recorded about the service: the updater cannot say why it did not start."""
+        return self.ps("Get-WinEvent -FilterHashtable @{LogName='Application','System'; Level=1,2,3; StartTime=(Get-Date).AddMinutes(-5)} "
+                       f"-ErrorAction SilentlyContinue | Where-Object {{ $_.ProviderName -eq '{product.service}' -or $_.Message -match '{product.title}' }} | "
+                       "Sort-Object TimeCreated | ForEach-Object { \"$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName): $($_.Message)\" }").stdout[-3000:]
+
     def update_itself(self, product: Product, releases: Path) -> None:
         """The previous release installs the new one with its own updater."""
         self.install(product, self.packages[product.name][0], "previous release")
@@ -227,8 +233,9 @@ foreach ($try in 1..60) {{
         self.set_up(product)
         run = subprocess.run([str(PROGRAMS / product.binary), "update", "--source", str(releases)], capture_output=True, text=True,
                              encoding="utf-8", errors="replace", timeout=1200, check=False)
-        self.check(run.returncode == 0 and self.wait_up(product) and self.version(product) not in ("", was),
-                   f"{product.name}: {was} updates itself to {self.version(product)}", (run.stdout + run.stderr)[-1500:])
+        updated = run.returncode == 0 and self.wait_up(product) and self.version(product) not in ("", was)
+        self.check(updated, f"{product.name}: {was} updates itself to {self.version(product)}",
+                   "" if updated else (run.stdout + run.stderr)[-1500:] + self.service_errors(product))
         self.sign_in(product, "after it updated itself")
         # An updater that replaces the files alone leaves the previous .msi registered.
         code = self.ps(r"(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
