@@ -758,6 +758,125 @@ class Move(windows.Acceptance):
             self.back_again()
         self.purge("after it")
 
+    # What Windows Installer does over a version that is already on record.
+
+    def records(self) -> list[str]:
+        run = self.ps(r"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
+                      "Where-Object DisplayName -EQ 'NiAC' | ForEach-Object { \"$($_.PSChildName) $($_.DisplayVersion)\" }")
+        return run.stdout.split("\n")[:-1] if run.stdout.strip() else []
+
+    def log_installer(self) -> None:
+        self.ps("New-Item -Force 'HKLM:\\Software\\Policies\\Microsoft\\Windows\\Installer' | Out-Null; "
+                "Set-ItemProperty 'HKLM:\\Software\\Policies\\Microsoft\\Windows\\Installer' Logging voicewarmupx; Restart-Service msiserver -Force")
+
+    def installer_logs(self, what: str) -> None:
+        """Each log since the last look: how it was called, what it did with the files, and why it failed."""
+        for folder in (Path("C:/Windows/Temp"), Path(os.environ["TEMP"])):
+            for path in sorted(folder.glob("MSI*.LOG"), key=lambda p: p.stat().st_mtime):
+                try:
+                    lines = path.read_text(encoding="utf-16", errors="replace").splitlines()
+                    path.unlink()
+                except OSError as e:
+                    print("      ", path, e, flush=True)
+                    continue
+                keep = [n for n, line in enumerate(lines) if re.search(
+                    r"Command Line:|Component: (Binary|DataDir|Firewall|ServiceEnvironment);|Return value 3|MainEngineThread is returning|REINSTALL|"
+                    r"Error \d+|MigrateFeatureStates|File: .*niac.exe|completed success|reconfigur|failed\.|source(list)?.*(invalid|not)|1706|1316", line)]
+                bad = [n for n, line in enumerate(lines) if "Return value 3" in line][:1]
+                keep = sorted(set(keep) | {m for n in bad for m in range(max(0, n - 14), n)})
+                print(f"      log {what} {path.name}:", *[lines[n][:260] for n in keep[:60]], sep="\n        ", flush=True)
+
+    def state(self) -> dict[str, object]:
+        run = self.ps("$s = Get-CimInstance Win32_Service -Filter \"Name='NiACSimulator'\"; \"$($s.State) $($s.StartMode)\"; "
+                      "(Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NiACSimulator' -ErrorAction SilentlyContinue).Environment -join ','; "
+                      "@(Get-NetFirewallRule -DisplayName 'NiAC web interface' -ErrorAction SilentlyContinue).Count; "
+                      "(Get-ScheduledTask 'NiAC*' | Sort-Object TaskName | ForEach-Object { \"$($_.TaskName):$($_.State)\" }) -join ','; "
+                      "(Get-Acl 'C:\\ProgramData\\NiAC').Sddl")
+        return {"program": self.program(), "answers": self.version(NIAC), "windows": run.stdout.split("\n")[:-1], "saved": self.saved(), "records": self.records()}
+
+    def repair(self) -> None:
+        import winreg
+        self.log_installer()
+        self.say("A: the updater is ended after 0.163.0 is on, before it is seen to answer")
+        self.newer()
+        self.mute("0.163.0")
+        updater = self.undoing("--source", str(TEMP / "releases"))
+        until = time.monotonic() + 200
+        while self.program() != "0.163.0" and time.monotonic() < until:
+            time.sleep(0.3)
+        time.sleep(15)
+        updater.kill()
+        updater.wait(30)
+        self.end_updaters()
+        self.mute()
+        self.restart()
+        self.wait_up(NIAC)
+        self.save("on 0.163.0")
+        self.check(self.version(NIAC) == "0.163.0" and bool(self.found()), "0.163.0 answers, and the update is unfinished", str(self.state()))
+        self.installer_logs("of the update")
+        for name in ("NiAC Update after start", "NiAC Update"):
+            self.holds(name, "0.163.0", "on 0.163.0", False, self.task(name))
+            self.check(self.version(NIAC) == "0.163.0", "the service answers after it", str(self.state()))
+            self.installer_logs(name)
+        self.cleared()
+
+        self.say("B: cut at the start of the installer, then 0.163.0 by hand")
+        self.newer()
+        updater = self.undoing("--source", str(TEMP / "releases"))
+        until = time.monotonic() + 200
+        while not self.gone() and updater.poll() is None and time.monotonic() < until:
+            time.sleep(0.002)
+        time.sleep(1)
+        updater.kill()
+        updater.wait(30)
+        self.ps("Stop-Process -Name msiexec -Force")
+        self.end_updaters()
+        time.sleep(20)
+        print("      after the cut:", self.state(), flush=True)
+        self.installer_logs("of the cut")
+        ok, detail = self.msi("/i", TEMP / "next.msi")
+        self.check(ok and self.wait_up(NIAC) and self.version(NIAC) == "0.163.0", "0.163.0 by hand answers", detail)
+        self.installer_logs("by hand")
+        for name in ("NiAC Update", "NiAC Update"):
+            self.save("by hand")
+            self.holds(name, "0.163.0", "by hand", False, self.task(name))
+            self.check(self.version(NIAC) == "0.163.0", "the service answers after it", str(self.state()))
+            self.installer_logs(name)
+        self.cleared()
+
+        for mode in ("", "amus", "vamus"):
+            for package in (TEMP / "next.msi", TEMP / "releases/v0.163.0/niac-0.163.0-windows-amd64.msi"):
+                self.say(f"C: {package.name} over itself, with niac.exe moved aside, REINSTALLMODE={mode or 'not set'}")
+                self.install(NIAC, TEMP / "next.msi", "0.163.0")
+                self.save("mine")
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\NiACSimulator", 0, winreg.KEY_SET_VALUE) as key:
+                    winreg.SetValueEx(key, "Environment", 0, winreg.REG_MULTI_SZ, ["NIAC_PROOF=kept"])
+                before = self.state()
+                self.stop()
+                exe = windows.PROGRAMS / NIAC.binary
+                exe.rename(str(exe) + ".old")
+                begun = time.monotonic()
+                more = ["REINSTALL=ALL", f"REINSTALLMODE={mode}"] if mode else []
+                ok, detail = self.msi("/i", package, "/norestart", "REBOOT=ReallySuppress", "FIREWALL=1", "TRUSTCERT=0", "OPENSETUP=0", *more)
+                print(f"      {ok} after {time.monotonic() - begun:.0f} s: {detail[:30]!r}", flush=True)
+                self.wait_up(NIAC)
+                after = self.state()
+                self.check(ok and before == after, "everything is as it was", f"{before}\n        {after}")
+                if not ok:
+                    log = self.logs / f"{package.stem}-i.log"
+                    lines = log.read_text(encoding="utf-16", errors="replace").splitlines()
+                    bad = [n for n, line in enumerate(lines) if "Return value 3" in line][:1]
+                    print("      why:", *[lines[m][:260] for n in bad for m in range(max(0, n - 16), n + 1)], sep="\n        ", flush=True)
+                self.cleared()
+
+    def cleared(self) -> None:
+        for record in self.records():
+            ok, detail = self.msi("/x", Path(record.split()[0]), "PURGE=1")
+            self.check(ok, f"{record} can be removed", detail)
+        self.check(not self.records() and not NEW.exists(), "nothing is left on record", f"{self.records()} {NEW.exists()}")
+        for path in [*windows.DATA.glob(".niac-*"), NEW, windows.PROGRAMS / "NiAC"]:
+            shutil.rmtree(path, ignore_errors=True)
+
     def back_again(self) -> None:
         text = self.saved()
         self.say("and back to 0.162.0, as an administrator asks for it")
@@ -862,7 +981,7 @@ NIAC = next(p for p in windows.PRODUCTS if p.name == "niac")
 if __name__ == "__main__":
     # The updater also wants the running release's own package, to go back to.
     for version, built in (("0.161.0", "old.msi"), ("0.162.0", "new.msi"), ("0.163.0", "next.msi")):
-        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward"):
+        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward", "repair"):
             continue  # the others are about 0.162.0
         release, package = TEMP / f"releases/v{version}", f"niac-{version}-windows-amd64.msi"
         release.mkdir(parents=True)
