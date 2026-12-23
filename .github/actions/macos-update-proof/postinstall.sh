@@ -37,8 +37,12 @@ before, end = seen(path), time.monotonic() + 180
 while (now := seen(path)) == before and not (beside := large()):
     if time.monotonic() > end:
         sys.exit(1)
-subprocess.run(["pkill", "-9", "-f", "(^|/)(cp|install) |/(pre|post)install( |$)"])
-subprocess.run(["pkill", "-9", "-x", "installer|installd|package_script_service"])
+# The installer's services can start the package's script after this, so until none is left.
+everything = "(^|/)(cp|install) |/(pre|post)install( |$)|/usr/sbin/installer|/(installd|package_script_service)( |$)"
+quiet = 0
+while quiet < 5 and time.monotonic() < end:
+    quiet = quiet + 1 if subprocess.run(["pkill", "-9", "-f", everything]).returncode else 0
+    time.sleep(0.1 if quiet else 0)
 print("being written, inode and bytes:", now if now != before else beside, "then cut off with:", seen(path), large(), "before:", before)
 for name in large():
     os.unlink(name)
