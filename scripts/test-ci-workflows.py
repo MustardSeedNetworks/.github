@@ -337,41 +337,178 @@ class ReusableWorkflows(unittest.TestCase):
         self.assertNotIn("cache/restore", save)
         self.assertNotIn("restore-keys", text)
 
-    def run_full_suite(self, result: str, event: str, open_issue: str = "", api: str = "true") -> list[str]:
-        """The action's own script against a fake gh. Returns the gh calls it made."""
-        text = (ROOT / ".github" / "actions" / "full-suite" / "action.yml").read_text()
-        script = textwrap.dedent(text[text.index("      run: |\n") + len("      run: |\n"):])
+    def run_script(self, path: Path, env: dict[str, str], answers: dict[str, object], tools: dict[str, str] | None = None):
+        """A step's own script against a fake gh. Returns the exit code, the gh calls and the job outputs.
+
+        `answers` maps the start of an API path to GitHub's answer, on which the script's own --jq runs. A list
+        in a tuple holds one answer per call, the last one repeating. An API path without an answer fails.
+        """
+        text = path.read_text()
+        lines = text[text.rindex("run: |\n") + len("run: |\n"):]
         with tempfile.TemporaryDirectory() as tmp:
-            gh, log = Path(tmp) / "gh", Path(tmp) / "log"
-            gh.write_text(f'#!/bin/sh\necho "$*" >> {log}\n[ "$1" != api ] || {api}\n[ "$2" != list ] || echo "{open_issue}"\n')
-            (Path(tmp) / "sleep").symlink_to("/usr/bin/true")
-            gh.chmod(0o755)
-            env = {
-                **os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "RESULT": result, "TITLE": "T",
-                "GITHUB_EVENT_NAME": event, "GITHUB_SERVER_URL": "https://x", "GITHUB_REPOSITORY": "o/r",
-                "GITHUB_RUN_ID": "1", "GITHUB_SHA": "abc",
-            }
-            subprocess.run(["bash", "-c", script], env=env, check=True, capture_output=True)
-            return log.read_text().splitlines()
+            log, out, data = (Path(tmp) / n for n in ("log", "out", "data"))
+            out.touch()
+            log.touch()
+            data.write_text(json.dumps({k: list(v) if isinstance(v, tuple) else [v] for k, v in answers.items()}))
+            fake = textwrap.dedent(f"""\
+                #!{sys.executable}
+                import json, subprocess, sys
+                args = sys.argv[1:]
+                calls = open({str(log)!r}).read().splitlines()
+                open({str(log)!r}, "a").write(json.dumps(args) + "\\n")
+                if args[0] != "api":
+                    sys.exit()
+                path = next(a for a in args if a.startswith("repos/"))
+                answers = json.load(open({str(data)!r}))
+                key = next((k for k in answers if path.startswith("repos/o/r/" + k)), None)
+                if key is None:
+                    sys.exit(1)
+                seen = sum(any(a.startswith("repos/o/r/" + key) for a in json.loads(c)) for c in calls)
+                answer = answers[key][min(seen, len(answers[key]) - 1)]
+                if "--jq" in args:
+                    sys.exit(subprocess.run(["jq", "-r", args[args.index("--jq") + 1]], input=json.dumps(answer), text=True).returncode)
+                """)
+            for name, body in {"gh": fake, "sleep": "#!/bin/sh\n", **(tools or {})}.items():
+                (Path(tmp) / name).write_text(body)
+                (Path(tmp) / name).chmod(0o755)
+            run = subprocess.run(
+                ["bash", "-c", textwrap.dedent(lines)], capture_output=True, text=True,
+                env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "GH_REPO": "o/r", "GITHUB_OUTPUT": str(out), **env},
+            )
+            return run.returncode, [json.loads(c) for c in log.read_text().splitlines()], out.read_text()
 
     def test_full_suite_marks_only_a_success_as_passed(self) -> None:
+        action = ROOT / ".github" / "actions" / "full-suite" / "action.yml"
+        env = {"GITHUB_SERVER_URL": "https://x", "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "1", "GITHUB_SHA": "abc"}
         for result, state in (("success", "success"), ("failure", "failure"), ("cancelled", "failure"), ("", "failure")):
             with self.subTest(result=result):
-                calls = self.run_full_suite(result, "merge_group")
-                self.assertEqual(len(calls), 1, calls)
-                self.assertIn(f"statuses/abc -f state={state} -f context=Full Suite", calls[0])
+                code, calls, _ = self.run_script(action, {**env, "RESULT": result}, {"statuses/abc": {}})
+                self.assertEqual((code, len(calls)), (0, 1), calls)
+                self.assertIn(f"state={state}", calls[0])
+        # In the queue a failed post must not eject a PR that passed.
+        code, calls, _ = self.run_script(action, {**env, "RESULT": "success"}, {})
+        self.assertEqual((code, len(calls)), (0, 3), calls)
 
-    def test_a_nightly_failure_opens_one_issue_and_a_pass_closes_it(self) -> None:
-        for result, issue, want in (
-            ("failure", "", "issue create"), ("failure", "7", "issue comment 7"), ("success", "7", "issue close 7"),
+    def run_nightly_start(self, now: str, *looks: list[tuple[str, str | None]], title: str = "Nightly full suite", created: str = "08:30:00"):
+        """`looks` is what each look for tonight's run finds, as (status, conclusion)."""
+        runs = [{"workflow_runs": [
+            {"display_title": title, "status": s, "conclusion": c, "html_url": "https://run", "created_at": f"2026-12-23T{created}Z"} for s, c in look]} for look in looks]
+        # Fixes the clock, and answers `-d @N` as GNU date does.
+        clock = (
+            f"#!{sys.executable}\nimport sys, datetime as d\nn = d.datetime.fromisoformat('{now}+00:00')\na = sys.argv\n"
+            "t = d.datetime.fromtimestamp(int(a[a.index('-d') + 1][1:]), d.timezone.utc) if '-d' in a else n\n"
+            "print(int(t.timestamp()) if a[-1] == '+%s' else t.strftime(a[-1][1:]))\n")
+        code, calls, out = self.run_script(
+            WORKFLOWS / "nightly-start.yml", {}, {"actions/workflows/ci.yml/runs": tuple(runs)}, {"date": clock})
+        started = [c for c in calls if c[0] == "workflow"]
+        return code, calls, started, "missing=true" in out
+
+    def test_the_nightly_run_starts_once_a_night(self) -> None:
+        running = ("in_progress", None)
+        for now, since in (("2026-12-23T08:00:01", "23"), ("2026-12-24T07:59:59", "23"), ("2026-12-24T18:00:00", "24")):
+            with self.subTest(now=now):
+                code, calls, started, _ = self.run_nightly_start(now, [running])
+                self.assertEqual((code, started), (0, []))
+                self.assertIn(f"created=>=2026-12-{since}T08:00:00Z", calls[0])
+                self.assertIn("actor=github-actions[bot]", calls[0])
+        dispatch = [["workflow", "run", "ci.yml", "--ref", "main", "-f", "nightly=true"]]
+        self.assertEqual(self.run_nightly_start("2026-12-23T09:00:00", [], [], [running])[::2], (0, dispatch))
+        # Dispatched but never listed: red.
+        self.assertEqual(self.run_nightly_start("2026-12-23T09:00:00", [])[0], 1)
+
+    def test_only_a_run_that_can_report_counts_as_tonights(self) -> None:
+        for status, conclusion, again in (
+            ("queued", None, False), ("in_progress", None, False), ("completed", "success", False), ("completed", "failure", False),
+            ("completed", "cancelled", True), ("completed", "skipped", True), ("completed", "timed_out", True),
+            ("completed", "startup_failure", True),
         ):
-            with self.subTest(result=result, issue=issue):
-                self.assertIn(want, self.run_full_suite(result, "schedule", issue)[-1])
-        self.assertIn("issue list --state open --author app/github-actions", self.run_full_suite("success", "schedule")[-1])
+            with self.subTest(status=status, conclusion=conclusion):
+                started = self.run_nightly_start("2026-12-23T09:00:00", [(status, conclusion)], [("queued", None)])[2]
+                self.assertEqual(bool(started), again)
+        # Another bot's dispatch of ci.yml on main is not the nightly run.
+        self.assertTrue(self.run_nightly_start("2026-12-23T09:00:00", [("in_progress", None)], title="CI")[2])
 
-    def test_a_failed_status_post_neither_fails_the_queue_nor_hides_the_issue(self) -> None:
-        self.assertEqual(len(self.run_full_suite("success", "merge_group", api="exit 1")), 3)
-        self.assertIn("issue create", self.run_full_suite("failure", "schedule", api="exit 1")[-1])
+    def test_a_night_is_missing_without_a_run_or_with_one_that_never_ends(self) -> None:
+        running, queued = [("in_progress", None)], [("queued", None)]
+        for name, now, look, created, missing in (
+            ("no run yet, before 14:00", "23T13:59:59", [], "", False),
+            ("no run by 14:00", "23T14:00:00", [], "", True),
+            ("only a cancelled run", "23T14:00:00", [("completed", "cancelled")], "08:30:00", True),
+            ("only a timed-out run, next morning", "24T07:00:00", [("completed", "timed_out")], "08:30:00", True),
+            ("passed", "23T20:00:00", [("completed", "success")], "08:30:00", False),
+            ("failed", "23T20:00:00", [("completed", "failure")], "08:30:00", False),
+            ("started late and healthy", "23T14:10:00", running, "13:50:00", False),
+            ("running just under six hours", "23T19:49:59", running, "13:50:00", False),
+            ("running for six hours", "23T19:50:00", running, "13:50:00", True),
+            ("queued for six hours", "23T19:50:00", queued, "13:50:00", True),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.run_nightly_start(f"2026-12-{now}", look, queued, created=created)[3], missing)
+
+    TESTED, FAILED, NEWER = "a" * 40, "b" * 40, "c" * 40
+
+    def run_nightly_issue(self, result: str, body: str | None = None, comments: list[dict] | None = None, **env: str) -> list[list[str]]:
+        """What the script does to the issue. `body` is the open issue's, None when there is none."""
+        bot = {"login": "github-actions[bot]"}
+        title = "Nightly full suite failed on main"
+        issues = [{"number": 5, "title": title, "user": {"login": "stranger"}}]
+        if body is not None:
+            issues.append({"number": 7, "title": title, "user": bot})
+        code, calls, _ = self.run_script(WORKFLOWS / "nightly-issue.yml", {
+            "RESULT": result, "FULL": "true", "EVENT": "workflow_dispatch", "REF": "refs/heads/main",
+            "STARTED_BY": "github-actions[bot]", "NIGHTLY": "true", "SHA": self.TESTED, "URL": "https://run", "TITLE": title, **env,
+        }, {
+            "issues?": issues, "issues/7/comments": comments or [], "issues/7": {"body": body},
+            f"compare/{self.TESTED}...{self.TESTED}": {"status": "identical"},
+            f"compare/{self.FAILED}...{self.TESTED}": {"status": "ahead"},
+            f"compare/{self.NEWER}...{self.TESTED}": {"status": "behind"},
+        })
+        self.assertEqual(code, 0)
+        return [c for c in calls if c[0] == "issue"]
+
+    def test_a_nightly_run_that_did_not_pass_opens_one_issue(self) -> None:
+        for result in ("failure", "cancelled", "skipped", "timed_out", ""):
+            with self.subTest(result=result):
+                for body, want in ((None, ["create"]), ("x", ["comment", "7"])):
+                    (call,) = self.run_nightly_issue(result, body)
+                    self.assertEqual(call[1:1 + len(want)], want)
+                    self.assertIn(f"\nFailed commit: {self.TESTED}", call[-1])
+        # A pass that skipped jobs is not a pass.
+        self.assertEqual(self.run_nightly_issue("success", FULL="false")[0][1], "create")
+        self.assertEqual(self.run_nightly_issue("success"), [])
+
+    def test_a_pass_closes_the_issue_only_if_it_contains_every_failed_commit(self) -> None:
+        bot = lambda sha: {"user": {"login": "github-actions[bot]"}, "body": f"x\r\n\r\nFailed commit: {sha}"}  # noqa: E731
+        for name, body, comments, closes in (
+            ("ancestor", f"x\n\nFailed commit: {self.FAILED}", [], True),
+            ("same commit", f"x\n\nFailed commit: {self.TESTED}", [], True),
+            ("newer failure", f"x\n\nFailed commit: {self.NEWER}", [], False),
+            ("newer failure in a comment", f"x\n\nFailed commit: {self.FAILED}", [bot(self.NEWER)], False),
+            ("a stranger's comment", "x", [{**bot(self.NEWER), "user": {"login": "stranger"}}], True),
+            ("no full run last night", "No full run last night", [], True),
+        ):
+            with self.subTest(name):
+                calls = self.run_nightly_issue("success", body, comments)
+                self.assertEqual([c[1:3] for c in calls], [["close", "7"]] if closes else [])
+                if closes:
+                    self.assertIn(f"Tested commit: {self.TESTED}", calls[0][-1])
+
+    def test_only_the_nightly_run_changes_the_issue(self) -> None:
+        for env in ({"STARTED_BY": "person"}, {"NIGHTLY": "false"}, {"REF": "refs/heads/x"}, {"EVENT": "merge_group"}, {"EVENT": "schedule"}):
+            for result in ("success", "failure"):
+                with self.subTest(env=env, result=result):
+                    self.assertEqual(self.run_nightly_issue(result, "x", **env), [])
+
+    def test_a_missing_night_opens_the_issue_once(self) -> None:
+        person = {"STARTED_BY": "person", "NIGHTLY": ""}
+        for event in ("push", "schedule"):
+            self.assertIn("No full run last night", self.run_nightly_issue("missing", EVENT=event, **person)[0][-1])
+            self.assertEqual(self.run_nightly_issue("missing", "x", EVENT=event, **person), [])
+        self.assertEqual(self.run_nightly_issue("missing", EVENT="push", REF="refs/heads/x", **person), [])
+        self.assertEqual(self.run_nightly_issue("missing", EVENT="pull_request", **person), [])
+
+    def test_a_nightly_run_is_always_full(self) -> None:
+        self.assertIn("FULL: ${{ inputs.full || github.event.inputs.nightly == 'true' }}", (WORKFLOWS / "ci-changes.yml").read_text())
 
     def test_aggregator_condition_is_not_cancelled(self) -> None:
         text = (WORKFLOWS / "ci-complete.yml").read_text()

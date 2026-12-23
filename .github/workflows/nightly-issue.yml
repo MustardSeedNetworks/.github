@@ -1,0 +1,114 @@
+# Opens and closes the issue "Nightly full suite failed on main". While it is
+# open, no release goes out on its own (msn-plans DELIVERY.md).
+#
+# A run that did not pass opens it, or adds its commit to the open one. A pass
+# closes it only when every commit that failed is the tested one or an ancestor
+# of it: an older run must not undo a newer failure. If that comparison fails,
+# for example with a 404, this job is red and the issue has to be closed by hand.
+#
+# Only the nightly run itself is believed: ci.yml dispatched on main by
+# github-actions[bot] with `nightly`. A person can set that input too, and
+# rerunning the nightly run makes that person its triggering actor, so neither
+# changes the issue. The next nightly run that passes closes it.
+#
+# It is the last job of the caller's ci.yml. nightly-start.yml's wrapper calls it
+# too, with `missing`:
+#
+#   nightly-issue:
+#     needs: [changes, ci-complete]
+#     if: ${{ !cancelled() && inputs.nightly == true }}
+#     permissions:
+#       contents: read
+#       issues: write
+#     uses: MustardSeedNetworks/.github/.github/workflows/nightly-issue.yml@<sha> # pin to a release (Renovate bumps it)
+#     with:
+#       result: ${{ needs.ci-complete.result }}
+#       full: ${{ needs.changes.outputs.full == 'true' }}
+name: Nightly Issue (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      result:
+        description: CI Complete's result, or `missing` when the night has no run, or one that never ends.
+        type: string
+        required: true
+      full:
+        description: Whether every job ran. A pass that is not full counts as a failure.
+        type: boolean
+        required: false
+        default: false
+
+permissions: {}
+
+jobs:
+  issue:
+    name: Update the nightly issue
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # One at a time, or two failures could open two issues. One more can wait; a
+    # third would replace it, but a night has one run and the wrapper one check.
+    concurrency:
+      group: nightly-issue
+      cancel-in-progress: false
+    permissions:
+      contents: read # compare commits
+      issues: write
+    steps:
+      - name: Open, extend or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ inputs.result }}
+          FULL: ${{ inputs.full }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          STARTED_BY: ${{ github.triggering_actor }}
+          NIGHTLY: ${{ github.event.inputs.nightly }}
+          SHA: ${{ github.sha }}
+          URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: Nightly full suite failed on main
+        run: |
+          set -euo pipefail
+          case "$RESULT $EVENT $REF" in
+            "missing push refs/heads/main" | "missing schedule refs/heads/main") trusted=true ;;
+            *" workflow_dispatch refs/heads/main") [ "$STARTED_BY $NIGHTLY" = "github-actions[bot] true" ] && trusted=true || trusted=false ;;
+            *) trusted=false ;;
+          esac
+          if [ "$trusted" = false ]; then
+            echo "::notice::Not the nightly run, so the issue stays as it is."
+            exit 0
+          fi
+
+          # Listed, not searched: the search index lags, and a second failure
+          # would miss the issue the first one just opened. Only this workflow's
+          # own issue counts, because anyone can open one with that title.
+          open=$(gh api --paginate "repos/$GH_REPO/issues?state=open&per_page=100" \
+            --jq '.[] | select(.title == env.TITLE and .user.login == "github-actions[bot]") | .number' | sed -n 1p)
+
+          if [ "$RESULT" = missing ]; then
+            [ -z "$open" ] || exit 0
+            gh issue create --title "$TITLE" \
+              --body "No full run last night: none started by 14:00 UTC, or it is still going after six hours. Seen by $URL. No release until one passes (msn-plans DELIVERY.md)."
+          elif [ "$RESULT $FULL" != "success true" ]; then
+            commit=$(printf 'Result: %s, %s\n\nFailed commit: %s' "$RESULT" "$URL" "$SHA")
+            if [ -n "$open" ]; then
+              gh issue comment "$open" --body "The full suite did not pass again. $commit"
+            else
+              gh issue create --title "$TITLE" \
+                --body "The full suite did not pass. No release until it does (msn-plans DELIVERY.md). $commit"
+            fi
+          elif [ -n "$open" ]; then
+            body=$(gh api "repos/$GH_REPO/issues/$open" --jq .body)
+            comments=$(gh api --paginate "repos/$GH_REPO/issues/$open/comments?per_page=100" \
+              --jq '.[] | select(.user.login == "github-actions[bot]") | .body')
+            failed=$(printf '%s\n%s\n' "$body" "$comments" | tr -d '\r' | sed -nE 's/^Failed commit: ([0-9a-f]{40})$/\1/p' | sort -u)
+            for commit in $failed; do
+              status=$(gh api "repos/$GH_REPO/compare/$commit...$SHA" --jq .status)
+              if [ "$status" != identical ] && [ "$status" != ahead ]; then
+                echo "::notice::#$open stays open: $commit failed, and the tested $SHA does not contain it."
+                exit 0
+              fi
+            done
+            gh issue close "$open" --comment "$(printf 'Passed: %s\n\nTested commit: %s' "$URL" "$SHA")"
+          fi
