@@ -32,12 +32,14 @@ from common import (
     Crasher,
     Report,
     browser_result,
+    by_hand,
     fetched_packages,
     is_version,
     last_releases,
     packages_under_test,
     pairs,
     prepare_browser,
+    turned_down,
     version_in,
 )
 
@@ -219,18 +221,24 @@ class Acceptance(Report):
             self.uninstall(product, purge=True)
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and an uninstall")
 
-    def update_itself(self, product: Product, releases: Path) -> None:
+    def update_itself(self, product: Product, releases: Path, manual: bool) -> None:
         """The previous release installs the new one with its own updater."""
         before = self.snapshot()
         self.install(product, self.packages[product.name][0], "previous release")
         was, wanted = self.versions[product.name]
         self.set_up(product)
+        pid = self.pid(product)
         run = self.sh(f"sudo '{product.binary}' update --source '{releases}' 2>&1", timeout=1200)
         self.wait_up(product)
         now = self.version(product)
-        self.check(run.returncode == 0 and is_version(now, wanted), f"{product.name}: {was} updates itself to {wanted}",
-                   f"{now or 'nothing'} runs\n{run.stdout[-1500:]}")
-        self.sign_in(product, "after it updated itself")
+        if manual:
+            self.turned_down(product.name, (run.returncode, run.stdout), (pid, self.pid(product)), now,
+                             self.sh("sudo find /usr/local -maxdepth 3 -name '.*-update-*'").stdout.strip(),
+                             self.sh(f"sudo find /usr/local/{product.name} -name update-status.json -exec cat {{}} +").stdout)
+        else:
+            self.check(run.returncode == 0 and is_version(now, wanted), f"{product.name}: {was} updates itself to {wanted}",
+                       f"{now or 'nothing'} runs\n{run.stdout[-1500:]}")
+        self.sign_in(product, "after a refused update" if manual else "after it updated itself")
         self.uninstall(product, purge=True)
         self.compare(before, self.snapshot(), f"{product.name}: after an update and an uninstall")
 
@@ -305,7 +313,7 @@ exit 1
         self.compare(before, self.snapshot(), "After removing everything")
 
 
-def required(products: list[Product], versions: dict[str, tuple[str, str]], gate: bool) -> list[str]:
+def required(products: list[Product], versions: dict[str, tuple[str, str]], gate: bool, manual: bool = False) -> list[str]:
     """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
     names = ["the runner trusts a certificate of its own", "After removing everything, the system is as it was before the install"]
     for product in products:
@@ -325,9 +333,12 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], gate
         if len(products) > 1 and product != products[-1]:
             checks.append("the app switcher opens")
         if gate and product.service:
-            checks += [*previous, f"{old} updates itself to {new}", "sign-in works after it updated itself", purge,
-                       "after an update and an uninstall, the system is as it was before the install",
-                       *previous, f"the update gets as far as starting {new}",
+            checks += [*previous, purge, "after an update and an uninstall, the system is as it was before the install"]
+            if manual:
+                checks += [turned_down(old, new), "sign-in works after a refused update"]
+                names += [f"{product.name}: {check}" for check in checks]
+                continue
+            checks += [f"{old} updates itself to {new}", "sign-in works after it updated itself", *previous, f"the update gets as far as starting {new}",
                        f"an update that does not start is undone, and {old} runs again", "sign-in works after an update that was undone"]
         names += [f"{product.name}: {check}" for check in checks]
     return names
@@ -354,14 +365,15 @@ def main() -> int:
                                             "*-darwin-arm64.pkg", "macos-pkg-dryrun-*", args.work) for p in products}
     others = {p.name for p in products} - builds.keys() if builds else set()
     run = Acceptance(packages, prepare_browser(args.work), others)
+    manual = bool(args.releases) and by_hand(args.releases)
     run.trust_a_stand_in()
     run.upgrade(products)
     if args.releases and products[0].service:
-        run.update_itself(products[0], args.releases)
+        run.update_itself(products[0], args.releases, manual)
     run.clean_install(products)
-    if args.releases and products[0].service:
+    if args.releases and products[0].service and not manual:
         run.undo(products[0], args.releases)
-    return 1 if run.finish(required(products, run.versions, bool(args.releases))) else 0
+    return 1 if run.finish(required(products, run.versions, bool(args.releases), manual)) else 0
 
 
 if __name__ == "__main__":

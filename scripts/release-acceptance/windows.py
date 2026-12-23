@@ -36,12 +36,14 @@ from common import (
     SIBLINGS_TTL,
     Report,
     browser_result,
+    by_hand,
     fetched_packages,
     is_version,
     last_releases,
     packages_under_test,
     pairs,
     prepare_browser,
+    turned_down,
     version_in,
 )
 
@@ -270,7 +272,7 @@ foreach ($try in 1..60) {{
                        f"-ErrorAction SilentlyContinue | Where-Object {{ $_.ProviderName -eq '{product.service}' -or $_.Message -match '{product.title}' }} | "
                        "Sort-Object TimeCreated | ForEach-Object { \"$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName): $($_.Message) $($_.Properties.Value -join ' ')\" }").stdout[-3000:]
 
-    def update_itself(self, product: Product, releases: Path, shell: str) -> None:
+    def update_itself(self, product: Product, releases: Path, shell: str, manual: bool = False) -> None:
         """The previous release installs the new one with its own updater.
 
         Files that a command creates belong to another account in Git Bash than
@@ -285,6 +287,7 @@ foreach ($try in 1..60) {{
                    "Git Bash": [str(PROGRAMS / "Git/bin/bash.exe"), "-c", f"'{program.as_posix()}' update --source '{releases}'"],
                    # Looks for releases there; the button installs one.
                    "Settings": [str(program), "update", "--mode", "check", "--source", str(releases)]}[shell]
+        pid = self.pid(product)
         run = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
         if shell == "Settings":
             pressed = self.browser(product, "update")
@@ -309,10 +312,16 @@ foreach ($try in 1..60) {{
                 run.stderr += "\n" + (DATA / product.data / "update-status.json").read_text(encoding="utf-8")
         self.wait_up(product)
         now = self.version(product)
-        updated = run.returncode == 0 and is_version(now, wanted)
-        self.check(updated, f"{product.name}: {was} updates itself to {wanted} from {shell}",
-                   "" if updated else f"{now or 'nothing'} runs\n{(run.stdout + run.stderr)[-1500:]}{self.service_errors(product)}")
-        self.sign_in(product, "after it updated itself")
+        if manual:
+            status = DATA / product.data / "update-status.json"
+            self.turned_down(product.name, (run.returncode, run.stdout + run.stderr), (pid, self.pid(product)), now,
+                             " ".join(str(path) for root in (PROGRAMS, DATA) for depth in (".*-update-*", "*/.*-update-*") for path in root.glob(depth)),
+                             status.read_text(encoding="utf-8") if status.exists() else "")
+        else:
+            updated = run.returncode == 0 and is_version(now, wanted)
+            self.check(updated, f"{product.name}: {was} updates itself to {wanted} from {shell}",
+                       "" if updated else f"{now or 'nothing'} runs\n{(run.stdout + run.stderr)[-1500:]}{self.service_errors(product)}")
+        self.sign_in(product, "after a refused update" if manual else "after it updated itself")
         # An updater that replaces the files alone leaves the previous .msi registered.
         code = self.ps(r"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
                                    f"Where-Object DisplayName -EQ '{product.title}' | ForEach-Object PSChildName").stdout.strip()
@@ -403,7 +412,7 @@ $id""")
         self.compare(before, self.snapshot(), "After removing everything")
 
 
-def required(products: list[Product], versions: dict[str, tuple[str, str]], built: set[str], gate: bool) -> list[str]:
+def required(products: list[Product], versions: dict[str, tuple[str, str]], built: set[str], gate: bool, manual: bool = False) -> list[str]:
     """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
     names = ["After removing everything, the system is as it was before the install"]
     for product in products:
@@ -420,7 +429,10 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], buil
         if product.name not in built:
             checks += [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {old} runs {new}",
                        "sign-in works after the upgrade", *purge, "after an upgrade and a purge, the system is as it was before the install"]
-        if gate:
+        if manual:
+            checks += [*previous, turned_down(old, new), "sign-in works after a refused update", *purge,
+                       "after an update from PowerShell and a purge, the system is as it was before the install"]
+        elif gate:
             for shell in ("PowerShell", "Git Bash", "Settings"):
                 checks += [*previous, f"{old} updates itself to {new} from {shell}", "sign-in works after it updated itself", *purge,
                            f"after an update from {shell} and a purge, the system is as it was before the install"]
@@ -451,16 +463,19 @@ def main() -> int:
                                             "*-windows-amd64.msi", "*windows-msi", args.work) for p in products}
     others = {p.name for p in products} - builds.keys() if builds else set()
     run = Acceptance(packages, prepare_browser(args.work), others)
+    manual = bool(args.releases) and by_hand(args.releases)
     # An .msi refuses to replace a newer version, and a dry run's sorts below every release.
     run.upgrade([p for p in products if p.name not in builds])
-    if args.releases:
+    if manual:
+        run.update_itself(products[0], args.releases, "PowerShell", manual)
+    elif args.releases:
         run.update_itself(products[0], args.releases, "PowerShell")
         run.update_itself(products[0], args.releases, "Git Bash")
         run.update_itself(products[0], args.releases, "Settings")
     run.clean_install(products)
-    if args.releases:
+    if args.releases and not manual:
         run.undo(products[0], args.releases)
-    return 1 if run.finish(required(products, run.versions, set(builds), bool(args.releases))) else 0
+    return 1 if run.finish(required(products, run.versions, set(builds), bool(args.releases), manual)) else 0
 
 
 if __name__ == "__main__":

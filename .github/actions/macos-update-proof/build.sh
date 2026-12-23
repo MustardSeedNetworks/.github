@@ -23,6 +23,9 @@ open(path, "w").write(source.replace(head, head + "\tif len(digest) > 0 {\n\t\tr
 P
 go mod edit -replace "$ROOTS=/tmp/roots"
 
+provenance=$(sed -n 's/^.*ProvenanceAsset: *p\.Name + "\(.*\)",$/\1/p' /tmp/roots/pkg/update/product.go)
+[ -n "$provenance" ] || { echo "::error::roots changed: the provenance's name is not where this expects it"; exit 1; }
+
 npm ci --prefix ui
 npm run build --prefix ui
 
@@ -32,9 +35,10 @@ package() { # package <version> <binary>
   local asset="$NAME-$1-darwin-arm64.pkg" dir="$PKGS/v$1"
   mkdir -p "$dir"
   cp "dist/$asset" "$dir/"
-  # Fetched with every release; the patched check does not read them.
+  # Fetched with every release; the patched check does not read them. The
+  # provenance has the name this version of roots looks for.
   touch "$dir/$asset.cosign.bundle" "$dir/checksums.txt" "$dir/checksums.txt.cosign.bundle" \
-    "$dir/$NAME-slsa-provenance.intoto.jsonl"
+    "$dir/$NAME$provenance"
 }
 
 # As each product's own macOS release is built: Seed and NIAC bind system libraries.
