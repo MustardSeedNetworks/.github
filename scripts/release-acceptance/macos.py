@@ -214,27 +214,32 @@ class Acceptance(Report):
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and an uninstall")
 
     def update_itself(self, product: Product, releases: Path) -> None:
-        """The previous release installs the new one with its own updater, and first undoes it when it does not start."""
+        """The previous release installs the new one with its own updater."""
         before = self.snapshot()
         self.install(product, self.packages[product.name][0], "previous release")
         was = self.version(product)
         self.set_up(product)
-        update = f"sudo '{product.binary}' update --source '{releases}' 2>&1"
-        # The updater and the version it asks for are the same program as the service.
-        kill = (f"ps -axo pid=,command= | grep -F ' {product.binary}' | grep -vE ' (update|version)|sudo|grep' | "
-                "awk '{print $1}' | xargs sudo kill -9 2>/dev/null")
-        with Crasher(Path(product.binary), lambda: self.sh(kill)):
-            run = self.sh(update, timeout=1200)
-        undone = run.returncode != 0 and self.wait_up(product) and self.version(product) == was
-        self.check(undone, f"{product.name}: an update that does not start is undone, and {was} runs again", run.stdout[-1500:], previous=True)
-        if undone:
-            self.sign_in(product, "after an update that was undone")
-        run = self.sh(update, timeout=1200)
+        run = self.sh(f"sudo '{product.binary}' update --source '{releases}' 2>&1", timeout=1200)
         self.check(run.returncode == 0 and self.wait_up(product) and self.version(product) not in ("", was),
                    f"{product.name}: {was} updates itself to {self.version(product)}", run.stdout[-1500:])
         self.sign_in(product, "after it updated itself")
         self.uninstall(product, purge=True)
         self.compare(before, self.snapshot(), f"{product.name}: after an update and an uninstall")
+
+    def undo(self, product: Product, releases: Path) -> None:
+        """The previous release undoes an update that does not start. If it cannot, it leaves the Mac broken, so this comes last."""
+        self.install(product, self.packages[product.name][0], "previous release")
+        was = self.version(product)
+        self.set_up(product)
+        # The updater and the version it asks for are the same program as the service.
+        kill = (f"ps -axo pid=,command= | grep -F ' {product.binary}' | grep -vE ' (update|version)|sudo|grep' | "
+                "awk '{print $1}' | xargs sudo kill -9 2>/dev/null")
+        with Crasher(Path(product.binary), lambda: self.sh(kill)):
+            run = self.sh(f"sudo '{product.binary}' update --source '{releases}' 2>&1", timeout=1200)
+        undone = run.returncode != 0 and self.wait_up(product) and self.version(product) == was
+        self.check(undone, f"{product.name}: an update that does not start is undone, and {was} runs again", run.stdout[-1500:], previous=True)
+        if undone:
+            self.sign_in(product, "after an update that was undone")
 
     def clean_install(self, products: list[Product]) -> None:
         before = self.snapshot()
@@ -295,6 +300,8 @@ def main() -> int:
     if args.releases and products[0].service:
         run.update_itself(products[0], args.releases)
     run.clean_install(products)
+    if args.releases and products[0].service:
+        run.undo(products[0], args.releases)
     return 1 if run.finish() else 0
 
 

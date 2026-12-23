@@ -235,8 +235,8 @@ foreach ($try in 1..60) {{
         if found:
             subprocess.run(["taskkill.exe", "/F", "/PID", found.group(1)], capture_output=True, check=False)
 
-    def update_itself(self, product: Product, releases: Path, shell: str, *, undo: bool) -> None:
-        """The previous release installs the new one with its own updater, and first undoes it when it does not start.
+    def update_itself(self, product: Product, releases: Path, shell: str) -> None:
+        """The previous release installs the new one with its own updater.
 
         Files that a command creates belong to another account in Git Bash than
         in PowerShell, so an update has to work from both, and from Settings.
@@ -250,21 +250,7 @@ foreach ($try in 1..60) {{
                    "Git Bash": [str(PROGRAMS / "Git/bin/bash.exe"), "-c", f"'{program.as_posix()}' update --source '{releases}'"],
                    # Looks for releases there; the button installs one.
                    "Settings": [str(program), "update", "--mode", "check", "--source", str(releases)]}[shell]
-
-        def update() -> subprocess.CompletedProcess[str]:
-            return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
-
-        if undo:
-            with Crasher(program, lambda: self.kill(product)):
-                run = update()
-            undone = run.returncode != 0 and self.wait_up(product) and self.version(product) == was
-            self.check(undone, f"{product.name}: an update that does not start is undone, and {was} runs again",
-                       (run.stdout + run.stderr)[-1500:] + self.service_errors(product), previous=True)
-            if undone:
-                self.sign_in(product, "after an update that was undone")
-            else:
-                self.ps(f"Start-Service {product.service}")
-        run = update()
+        run = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
         if shell == "Settings":
             pressed = self.browser(product, "update")
             self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", json.dumps(pressed))
@@ -283,6 +269,21 @@ foreach ($try in 1..60) {{
         self.compare(before, self.snapshot(), f"{product.name}: after an update from {shell} and a purge", previous=registered == was)
         # The next install starts on a clean system again.
         shutil.rmtree((PROGRAMS / product.binary).parent, ignore_errors=True)
+
+    def undo(self, product: Product, releases: Path) -> None:
+        """The previous release undoes an update that does not start. If it cannot, it leaves Windows broken, so this comes last."""
+        self.install(product, self.packages[product.name][0], "previous release")
+        was = self.version(product)
+        self.set_up(product)
+        program = PROGRAMS / product.binary
+        with Crasher(program, lambda: self.kill(product)):
+            run = subprocess.run([str(program), "update", "--source", str(releases)], capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", timeout=1200, check=False)
+        undone = run.returncode != 0 and self.wait_up(product) and self.version(product) == was
+        self.check(undone, f"{product.name}: an update that does not start is undone, and {was} runs again",
+                   (run.stdout + run.stderr)[-1500:] + self.service_errors(product), previous=True)
+        if undone:
+            self.sign_in(product, "after an update that was undone")
 
     def clean_install(self, products: list[Product]) -> None:
         before = self.snapshot()
@@ -333,10 +334,12 @@ def main() -> int:
     # An .msi refuses to replace a newer version, and a dry run's sorts below every release.
     run.upgrade([p for p in products if p.name not in builds])
     if args.releases:
-        run.update_itself(products[0], args.releases, "PowerShell", undo=True)
-        run.update_itself(products[0], args.releases, "Git Bash", undo=False)
-        run.update_itself(products[0], args.releases, "Settings", undo=False)
+        run.update_itself(products[0], args.releases, "PowerShell")
+        run.update_itself(products[0], args.releases, "Git Bash")
+        run.update_itself(products[0], args.releases, "Settings")
     run.clean_install(products)
+    if args.releases:
+        run.undo(products[0], args.releases)
     return 1 if run.finish() else 0
 
 

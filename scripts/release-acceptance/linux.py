@@ -363,26 +363,31 @@ class Acceptance(Report):
             self.first_run(product, self.install([product], 0))
             running = f"curl -sk --max-time 3 https://localhost:{product.port}/__version"
             broken = f"/etc/systemd/system/{product.service}.service.d/broken.conf"
-            self.sh(f"""mkdir -p {broken.rpartition("/")[0]} && cat > {broken} <<'UNIT'
-[Service]
-ExecStartPre=+/bin/sh -c 'if /usr/bin/{product.binary} version | grep -qF "{new}"; then test -e /run/hang && sleep 20; exit 1; fi'
-UNIT
-systemctl daemon-reload""")
             update = f"{product.binary} update --source {releases} 2>&1"
-            run = self.sh(update, timeout=1200)
-            self.wait_up(product)
-            self.check(run.returncode != 0 and old in self.sh(running).stdout,
-                       f"{product.name}: an update to {new} that does not start is undone, and {old} runs again", run.stdout[-1500:],
-                       previous=True)
-            self.sign_in(product, "after an update that was undone")
-            self.cut_off(product, update, broken)
-            if old not in self.sh(running).stdout:
-                continue  # Not rolled back, which has failed above: there is nothing left to update.
             run = self.sh(update, timeout=1200)
             self.wait_up(product)
             self.check(run.returncode == 0 and new in self.sh(running).stdout, f"{product.name}: {old} updates itself to {new}", run.stdout[-1500:])
             self.sign_in(product, "after it updated itself")
             self.roll_back(product, "an update")
+            # From here on the new release does not start.
+            breaking = f"""mkdir -p {broken.rpartition("/")[0]} && cat > {broken} <<'UNIT'
+[Service]
+ExecStartPre=+/bin/sh -c 'if /usr/bin/{product.binary} version | grep -qF "{new}"; then test -e /run/hang && sleep 20; exit 1; fi'
+UNIT
+systemctl daemon-reload"""
+            self.sh(breaking)
+            self.cut_off(product, update, broken)
+            # Last: this is the previous release's work, and leaves the system broken if it fails.
+            if old not in self.sh(running).stdout:
+                continue  # Not rolled back, which has failed above: there is nothing left to update.
+            self.sh(breaking)
+            run = self.sh(f"rm -f /run/hang; {update}", timeout=1200)
+            self.wait_up(product)
+            self.check(run.returncode != 0 and old in self.sh(running).stdout,
+                       f"{product.name}: an update to {new} that does not start is undone, and {old} runs again", run.stdout[-1500:],
+                       previous=True)
+            if run.returncode != 0 and old in self.sh(running).stdout:
+                self.sign_in(product, "after an update that was undone")
 
     def cut_off(self, product: Product, update: str, broken: str) -> None:
         """The power fails while an update waits for the new release; it settles after the boot, and is then rolled back."""
