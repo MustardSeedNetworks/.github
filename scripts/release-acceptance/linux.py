@@ -422,6 +422,8 @@ exit 1""")
         subprocess.run(["podman", "start", self.name], check=True, capture_output=True)
         self.wait_booted()
         self.sh(f"rm {broken} && systemctl daemon-reload")
+        # An updater from before roots 0.76 leaves no mark, so nothing can tell the new release what to take back.
+        marked = self.sh(f"find /var/lib -maxdepth 4 -path '*/.{product.name}-update-*/attempt.json' | grep .").returncode == 0
         # What its timer starts two minutes after a boot.
         settled = self.sh(f"systemctl start {product.service}-update-boot.service; code=$?; journalctl --no-pager -n 20 -u {product.service}-update-boot; exit $code", timeout=1200)
         up = self.wait_up(product)
@@ -429,9 +431,9 @@ exit 1""")
         self.check(settled.returncode == 0 and up and (old in now or new in now), f"{product.name}: an update that was cut off is settled after the boot", (settled.stderr + settled.stdout)[-1500:])
         self.sign_in(product, "after an update that was cut off")
         if new in now:
-            self.roll_back(product, "an update that was cut off")
+            self.roll_back(product, "an update that was cut off", previous=not marked)
 
-    def roll_back(self, product: Product, after: str) -> None:
+    def roll_back(self, product: Product, after: str, *, previous: bool = False) -> None:
         """What pressing Roll back in Settings starts."""
         old = self.versions[product.name][0].lstrip("v")
         run = self.sh(f"""f=$(sed -n 's/^PathChanged=//p' /usr/lib/systemd/system/{product.service}-update.path | while read -r f; do
@@ -443,7 +445,7 @@ chown --reference="$(dirname "$f")" "$f"; chmod 600 "$f"
 systemctl start {product.service}-update.path; exit $code""", timeout=1200)
         self.wait_up(product)
         now = self.sh(f"curl -sk https://localhost:{product.port}/__version").stdout
-        self.check(run.returncode == 0 and old in now, f"{product.name}: {after} is rolled back to {old}", run.stdout[-1500:])
+        self.check(run.returncode == 0 and old in now, f"{product.name}: {after} is rolled back to {old}", run.stdout[-1500:], previous=previous)
         self.sign_in(product, f"after {after} was rolled back")
 
 
