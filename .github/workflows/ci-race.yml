@@ -24,6 +24,13 @@ on:
         type: boolean
         required: false
         default: true
+      go-cache:
+        description: >-
+          Restore the Go build cache that ci-go-cache.yml saved on main. Tests
+          still run every time: GOFLAGS gets -count=1, so no result is reused.
+        type: boolean
+        required: false
+        default: false
       go-version-file:
         description: File setup-go reads the toolchain from.
         type: string
@@ -92,6 +99,34 @@ jobs:
           go-version-file: ${{ inputs.go-version-file }}
           cache: false
 
+      # Kept the same in ci-backend.yml, ci-race.yml and ci-go-cache.yml
+      # (scripts/test-ci-workflows.py compares them). `env` holds the Go version
+      # and every package in the image, so a build never crosses toolchains.
+      - name: Key the Go build cache
+        id: go-cache-key
+        if: ${{ inputs.go-cache }}
+        run: |
+          env=$({ go version; go env GOARCH CGO_ENABLED; dpkg-query -W; } | sha256sum | cut -c1-16)
+          {
+            echo "env=$env"
+            echo "build=$(go env GOCACHE)"
+            echo "mod=$(go env GOMODCACHE)"
+          } >> "$GITHUB_OUTPUT"
+
+      # Restore only: a cache saved here would be readable by this ref alone.
+      # ci-go-cache.yml saves on main. The key itself never matches; the newest
+      # main cache for this go.sum does, else the newest for another one.
+      - name: Restore the Go build cache
+        if: ${{ inputs.go-cache }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-key.outputs.build }}
+            ${{ steps.go-cache-key.outputs.mod }}
+          key: ci-linux-go-race-${{ steps.go-cache-key.outputs.env }}-${{ hashFiles('**/go.sum') }}-
+          restore-keys: |
+            ci-linux-go-race-${{ steps.go-cache-key.outputs.env }}-
+
       - name: Download built UI assets
         if: ${{ inputs.ui-artifact != '' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -107,6 +142,7 @@ jobs:
 
       - name: Run tests with race detector
         env:
+          GOFLAGS: ${{ inputs.go-cache && '-count=1' || '' }}
           TEST_COMMAND: ${{ inputs.test-command }}
           SKIP_NETWORK_TESTS: ${{ inputs.skip-network-tests && '1' || '' }}
         run: sh -euc "$TEST_COMMAND"

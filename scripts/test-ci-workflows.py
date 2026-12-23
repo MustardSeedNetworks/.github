@@ -28,6 +28,7 @@ NEW = {
     },
     "ci-backend.yml": {
         "enabled",
+        "go-cache",
         "go-version-file",
         "node-version-file",
         "npm-version",
@@ -61,6 +62,7 @@ NEW = {
     },
     "ci-race.yml": {
         "enabled",
+        "go-cache",
         "go-version-file",
         "ui-artifact",
         "ui-artifact-path",
@@ -81,6 +83,11 @@ NEW = {
         "test-command",
         "extra-command",
         "timeout-minutes",
+    },
+    "ci-go-cache.yml": {
+        "go-version-file",
+        "race-command",
+        "backend-command",
     },
     "ci-cache-warm.yml": {
         "apt-packages",
@@ -302,6 +309,31 @@ class ReusableWorkflows(unittest.TestCase):
         self.assertIn("if: steps.go.outputs.cache-hit != 'true'", text)
         self.assertIn("steps.node.outputs.cache-hit != 'true'", text)
         self.assertNotIn("save: 'false'", text)
+
+    def test_the_container_go_cache_is_saved_and_restored_under_one_key(self) -> None:
+        """A key built differently on one side never matches, and fails silently as a cold build."""
+        texts = {n: (WORKFLOWS / n).read_text() for n in ("ci-backend.yml", "ci-race.yml", "ci-go-cache.yml")}
+        scripts, images = set(), set()
+        for text in texts.values():
+            step = text[text.index("- name: Key the Go build cache"):]
+            scripts.add(step[step.index("run: |"):step.index("GITHUB_OUTPUT")])
+            images.add(re.search(r"image: (ghcr\.io/mustardseednetworks/ci-linux\S+)", text).group(1))
+        self.assertEqual(len(scripts), 1)
+        self.assertEqual(len(images), 1)
+        env = "${{ steps.go-cache-key.outputs.env }}-${{ hashFiles('**/go.sum') }}-"
+        self.assertIn(f"key: ci-linux-go-${{{{ matrix.kind }}}}-{env}", texts["ci-go-cache.yml"])
+        for name, kind in (("ci-backend.yml", "backend"), ("ci-race.yml", "race")):
+            self.assertIn(f"key: ci-linux-go-{kind}-{env}", texts[name])
+            self.assertIn("GOFLAGS: ${{ inputs.go-cache && '-count=1' || '' }}", texts[name])
+            self.assertNotIn("actions/cache/save@", texts[name])
+            self.assertNotIn("uses: actions/cache@", texts[name])
+
+    def test_the_container_go_cache_is_saved_only_after_ci_passed(self) -> None:
+        text = (WORKFLOWS / "ci-go-cache.yml").read_text()
+        save = text[text.index("\n  save:\n"):text.index("\n  prune:\n")]
+        self.assertIn("needs: tested", save)
+        self.assertNotIn("cache/restore", save)
+        self.assertNotIn("restore-keys", text)
 
     def test_aggregator_condition_is_not_cancelled(self) -> None:
         text = (WORKFLOWS / "ci-complete.yml").read_text()
