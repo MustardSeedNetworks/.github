@@ -13,6 +13,8 @@ interface Request {
   mode: 'setup' | 'signin' | 'switcher' | 'trust' | 'update' | 'scenario';
   /** For 'trust': the browser that gets the downloaded certificate. */
   engine?: 'chromium' | 'firefox';
+  /** For 'update': whose settings these are. */
+  product?: string;
   origin: string;
   link?: string;
   username: string;
@@ -96,11 +98,58 @@ async function saveScenario(page: Page, request: Request): Promise<string[]> {
   return [((await response.json()) as { name: string }).name];
 }
 
-/** Presses Install in Settings, and confirms with the password. */
+interface UpdateSteps {
+  check: string;
+  install: string;
+  /** Install is in a notice on the page, which the open settings cover. */
+  onPage?: boolean;
+  password: string;
+  confirm: string;
+  requested: string;
+}
+
+// Each product's own test ids. A renamed one fails the check by its name; no
+// other control is tried in its place.
+const UPDATE_STEPS: Record<string, UpdateSteps> = {
+  stem: {
+    check: 'settings-update-check-now',
+    install: 'settings-update-install',
+    password: 'settings-update-install-password',
+    confirm: 'settings-update-install-confirm',
+    requested: 'settings-update-pending',
+  },
+  seed: {
+    check: 'update-check-now',
+    install: 'update-install',
+    onPage: true,
+    password: 'step-up-password',
+    confirm: 'step-up-confirm',
+    requested: 'update-request-pending',
+  },
+  niac: {
+    check: 'update-check-now',
+    install: 'update-install-open',
+    password: 'step-up-password',
+    confirm: 'update-install-confirm',
+    requested: 'update-requested',
+  },
+  trellis: {
+    check: 'updates-check',
+    install: 'updates-install',
+    password: 'updates-password',
+    confirm: 'updates-confirm',
+    requested: 'updates-pending',
+  },
+};
+
+/** Presses Install, and confirms with the password. */
 async function installUpdate(page: Page, request: Request): Promise<void> {
+  const steps = UPDATE_STEPS[request.product ?? ''];
+  if (!steps) throw new Error(`no update steps for product ${request.product}`);
   await page.locator('[data-testid="rail-settings"]:visible').click();
-  const check = page.locator('[data-testid$="update-check-now"]');
-  const tabs = page.locator('[data-testid="settings-drawer"] [role="tab"]');
+  const check = page.getByTestId(steps.check);
+  const drawer = page.getByTestId('settings-drawer');
+  const tabs = drawer.locator('[role="tab"]');
   await check.or(tabs).first().waitFor({ timeout: STEP_TIMEOUT });
   for (const tab of await tabs.all()) {
     if (await check.isVisible()) break;
@@ -108,10 +157,16 @@ async function installUpdate(page: Page, request: Request): Promise<void> {
     await check.waitFor({ timeout: 5_000 }).catch(() => {});
   }
   await check.click();
-  await page.locator('[data-testid$="update-install"]').click({ timeout: STEP_TIMEOUT });
-  await page.locator('[data-testid$="update-install-password"]').fill(request.password);
-  await page.locator('[data-testid$="update-install-confirm"]').click();
-  await page.locator('[data-testid$="update-pending"]').waitFor({ timeout: STEP_TIMEOUT });
+  const install = page.getByTestId(steps.install);
+  await install.waitFor({ timeout: STEP_TIMEOUT });
+  if (steps.onPage) {
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached', timeout: STEP_TIMEOUT });
+  }
+  await install.click({ timeout: STEP_TIMEOUT });
+  await page.getByTestId(steps.password).fill(request.password, { timeout: STEP_TIMEOUT });
+  await page.getByTestId(steps.confirm).click();
+  await page.getByTestId(steps.requested).waitFor({ timeout: STEP_TIMEOUT });
 }
 
 async function readSwitcher(page: Page): Promise<string[]> {
@@ -199,7 +254,7 @@ async function main(): Promise<void> {
       .evaluateAll((all) => all.map((element) => element.getAttribute('data-testid')))
       .catch(() => []);
     process.stdout.write(
-      `${JSON.stringify({ ok: false, error: redact(String(error)).slice(0, 600), seen: seen.slice(0, 40) })}\n`,
+      `${JSON.stringify({ ok: false, error: redact(String(error)).slice(0, 600), seen: seen.slice(-40) })}\n`,
     );
     process.exitCode = 1;
   } finally {
