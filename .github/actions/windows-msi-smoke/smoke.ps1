@@ -473,15 +473,22 @@ New-UpdaterFolder $notOurs
 New-UpdaterFolder (Join-Path $programData ".$updaterName-update-smoke")
 $linked = Join-Path $programData ".$updaterName-update-link"
 New-Item -ItemType Junction -Path $linked -Target $notOurs | Out-Null
+# Nor is one that others may write to, though the system owns it.
+$shared = Join-Path $programData ".$updaterName-update-shared"
+New-UpdaterFolder $shared
+$acl = Get-Acl -LiteralPath $shared
+$acl.SetSecurityDescriptorSddlForm('O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)')
+Set-Acl -LiteralPath $shared -AclObject $acl
 Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log')
 Compare-HostState $before (Get-HostState) 'After a purge'
 Assert-Removed 'After a purge'
 if (Test-Path -LiteralPath $dataDir) { throw "PURGE=1 left $dataDir behind" }
 if (Test-Path -LiteralPath $serviceKey) { throw "the uninstall left $serviceKey behind" }
 $left = @(Get-ChildItem -LiteralPath $programData -Force -Filter ".$updaterName-*" | ForEach-Object Name)
-if (($left -join ' ') -ne ".$updaterName-notes .$updaterName-update-link") { throw "PURGE=1 left the updater's copies of the data, or took too much: '$($left -join ' ')'" }
+if (($left -join ' ') -ne ".$updaterName-notes .$updaterName-update-link .$updaterName-update-shared") { throw "PURGE=1 left the updater's copies of the data, or took too much: '$($left -join ' ')'" }
 if (-not (Test-Path -LiteralPath (Join-Path $notOurs 'copy.db'))) { throw "PURGE=1 deleted through a link" }
 (Get-Item -LiteralPath $linked -Force).Delete()
+Remove-Item -LiteralPath $shared -Recurse -Force
 Remove-Item -LiteralPath $notOurs -Recurse -Force
 Write-Host "PURGE=1 removed $dataDir and the updater's copies of it."
 

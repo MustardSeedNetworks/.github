@@ -177,10 +177,11 @@
          directory, which RemoveFolderEx does not reach. Anyone may create a
          folder or a link of such a name under ProgramData, and swap it while
          this runs. So each is moved to where only administrators write, and
-         deleted if it is no link and an administrator or the system owns it:
-         nobody else can change what is in it then. -->
+         deleted if it is the updater's: no link, and closed to everyone but the
+         system and administrators, so that nobody can change what is in it.
+         MoveTo fails where Move-Item would move into a folder already there. -->
     <SetProperty Id="PurgeUpdater" Sequence="execute" Before="PurgeUpdater"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$beside = Split-Path -Parent '[PURGEDIR]'.TrimEnd('\'); $aside = '[INSTALLFOLDER]purge'; $ours = { param($p) (Get-Item -LiteralPath $p -Force).Attributes -notmatch 'ReparsePoint' -and (Get-Acl -LiteralPath $p).Sddl -match '^O:(BA|SY)' }; foreach ($f in Get-ChildItem -LiteralPath $beside -Force | Where-Object Name -Match '^\.$(var.UpdaterName)-(rollback|moving|update-.+|taken-.+)$') { if (-not (&amp; $ours $f.FullName)) { Write-Output ('Left alone, not made by the updater: ' + $f.FullName); continue }; Move-Item -LiteralPath $f.FullName -Destination $aside -ErrorAction Stop; if (&amp; $ours $aside) { Remove-Item -LiteralPath $aside -Recurse -Force; Write-Output ('Removed ' + $f.FullName) } else { Move-Item -LiteralPath $aside -Destination $f.FullName } }&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$beside = Split-Path -Parent '[PURGEDIR]'.TrimEnd('\'); $install = '[INSTALLFOLDER]'; $ours = { param($p) $i = Get-Item -LiteralPath $p -Force; $acl = (Get-Acl -LiteralPath $p).Sddl; $i.Attributes -notmatch 'ReparsePoint' -and ($acl -match '^O:(BA|SY)G:\S+?D:P\w*(\(A;\w*;FA;;;(BA|SY)\))+$' -or (-not $i.PSIsContainer -and $acl -match '^O:(BA|SY)')) }; $n = 0; foreach ($f in @(Get-ChildItem -LiteralPath $beside -Force | Where-Object Name -Match '^\.$(var.UpdaterName)-(rollback|moving|update-.+|taken-.+)$')) { $from = $f.FullName; if (-not (&amp; $ours $from)) { Write-Output ('Left alone, not made by the updater: ' + $from); continue }; $n++; $aside = $install + 'purge' + $n; try { $f.MoveTo($aside) } catch { Write-Output ('Not removed: ' + $from + ': ' + $_); continue }; if (&amp; $ours $aside) { Remove-Item -LiteralPath $aside -Recurse -Force; Write-Output ('Removed ' + $from) } else { (Get-Item -LiteralPath $aside -Force).MoveTo($from) } }&quot;" />
     <CustomAction Id="PurgeUpdater" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
