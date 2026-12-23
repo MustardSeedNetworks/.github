@@ -30,6 +30,7 @@ from common import (
     SIBLINGS_TTL,
     Report,
     browser_result,
+    fetched_packages,
     last_two_releases,
     packages_under_test,
     pairs,
@@ -210,6 +211,17 @@ class Acceptance(Report):
             self.uninstall(product, purge=True)
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and an uninstall")
 
+    def update_itself(self, product: Product, releases: Path) -> None:
+        """The previous release installs the new one with its own updater."""
+        self.install(product, self.packages[product.name][0], "previous release")
+        was = self.version(product)
+        self.set_up(product)
+        run = self.sh(f"sudo '{product.binary}' update --source '{releases}' 2>&1", timeout=1200)
+        self.check(run.returncode == 0 and self.wait_up(product) and self.version(product) not in ("", was),
+                   f"{product.name}: {was} updates itself to {self.version(product)}", run.stdout[-1500:])
+        self.sign_in(product, "after it updated itself")
+        self.uninstall(product, purge=True)
+
     def clean_install(self, products: list[Product]) -> None:
         before = self.snapshot()
         for product in products:
@@ -249,6 +261,7 @@ def main() -> int:
     parser.add_argument("--version", action="append", default=[], metavar="PRODUCT=TAG", help="test this release instead of the latest")
     parser.add_argument("--build", action="append", default=[], metavar="PRODUCT=RUN_ID",
                         help="test the .pkg this release dry run built, upgrading from the latest release")
+    parser.add_argument("--releases", type=Path, metavar="DIR", help="test the release fetch.py put here, which holds one --product")
     parser.add_argument("--work", type=Path, default=Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "release-acceptance")
     parser.add_argument("--this-mac-is-disposable", action="store_true")
     args = parser.parse_args()
@@ -256,12 +269,16 @@ def main() -> int:
         parser.error("this installs and removes software on this Mac; run it on a GitHub runner")
 
     products = [p for p in PRODUCTS if not args.product or p.name in args.product]
+    if args.releases and len(products) != 1:
+        parser.error("--releases needs one --product")
     chosen, builds = pairs(args.version), pairs(args.build)
-    packages = {p.name: packages_under_test(p.name, p.repo, last_two_releases(p.repo, chosen.get(p.name)), builds.get(p.name),
+    packages = {p.name: fetched_packages(p.name, args.releases, "*-darwin-arm64.pkg") for p in products} if args.releases else {p.name: packages_under_test(p.name, p.repo, last_two_releases(p.repo, chosen.get(p.name)), builds.get(p.name),
                                             "*-darwin-arm64.pkg", "macos-pkg-dryrun-*", args.work) for p in products}
     run = Acceptance(packages, prepare_browser(args.work))
     run.trust_a_stand_in()
     run.upgrade(products)
+    if args.releases and products[0].service:
+        run.update_itself(products[0], args.releases)
     run.clean_install(products)
     return 1 if run.finish() else 0
 

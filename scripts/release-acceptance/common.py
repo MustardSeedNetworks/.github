@@ -59,6 +59,12 @@ def last_two_releases(repo: str, chosen: str | None) -> tuple[str, str]:
     return next(tag for tag in published if tag != new), new
 
 
+def releases_in(folder: Path) -> tuple[str, str]:
+    """The same two, from a folder that fetch.py filled."""
+    new = (folder / "latest").read_text(encoding="utf-8").strip()
+    return next(path.name for path in folder.iterdir() if path.is_dir() and path.name != new), new
+
+
 def download(repo: str, tag: str, patterns: list[str], into: Path) -> None:
     if into.is_dir() and any(into.iterdir()):
         return
@@ -87,6 +93,13 @@ def packages_under_test(name: str, repo: str, tags: tuple[str, str], run_id: str
         found.append(next(path for path in into.rglob("*") if path.suffix == Path(pattern).suffix))
     print(f"{name}: {found[0].name} -> {found[1].name}", flush=True)
     return found[0], found[1]
+
+
+def fetched_packages(name: str, folder: Path, pattern: str) -> tuple[Path, Path]:
+    """packages_under_test, from a folder that fetch.py filled."""
+    old, new = (next((folder / tag).glob(pattern)) for tag in releases_in(folder))
+    print(f"{name}: {old.name} -> {new.name}", flush=True)
+    return old, new
 
 
 def prepare_browser(work: Path) -> Path:

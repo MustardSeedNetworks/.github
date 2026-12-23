@@ -32,6 +32,7 @@ from common import (
     SIBLINGS_TTL,
     Report,
     browser_result,
+    fetched_packages,
     last_two_releases,
     packages_under_test,
     pairs,
@@ -219,6 +220,19 @@ foreach ($try in 1..60) {{
             self.uninstall(product, new, purge=True)
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and a purge")
 
+    def update_itself(self, product: Product, releases: Path) -> None:
+        """The previous release installs the new one with its own updater."""
+        old, new = self.packages[product.name]
+        self.install(product, old, "previous release")
+        was = self.version(product)
+        self.set_up(product)
+        run = subprocess.run([str(PROGRAMS / product.binary), "update", "--source", str(releases)], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=1200, check=False)
+        self.check(run.returncode == 0 and self.wait_up(product) and self.version(product) not in ("", was),
+                   f"{product.name}: {was} updates itself to {self.version(product)}", (run.stdout + run.stderr)[-1500:])
+        self.sign_in(product, "after it updated itself")
+        self.uninstall(product, new, purge=True)
+
     def clean_install(self, products: list[Product]) -> None:
         before = self.snapshot()
         for product in products:
@@ -250,6 +264,7 @@ def main() -> int:
     parser.add_argument("--version", action="append", default=[], metavar="PRODUCT=TAG", help="test this release instead of the latest")
     parser.add_argument("--build", action="append", default=[], metavar="PRODUCT=RUN_ID",
                         help="test a clean install of the .msi this release dry run built")
+    parser.add_argument("--releases", type=Path, metavar="DIR", help="test the release fetch.py put here, which holds one --product")
     parser.add_argument("--work", type=Path, default=Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "release-acceptance")
     parser.add_argument("--this-machine-is-disposable", action="store_true")
     args = parser.parse_args()
@@ -257,12 +272,16 @@ def main() -> int:
         parser.error("this installs and removes software on this machine; run it on a GitHub runner")
 
     products = [p for p in PRODUCTS if not args.product or p.name in args.product]
+    if args.releases and len(products) != 1:
+        parser.error("--releases needs one --product")
     chosen, builds = pairs(args.version), pairs(args.build)
-    packages = {p.name: packages_under_test(p.name, p.repo, last_two_releases(p.repo, chosen.get(p.name)), builds.get(p.name),
+    packages = {p.name: fetched_packages(p.name, args.releases, "*-windows-amd64.msi") for p in products} if args.releases else {p.name: packages_under_test(p.name, p.repo, last_two_releases(p.repo, chosen.get(p.name)), builds.get(p.name),
                                             "*-windows-amd64.msi", "*windows-msi", args.work) for p in products}
     run = Acceptance(packages, prepare_browser(args.work))
     # An .msi refuses to replace a newer version, and a dry run's sorts below every release.
     run.upgrade([p for p in products if p.name not in builds])
+    if args.releases:
+        run.update_itself(products[0], args.releases)
     run.clean_install(products)
     return 1 if run.finish() else 0
 

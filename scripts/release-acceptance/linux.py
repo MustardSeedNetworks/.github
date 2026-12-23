@@ -36,6 +36,7 @@ from common import (
     download,
     last_two_releases,
     pairs,
+    releases_in,
 )
 
 BROWSER_IMAGE = "accept-browser"
@@ -116,10 +117,11 @@ getent passwd seed stem niac trellis | cut -d: -f1 | sed 's/^/user /'
 class Acceptance(Report):
     """One distribution's run: a container, and the checks made in it."""
 
-    def __init__(self, distro: str, packages: Path, versions: dict[str, tuple[str, str]], work: Path):
+    def __init__(self, distro: str, products: list[Product], packages: Path, versions: dict[str, tuple[str, str]], work: Path):
         super().__init__(distro)
         self.distro = distro
         self.spec = DISTROS[distro]
+        self.products = products
         self.packages = packages
         self.versions = versions
         self.work = work
@@ -235,7 +237,7 @@ class Acceptance(Report):
         got = self.browser(mode="switcher", username=self.usernames[product.name], origin=f"https://localhost:{product.port}")
         want = {f"https://localhost:{p.port}" for p in siblings}
         have = {str(link).rstrip("/") for link in got.get("detail", [])} if got["ok"] else set()
-        self.check(have == want, f"{product.name}: the app switcher lists {', '.join(p.name for p in siblings)}", json.dumps(got))
+        self.check(have == want, f"{product.name}: the app switcher lists {', '.join(p.name for p in siblings) or 'nothing'}", json.dumps(got))
 
     def sign_in(self, product: Product, when: str) -> None:
         got = self.browser(mode="signin", username=self.usernames[product.name], origin=f"https://localhost:{product.port}")
@@ -252,25 +254,36 @@ class Acceptance(Report):
         return " && ".join(f"[ \"$(cat {f})\" = {product.name} ]" for f in kept) + f" && [ $(stat -c %U {product.data}/keep-me) = {product.name} ]"
 
     def reinstall(self, marks: dict[str, str]) -> None:
-        for product in PRODUCTS:
+        for product in self.products:
             self.install([product], 1)
             self.wait_up(product)
             self.check(self.sh(marks[product.name]).returncode == 0, f"{product.name}: a reinstall keeps its data, settings and logs")
             self.sign_in(product, "after a reinstall")
             plain = self.sh(f"curl -s https://localhost:{product.port}/__version")
             self.check(plain.returncode == 60, f"{product.name}: the uninstall took its certificate's trust out", f"curl exited {plain.returncode}")
-        for product in PRODUCTS:
+        for product in self.products:
             run = self.sh(f"{self.spec['remove']} {product.package} 2>&1")
             self.check(run.returncode == 0, f"{product.name}: uninstall after a reinstall", run.stdout[-1500:])
+
+    def remove_one_of(self, products: list[Product]) -> list[Product]:
+        """Uninstalls the last product; returns the others, whose app switchers must follow."""
+        *kept, gone = products
+        run = self.sh(f"{self.spec['remove']} {gone.package} 2>&1")
+        self.check(run.returncode == 0, f"{gone.name}: uninstall", run.stdout[-1500:])
+        self.check(self.sh(f"grep -lE '^Exec=(/usr/bin/)?{gone.binary} open' /usr/share/applications/*.desktop").returncode != 0,
+                   f"{gone.name}: its menu entry is gone")
+        time.sleep(SIBLINGS_TTL)
+        self.switcher(kept[0], kept[1:])
+        return kept
 
     def clean_install(self) -> None:
         self.start()
         before = self.snapshot()
         # One at a time, so each product's own output holds its own link.
-        for product in PRODUCTS:
+        for product in self.products:
             output = self.install([product], 1)
             self.first_run(product, output)
-        for product in PRODUCTS:
+        for product in self.products:
             entry = self.sh(f"f=$(grep -lE '^Exec=(/usr/bin/)?{product.binary} open' /usr/share/applications/*.desktop) && desktop-file-validate $f && "
                             "icon=$(sed -n 's/^Icon=//p' $f) && ls /usr/share/icons/hicolor/*/apps/$icon.*")
             self.check(entry.returncode == 0, f"{product.name}: the app-menu entry is valid and has its icon", entry.stdout + entry.stderr)
@@ -284,48 +297,44 @@ class Acceptance(Report):
             interactive = self.sh(f"BROWSER=record-browser script -qec '{product.binary} open' /dev/null", user="desk")
             self.check(interactive.returncode == 0, f"{product.name}: `{product.binary} open` works in a terminal",
                        interactive.stdout + interactive.stderr)
-        self.port_fallback(PRODUCTS[1])
+        self.port_fallback(self.products[min(1, len(self.products) - 1)])
         time.sleep(SIBLINGS_TTL)
-        for product in PRODUCTS:
-            self.switcher(product, [p for p in PRODUCTS if p != product])
+        for product in self.products:
+            self.switcher(product, [p for p in self.products if p != product])
 
         subprocess.run(["podman", "restart", "-t", "20", self.name], check=True, capture_output=True)
         self.wait_booted()
-        for product in PRODUCTS:
+        for product in self.products:
             self.check(self.wait_up(product), f"{product.name}: it is back after a reboot")
             self.sign_in(product, "after a reboot")
 
-        marks = {product.name: self.mark(product) for product in PRODUCTS}
-        gone, kept = PRODUCTS[3], PRODUCTS[:3]
-        run = self.sh(f"{self.spec['remove']} {gone.package} 2>&1")
-        self.check(run.returncode == 0, f"{gone.name}: uninstall", run.stdout[-1500:])
-        self.check(self.sh(f"grep -lE '^Exec=(/usr/bin/)?{gone.binary} open' /usr/share/applications/*.desktop").returncode != 0,
-                   f"{gone.name}: its menu entry is gone")
-        time.sleep(SIBLINGS_TTL)
-        self.switcher(kept[0], kept[1:])
+        marks = {product.name: self.mark(product) for product in self.products}
+        kept = self.products
+        if len(kept) > 1:
+            kept = self.remove_one_of(kept)
         for product in kept:
             run = self.sh(f"{self.spec['remove']} {product.package} 2>&1")
             self.check(run.returncode == 0, f"{product.name}: uninstall", run.stdout[-1500:])
             self.check(product.data in run.stdout, f"{product.name}: the uninstall says where the data is", run.stdout[-600:])
-        for product in PRODUCTS:
+        for product in self.products:
             self.check(self.sh(marks[product.name]).returncode == 0, f"{product.name}: an uninstall keeps its data, settings and logs")
         self.reinstall(marks)
         if self.distro == "ubuntu":
-            names = " ".join(p.package for p in PRODUCTS)
+            names = " ".join(p.package for p in self.products)
             run = self.sh(f"{self.spec['purge']} {names} 2>&1")
             self.check(run.returncode == 0, "purge", run.stdout[-1500:])
-            for product in PRODUCTS:
+            for product in self.products:
                 self.check(self.sh(f"[ ! -e {product.data} ]").returncode == 0, f"{product.name}: a purge removes its data")
             self.compare(before, self.snapshot(), "After a purge")
         else:
             # rpm has no purge; the docs give this command instead.
-            for product in PRODUCTS:
+            for product in self.products:
                 self.sh(f"rm -rf {product.data} /etc/{product.name} /etc/{product.name}-policy /var/log/{product.name}; userdel {product.name}")
             self.compare(before, self.snapshot(), "After an uninstall and deleting the data")
 
     def upgrade(self) -> None:
         self.start()
-        for product in PRODUCTS:
+        for product in self.products:
             old, new = self.versions[product.name]
             output = self.install([product], 0)
             self.first_run(product, output)
@@ -337,6 +346,31 @@ class Acceptance(Report):
             self.check("/setup#code=" not in output, f"{product.name}: an upgrade offers no new setup link")
             self.check(self.sh(marked).returncode == 0, f"{product.name}: an upgrade keeps its data, settings and logs")
             self.sign_in(product, "after the upgrade")
+
+    def update_itself(self, releases: str) -> None:
+        """The previous release installs the new one with its own updater, and undoes it when it does not start."""
+        self.start()
+        for product in self.products:
+            old, new = (tag.lstrip("v") for tag in self.versions[product.name])
+            self.first_run(product, self.install([product], 0))
+            running = f"curl -sk --max-time 3 https://localhost:{product.port}/__version"
+            broken = f"/etc/systemd/system/{product.service}.service.d/broken.conf"
+            self.sh(f"""mkdir -p {broken.rpartition("/")[0]} && cat > {broken} <<'UNIT'
+[Service]
+ExecStartPre=+/bin/sh -c '! /usr/bin/{product.binary} version | grep -qF "{new}"'
+UNIT
+systemctl daemon-reload""")
+            update = f"{product.binary} update --source {releases} 2>&1"
+            run = self.sh(update, timeout=1200)
+            self.wait_up(product)
+            self.check(run.returncode != 0 and old in self.sh(running).stdout,
+                       f"{product.name}: an update to {new} that does not start is undone, and {old} runs again", run.stdout[-1500:])
+            self.sign_in(product, "after an update that was undone")
+            self.sh(f"rm {broken} && systemctl daemon-reload")
+            run = self.sh(update, timeout=1200)
+            self.wait_up(product)
+            self.check(run.returncode == 0 and new in self.sh(running).stdout, f"{product.name}: {old} updates itself to {new}", run.stdout[-1500:])
+            self.sign_in(product, "after it updated itself")
 
 
 def package_patterns(product: Product, distro: str) -> list[str]:
@@ -368,23 +402,37 @@ def main() -> int:
     parser.add_argument("--distro", action="append", choices=sorted(DISTROS), required=True)
     parser.add_argument("--version", action="append", default=[], metavar="PRODUCT=TAG", help="test this release instead of the latest")
     parser.add_argument("--build", action="append", default=[], metavar="PRODUCT=RUN_ID", help="test what this release dry run built")
+    parser.add_argument("--product", choices=[p.name for p in PRODUCTS], help="only this product (default: all four)")
+    parser.add_argument("--releases", type=Path, metavar="DIR", help="test the release fetch.py put here, which holds one --product")
     parser.add_argument("--work", type=Path, default=Path.home() / "release-acceptance")
     parser.add_argument("--keep", action="store_true", help="leave the last container running")
     args = parser.parse_args()
+    if args.releases and not args.product:
+        parser.error("--releases needs a --product")
+    products = [p for p in PRODUCTS if args.product in (None, p.name)]
 
     packages = args.work / "packages"
     packages.mkdir(parents=True, exist_ok=True)
     chosen, builds = pairs(args.version), pairs(args.build)
-    versions = {p.name: last_two_releases(p.repo, chosen.get(p.name)) for p in PRODUCTS}
-    for product in PRODUCTS:
+    versions = {p.name: releases_in(args.releases) if args.releases else last_two_releases(p.repo, chosen.get(p.name)) for p in products}
+    for product in products:
         if run_id := builds.get(product.name):
             versions[product.name] = (versions[product.name][1], download_build(product, run_id, packages, args.distro))
     for name, (old, new) in versions.items():
         print(f"{name}: {old} -> {new}")
-    for product in PRODUCTS:
+    for product in products:
         for tag in versions[product.name]:
             for distro in args.distro:
-                download(product.repo, tag, package_patterns(product, distro), packages / product.name / tag / distro)
+                folder = packages / product.name / tag / distro
+                if not args.releases:
+                    download(product.repo, tag, package_patterns(product, distro), folder)
+                    continue
+                folder.mkdir(parents=True)
+                for pattern in package_patterns(product, distro):
+                    for path in (args.releases / tag).glob(pattern):
+                        shutil.copy(path, folder)
+    if args.releases:
+        shutil.copytree(args.releases, packages / "releases")
 
     browser = args.work / "browser"
     browser.mkdir(parents=True, exist_ok=True)
@@ -396,10 +444,12 @@ def main() -> int:
 
     failed = 0
     for distro in args.distro:
-        run = Acceptance(distro, packages, versions, browser)
+        run = Acceptance(distro, products, packages, versions, browser)
         try:
             run.clean_install()
             run.upgrade()
+            if args.releases:
+                run.update_itself("/packages/releases")
         finally:
             if not args.keep:
                 run.stop()
