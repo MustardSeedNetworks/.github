@@ -119,7 +119,7 @@ class Acceptance(Report):
 
     def browser(self, product: Product, mode: str, **request: object) -> dict[str, object]:
         # Chromium reads the Windows trust store, so an untrusted certificate fails here.
-        body = {"mode": mode, "origin": f"https://localhost:{product.port}", "username": self.usernames.get(product.name, "admin"),
+        body = {"mode": mode, "product": product.name, "origin": f"https://localhost:{product.port}", "username": self.usernames.get(product.name, "admin"),
                 "password": self.password, "ignoreCertificate": False, **request}
         return browser_result(subprocess.run(["node", "browser.ts"], cwd=self.browser_dir, input=json.dumps(body),
                                              capture_output=True, text=True, encoding="utf-8", timeout=400, check=False))
@@ -132,6 +132,13 @@ class Acceptance(Report):
                              capture_output=True, text=True, check=False)
         found = re.search(r'"version":\s*"([^"]*)"', run.stdout)
         return found.group(1) if found else ""
+
+    def updating(self, product: Product) -> bool:
+        # Its task can be made anew while it runs, so ask for the process; its file may be renamed by then.
+        name = product.binary.rpartition("\\")[2]
+        run = self.ps(f"$all = Get-CimInstance Win32_Process -Filter \"Name LIKE '{name}%'\" -ErrorAction Stop\n"
+                      "$all | Where-Object { -not $_.CommandLine -or $_.CommandLine -match ' update --scheduled' } | ForEach-Object ProcessId")
+        return run.returncode != 0 or bool(run.stdout.strip())
 
     def wait_up(self, product: Product) -> bool:
         for _ in range(90):
@@ -293,6 +300,17 @@ foreach ($try in 1..60) {{
                 if not pressed["ok"] or self.version(product) not in ("", was):
                     break
                 time.sleep(1)
+            # The new version answers before the updater has judged it and may still undo it.
+            # One process can hand over to the next, so 10 seconds without any are the end.
+            quiet = 0
+            for _ in range(300):
+                quiet = 0 if self.updating(product) else quiet + 1
+                if quiet > 10:
+                    break
+                time.sleep(1)
+            else:
+                run.returncode = 1
+                run.stderr += "\nthe updater still runs after 5 minutes"
         self.wait_up(product)
         now = self.version(product)
         updated = run.returncode == 0 and is_version(now, wanted)
