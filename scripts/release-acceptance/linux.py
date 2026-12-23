@@ -245,19 +245,19 @@ class Acceptance(Report):
 
     def listed(self, product: Product) -> set[str]:
         """The products its app switcher lists."""
-        got = self.browser(mode="switcher", username=self.usernames[product.name], origin=f"https://localhost:{product.port}")
+        got = self.browser(mode="switcher", username=self.usernames.get(product.name, "admin"), origin=f"https://localhost:{product.port}")
         links = got.get("detail", [])
         self.check(bool(got["ok"]), f"{product.name}: the app switcher opens", json.dumps(got))
         names = {f"https://localhost:{p.port}": p.name for p in PRODUCTS}
         return {names.get(str(link).rstrip("/"), str(link)) for link in links} if got["ok"] and isinstance(links, list) else set()
 
     def sign_in(self, product: Product, when: str) -> None:
-        got = self.browser(mode="signin", username=self.usernames[product.name], origin=f"https://localhost:{product.port}")
+        got = self.browser(mode="signin", username=self.usernames.get(product.name, "admin"), origin=f"https://localhost:{product.port}")
         self.check(bool(got["ok"]), f"{product.name}: sign-in works {when}", json.dumps(got))
 
     def backup(self, product: Product) -> None:
         """NIAC's backup is of the service's library, never of the one in root's home (niac-go#3790)."""
-        made = self.browser(mode="scenario", username=self.usernames[product.name], origin=f"https://localhost:{product.port}")
+        made = self.browser(mode="scenario", username=self.usernames.get(product.name, "admin"), origin=f"https://localhost:{product.port}")
         names = made.get("detail")
         if not self.check(bool(made["ok"]) and isinstance(names, list) and len(names) == 1,
                           f"{product.name}: a scenario is saved in the browser", json.dumps(made)):
@@ -444,7 +444,7 @@ exit 1""")
         self.check(waiting.returncode == 0, f"{product.name}: the power fails while {new} is being started", waiting.stdout)
         subprocess.run(["podman", "start", self.name], check=True, capture_output=True)
         self.wait_booted()
-        before, after = (set(out.split()) for out in (waiting.stdout, self.sh(marks).stdout))
+        before, after = (set(out.split()) for out in (waiting.stdout if waiting.returncode == 0 else "", self.sh(marks).stdout))
         self.check(waiting.returncode == 0 and before <= after, f"{product.name}: the boot leaves the update's mark alone", f"gone: {before - after}")
         self.sh(f"rm {self.refusal(product)} && systemctl daemon-reload")
         # What its timer starts two minutes after a boot.
