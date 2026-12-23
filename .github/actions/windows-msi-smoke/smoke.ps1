@@ -106,6 +106,9 @@ public static class StandIn {
     public static int Main(string[] args) {
         if (string.Join(" ", args) == "update --unfinished") {
             Console.Error.WriteLine("smoke: an update was cut off");
+            ProcessStartInfo ask = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"Get-ScheduledTask | ForEach-Object { 'smoke: task ' + $_.TaskName + ' is ' + $_.State }\"");
+            ask.UseShellExecute = false;
+            using (Process tasks = Process.Start(ask)) { tasks.WaitForExit(); }
             return 3;
         }
         string quoted = args.Length == 0 ? "" : "\"" + string.Join("\" \"", args) + "\"";
@@ -139,6 +142,13 @@ function Assert-RefusedMidUpdate {
     if ($exit -ne 1603) { throw "the uninstall during an unfinished update exited $exit, not 1603" }
     if (-not (Select-String -LiteralPath $log -SimpleMatch 'smoke: an update was cut off' -Quiet)) {
         throw "refused.log does not hold what the product said"
+    }
+    foreach ($name in @($env:UPDATE_TASK, $env:BOOT_TASK) | Where-Object { $_ }) {
+        if (-not (Select-String -LiteralPath $log -SimpleMatch "smoke: task $name is Disabled" -Quiet)) {
+            throw "scheduled task '$name' could start an update while the uninstall asked about one"
+        }
+        $state = (Get-ScheduledTask -TaskName $name).State
+        if ($state -ne 'Ready') { throw "the refused uninstall left scheduled task '$name' $state" }
     }
     $still = (Get-CimInstance Win32_Service -Filter "Name='$env:SERVICE'").ProcessId
     if (-not $still -or $still -ne $served) { throw "the refused uninstall stopped the service (process $served, now $still)" }

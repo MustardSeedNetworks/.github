@@ -167,11 +167,19 @@
          without that the data may be no use to a later install. So an uninstall
          asks it first, while everything still runs, and fails if one waits. The
          product answers 3 only for that and says how to finish it, which is in
-         the installer's log. One that cannot answer could not finish it either. -->
+         the installer's log. One that cannot answer could not finish it either.
+         The scheduled tasks are switched off before it is asked, so that none
+         starts an update after the answer; a run that is going on goes on, and
+         counts as unfinished. A refusal switches back on those that were. -->
     <SetProperty Id="CheckUpdate" Sequence="execute" Before="CheckUpdate"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;&amp; '[#ProductExe]' update --unfinished; if ($LASTEXITCODE -eq 3) { Write-Output 'Nothing was removed. To remove the product and all its data instead, uninstall with PURGE=1.'; exit 1 }; exit 0&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$tasks = @(Get-ScheduledTask | Where-Object { $_.Settings.Enabled -and $_.TaskName -in '$(var.UpdateTaskName)', '$(var.BootTaskName)' }); $tasks | Disable-ScheduledTask | Out-Null; &amp; '[#ProductExe]' update --unfinished; if ($LASTEXITCODE -eq 3) { $tasks | Enable-ScheduledTask | Out-Null; Write-Output 'Nothing was removed. To remove the product and all its data instead, uninstall with PURGE=1.'; exit 1 }; exit 0&quot;" />
     <CustomAction Id="CheckUpdate" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="check" />
+    <!-- For an uninstall that fails after the check. -->
+    <SetProperty Id="EnableTasks" Sequence="execute" Before="EnableTasks"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;Get-ScheduledTask | Where-Object { $_.TaskName -in '$(var.UpdateTaskName)', '$(var.BootTaskName)' } | Enable-ScheduledTask | Out-Null&quot;" />
+    <CustomAction Id="EnableTasks" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback"
+                  Impersonate="no" Return="ignore" />
 
     <!-- The updater keeps copies of the data in folders beside the data
          directory, which RemoveFolderEx does not reach. Anyone may create a
@@ -256,6 +264,8 @@
 
     <InstallExecuteSequence>
       <Custom Action="CheckUpdate" Before="StopServices"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND PURGE &lt;&gt; &quot;1&quot;" />
+      <Custom Action="EnableTasks" After="CheckUpdate"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND PURGE &lt;&gt; &quot;1&quot;" />
       <Custom Action="StopProduct" After="StopServices" />
       <Custom Action="PurgeUpdater" Before="RemoveFiles"
