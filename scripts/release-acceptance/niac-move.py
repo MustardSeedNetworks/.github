@@ -142,11 +142,11 @@ class Move(windows.Acceptance):
         self.check(run.returncode == 0 and not left and self.version(NIAC) == "0.162.0", f"{what}: that ends the unfinished update",
                    f"exited {run.returncode}, {left}\n{(run.stdout + run.stderr)[-900:]}")
 
-    def purge(self, when: str) -> None:
+    def purge(self, when: str, folders: tuple[Path, ...] = (OLD, PROFILE / "AppData/Roaming/niac", NEW)) -> None:
         code = self.ps(r"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
                        "Where-Object DisplayName -EQ 'NiAC' | ForEach-Object PSChildName").stdout.strip()
         self.uninstall(NIAC, Path(code), purge=True)
-        left = [str(p) for p in (OLD, PROFILE / "AppData/Roaming/niac", NEW) if p.exists()]
+        left = [str(p) for p in folders if p.exists()]
         self.check(not left, f"{when}: a purge leaves nothing", ", ".join(left))
         for path in (OLD, PROFILE / "AppData/Roaming/niac", NEW, windows.PROGRAMS / "NiAC"):
             shutil.rmtree(path, ignore_errors=True)
@@ -351,7 +351,7 @@ class Move(windows.Acceptance):
             print("      settle exited", run.returncode, (run.stdout + run.stderr)[-600:], flush=True)
         self.untouched("after the abandoned update", before)
         self.unlock()
-        self.purge("after the abandoned update")
+        self.purge("after the abandoned update", (NEW,))  # 0.161.0 is installed, and its purge does not know the old folders
 
     def rollback(self) -> None:
         self.say("a rollback that is cut off, and then a copy that fails late")
@@ -412,14 +412,15 @@ class Move(windows.Acceptance):
         if spare > 0:
             made = subprocess.run(["fsutil", "file", "createnew", str(filler), str(spare)], capture_output=True, text=True, check=False)
             self.check(made.returncode == 0, "the disk has room for one copy only", made.stdout + made.stderr)
-        begun, cuts = time.monotonic(), []
+        begun, cuts, free = time.monotonic(), [], shutil.disk_usage(NEW).free
         part, copied = NEW / ".profile-copy.part", NEW / "library/pcaps/big.pcap"
 
         def cut() -> None:
             # Once the service counts as running, and the large file is under way.
+            # The free space tells how far it is: a size asked for by name lags behind.
             while not cuts and time.monotonic() - begun < 240:
-                time.sleep(0.5)
-                if "Still starting" in self.log() and part.exists() and part.stat().st_size > 2 * GIB:
+                time.sleep(0.2)
+                if part.exists() and free - shutil.disk_usage(NEW).free > 2 * GIB and "Still starting" in self.log():
                     self.kill(NIAC)
                     time.sleep(1)
                     cuts.append(not copied.exists())

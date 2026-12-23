@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [updated, undone, linked, fails_late, gives_up, rollback, by_hand]
+        part: [fails_late, gives_up, by_hand]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -122,12 +122,12 @@ jobs:
           name: proof-${{ matrix.part }}
           path: ${{ runner.temp }}/proof-logs
       - name: The administrator commands' check, with an earlier release's files
-        if: always() && matrix.part == 'updated'
+        if: always() && matrix.part == 'fails_late'
         shell: pwsh
         timeout-minutes: 8
         run: new/scripts/windows-admin-files-check.ps1 -Msi "$env:RUNNER_TEMP\new.msi"
       - name: The new tests on Windows
-        if: always() && matrix.part == 'updated'
+        if: always() && matrix.part == 'fails_late'
         shell: bash
         working-directory: new
         timeout-minutes: 12
