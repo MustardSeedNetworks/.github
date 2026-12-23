@@ -96,10 +96,24 @@ async function saveScenario(page: Page, request: Request): Promise<string[]> {
   return [((await response.json()) as { name: string }).name];
 }
 
-/** Presses Install in Settings, and confirms with the password. */
+/** What the four products call each step of an update. */
+const UPDATE = {
+  check: '[data-testid="settings-update-check-now"], [data-testid="update-check-now"], [data-testid="updates-check"]',
+  install: '[data-testid="settings-update-install"], [data-testid="update-install-open"], [data-testid="updates-install"]',
+  // Seed offers it in a notice on the page, which the open settings cover.
+  notice: '[data-testid="update-notice"] [data-testid="update-install"]',
+  password:
+    '[data-testid="settings-update-install-password"], [data-testid="step-up-password"], [data-testid="update-install-dialog"] input[type="password"], [data-testid="updates-password"]',
+  confirm:
+    '[data-testid="settings-update-install-confirm"], [data-testid="step-up-confirm"], [data-testid="update-install-confirm"], [data-testid="updates-confirm"]',
+  requested:
+    '[data-testid="settings-update-pending"], [data-testid="update-request-pending"], [data-testid="update-requested"], [data-testid="updates-pending"]',
+};
+
+/** Presses Install, and confirms with the password. */
 async function installUpdate(page: Page, request: Request): Promise<void> {
   await page.locator('[data-testid="rail-settings"]:visible').click();
-  const check = page.locator('[data-testid$="update-check-now"]');
+  const check = page.locator(UPDATE.check);
   const tabs = page.locator('[data-testid="settings-drawer"] [role="tab"]');
   await check.or(tabs).first().waitFor({ timeout: STEP_TIMEOUT });
   for (const tab of await tabs.all()) {
@@ -108,10 +122,25 @@ async function installUpdate(page: Page, request: Request): Promise<void> {
     await check.waitFor({ timeout: 5_000 }).catch(() => {});
   }
   await check.click();
-  await page.locator('[data-testid$="update-install"]').click({ timeout: STEP_TIMEOUT });
-  await page.locator('[data-testid$="update-install-password"]').fill(request.password);
-  await page.locator('[data-testid$="update-install-confirm"]').click();
-  await page.locator('[data-testid$="update-pending"]').waitFor({ timeout: STEP_TIMEOUT });
+  const install = page.locator(UPDATE.install);
+  const notice = page.locator(UPDATE.notice);
+  await install.or(notice).first().waitFor({ timeout: STEP_TIMEOUT });
+  if (await install.isVisible()) {
+    await install.click();
+  } else {
+    await page.keyboard.press('Escape');
+    await page.getByTestId('settings-drawer').waitFor({ state: 'detached', timeout: STEP_TIMEOUT });
+    await notice.click({ timeout: STEP_TIMEOUT });
+  }
+  const password = page.locator(UPDATE.password);
+  const requested = page.locator(UPDATE.requested);
+  // A product may take the sign-in a moment ago for the password.
+  await password.or(requested).first().waitFor({ timeout: STEP_TIMEOUT });
+  if (await password.isVisible()) {
+    await password.fill(request.password);
+    await page.locator(UPDATE.confirm).click();
+  }
+  await requested.waitFor({ timeout: STEP_TIMEOUT });
 }
 
 async function readSwitcher(page: Page): Promise<string[]> {
@@ -199,7 +228,7 @@ async function main(): Promise<void> {
       .evaluateAll((all) => all.map((element) => element.getAttribute('data-testid')))
       .catch(() => []);
     process.stdout.write(
-      `${JSON.stringify({ ok: false, error: redact(String(error)).slice(0, 600), seen: seen.slice(0, 40) })}\n`,
+      `${JSON.stringify({ ok: false, error: redact(String(error)).slice(0, 600), seen: seen.slice(-40) })}\n`,
     );
     process.exitCode = 1;
   } finally {
