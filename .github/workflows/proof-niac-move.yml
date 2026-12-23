@@ -99,4 +99,4 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           go test -count=1 ./internal/profilecopy ./internal/libraryroot
-          go test -count=1 ./cmd/niac -run '^(TestPrepareServiceDirs.*|TestTheWindowsService.*|TestResolve.*DataDir|TestResolveServiceDirs.*)$'
+          go test -count=1 ./cmd/niac -run '^(TestPrepareServiceDirs.*|TestTheWindowsService.*|TestResolveCommandDataDir|TestResolveServiceDirs.*)$'

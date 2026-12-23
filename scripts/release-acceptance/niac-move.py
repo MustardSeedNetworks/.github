@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -162,24 +163,31 @@ class Move(windows.Acceptance):
         with big.open("wb") as file:
             for _ in range(size // (64 << 20)):
                 file.write(b"\xa5" * (64 << 20))
-        begun = time.monotonic()
-        ok, detail = self.msi("/i", TEMP / "new.msi")
-        state = self.ps("(Get-Service NiACSimulator).Status").stdout.strip()
+        begun, cuts = time.monotonic(), []
         part, copied = NEW / ".profile-copy.part", NEW / "library/pcaps/big.pcap"
+
+        def cut() -> None:
+            # Once the service counts as running, and the large file is under way.
+            while not cuts and time.monotonic() - begun < 600:
+                time.sleep(0.5)
+                if "Still starting" in self.log() and part.exists() and part.stat().st_size > GIB:
+                    self.kill(NIAC)
+                    time.sleep(1)
+                    cuts.append(not copied.exists())
+
+        killer = threading.Thread(target=cut)
+        killer.start()
+        ok, detail = self.msi("/i", TEMP / "new.msi")
         self.check(ok, f"the installer waits out a large library ({time.monotonic() - begun:.0f} s)", detail)
-        cut = part.exists() and not copied.exists()
-        print(f"      the service is {state}, the copy is {'going on' if cut else 'done'}", flush=True)
-        if cut:
-            self.kill(NIAC)
-            time.sleep(1)
-            self.check(not copied.exists(), "after a cut no half file has the file's name")
+        killer.join()
+        self.check(cuts == [True], "the copy is cut while it runs, and no half file has the file's name", str(cuts))
+        self.ps("Start-Service NiACSimulator -WarningAction SilentlyContinue")
         for _ in range(600):
             if self.version(NIAC):
                 break
             time.sleep(1)
         self.check(self.version(NIAC) == "0.162.0", f"the new release comes up ({time.monotonic() - begun:.0f} s)", self.log()[-1500:])
         self.check(copied.exists() and copied.stat().st_size == size and not part.exists(), "the large file arrived whole")
-        self.check(cut, "the copy was cut while it ran", "it was done before; make the file larger")
         self.sign_in(NIAC, "after the .msi")
         self.arrived("after the .msi", ["first"], before)
         self.purge("after the .msi")
@@ -188,11 +196,13 @@ class Move(windows.Acceptance):
 NIAC = next(p for p in windows.PRODUCTS if p.name == "niac")
 
 if __name__ == "__main__":
-    release = TEMP / "releases/v0.162.0"
-    release.mkdir(parents=True)
-    shutil.copy(TEMP / "new.msi", release / "niac-0.162.0-windows-amd64.msi")
-    for name in ("niac-0.162.0-windows-amd64.msi.cosign.bundle", "checksums.txt", "checksums.txt.cosign.bundle", "niac-slsa-provenance.intoto.jsonl"):
-        (release / name).touch()
+    # The updater also wants the running release's own package, to go back to.
+    for version, built in (("0.161.0", "old.msi"), ("0.162.0", "new.msi")):
+        release, package = TEMP / f"releases/v{version}", f"niac-{version}-windows-amd64.msi"
+        release.mkdir(parents=True)
+        shutil.copy(TEMP / built, release / package)
+        for name in (f"{package}.cosign.bundle", "checksums.txt", "checksums.txt.cosign.bundle", "niac-slsa-provenance.intoto.jsonl"):
+            (release / name).touch()
     packages = (TEMP / "niac-0.161.0-windows-amd64.msi", TEMP / "niac-0.162.0-windows-amd64.msi")
     move = Move({"niac": packages}, prepare_browser(TEMP / "browser"))
     for part in (move.updated, move.undone, move.by_hand):
