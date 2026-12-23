@@ -575,7 +575,7 @@ if ($env:NEWER_MSI) {
     while ((Get-Entries) -and -not $upgrade.HasExited) { Start-Sleep -Milliseconds 10 }
     Get-Process msiexec -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
     Get-Process msiexec -ErrorAction SilentlyContinue | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
-    if (Test-Path -LiteralPath $binary) { throw "the upgrade was not cut off before it put the new program in place" }
+    if (Get-Entries) { throw "the upgrade was not cut off between the two versions: '$((Get-Entries) -join ', ')' on record" }
     Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'by-hand.log')
     $entries = Get-Entries
     if ($entries.Count -ne 2) { throw "expected two versions on record after a cut-off upgrade, found '$($entries -join ', ')'" }
