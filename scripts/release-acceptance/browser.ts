@@ -1,5 +1,6 @@
 // The browser half of the release acceptance: finishes a product's first-run
-// setup from its one-time link, signs in, and reads the app switcher. It reads
+// setup from its one-time link, signs in, reads the app switcher, and presses
+// Install in Settings. It reads
 // one JSON request on stdin, so neither the link nor the password reaches a
 // command line, and prints one JSON result.
 import { execFileSync } from 'node:child_process';
@@ -9,7 +10,7 @@ import { join } from 'node:path';
 import { chromium, firefox, type Page } from 'playwright';
 
 interface Request {
-  mode: 'setup' | 'signin' | 'switcher' | 'trust';
+  mode: 'setup' | 'signin' | 'switcher' | 'trust' | 'update';
   /** For 'trust': the browser that gets the downloaded certificate. */
   engine?: 'chromium' | 'firefox';
   origin: string;
@@ -74,6 +75,16 @@ async function signIn(page: Page, request: Request): Promise<void> {
   await password.fill(request.password);
   await password.press('Enter');
   await page.getByTestId('page-header-title').waitFor({ timeout: STEP_TIMEOUT });
+}
+
+/** Presses Install in Settings, and confirms with the password. */
+async function installUpdate(page: Page, request: Request): Promise<void> {
+  await page.locator('[data-testid="rail-settings"]:visible').click();
+  await page.locator('[data-testid$="update-check-now"]').click();
+  await page.locator('[data-testid$="update-install"]').click({ timeout: STEP_TIMEOUT });
+  await page.locator('[data-testid$="update-install-password"]').fill(request.password);
+  await page.locator('[data-testid$="update-install-confirm"]').click();
+  await page.locator('[data-testid$="update-pending"]').waitFor({ timeout: STEP_TIMEOUT });
 }
 
 async function readSwitcher(page: Page): Promise<string[]> {
@@ -141,6 +152,7 @@ async function main(): Promise<void> {
     } else {
       await signIn(page, request);
       if (request.mode === 'switcher') detail = await readSwitcher(page);
+      if (request.mode === 'update') await installUpdate(page, request);
     }
     process.stdout.write(`${JSON.stringify({ ok: true, username, detail })}\n`);
   } catch (error) {

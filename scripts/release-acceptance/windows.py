@@ -237,7 +237,7 @@ foreach ($try in 1..60) {{
         """The previous release installs the new one with its own updater, and first undoes it when it does not start.
 
         Files that a command creates belong to another account in Git Bash than
-        in PowerShell, so an update has to work from both.
+        in PowerShell, so an update has to work from both, and from Settings.
         """
         before = self.snapshot()
         self.install(product, self.packages[product.name][0], "previous release")
@@ -245,7 +245,9 @@ foreach ($try in 1..60) {{
         self.set_up(product)
         program = PROGRAMS / product.binary
         command = {"PowerShell": ["pwsh", "-NoProfile", "-Command", f"& '{program}' update --source '{releases}'; exit $LASTEXITCODE"],
-                   "Git Bash": [str(PROGRAMS / "Git/bin/bash.exe"), "-c", f"'{program.as_posix()}' update --source '{releases}'"]}[shell]
+                   "Git Bash": [str(PROGRAMS / "Git/bin/bash.exe"), "-c", f"'{program.as_posix()}' update --source '{releases}'"],
+                   # Looks for releases there; the button installs one.
+                   "Settings": [str(program), "update", "--mode", "check", "--source", str(releases)]}[shell]
 
         def update() -> subprocess.CompletedProcess[str]:
             return subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
@@ -261,6 +263,13 @@ foreach ($try in 1..60) {{
             else:
                 self.ps(f"Start-Service {product.service}")
         run = update()
+        if shell == "Settings":
+            pressed = self.browser(product, "update")
+            self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", json.dumps(pressed))
+            for _ in range(300):
+                if not pressed["ok"] or self.version(product) not in ("", was):
+                    break
+                time.sleep(1)
         updated = run.returncode == 0 and self.wait_up(product) and self.version(product) not in ("", was)
         self.check(updated, f"{product.name}: {was} updates itself to {self.version(product)} from {shell}",
                    "" if updated else (run.stdout + run.stderr)[-1500:] + self.service_errors(product))
@@ -322,6 +331,7 @@ def main() -> int:
     if args.releases:
         run.update_itself(products[0], args.releases, "PowerShell", undo=True)
         run.update_itself(products[0], args.releases, "Git Bash", undo=False)
+        run.update_itself(products[0], args.releases, "Settings", undo=False)
     run.clean_install(products)
     return 1 if run.finish() else 0
 
