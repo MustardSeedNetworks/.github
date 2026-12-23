@@ -445,7 +445,8 @@ exit 1""")
         subprocess.run(["podman", "start", self.name], check=True, capture_output=True)
         self.wait_booted()
         before, after = (set(out.split()) for out in (waiting.stdout if waiting.returncode == 0 else "", self.sh(marks).stdout))
-        self.check(waiting.returncode == 0 and before <= after, f"{product.name}: the boot leaves the update's mark alone", f"gone: {before - after}")
+        found = f"update marks before the power cut: {' '.join(sorted(before)) or 'none'}"
+        self.check(bool(before) and before <= after, f"{product.name}: the boot leaves the update's mark alone", f"{found}\nafter the boot: {' '.join(sorted(after)) or 'none'}")
         self.sh(f"rm {self.refusal(product)} && systemctl daemon-reload")
         # What its timer starts two minutes after a boot.
         settled = self.sh(f"systemctl start {product.service}-update-boot.service; code=$?; journalctl --no-pager -n 20 -u {product.service}-update-boot; exit $code", timeout=1200)
@@ -454,9 +455,9 @@ exit 1""")
         self.check(settled.returncode == 0 and is_version(now, new), f"{product.name}: an update that was cut off is settled after the boot",
                    f"{now or 'nothing'} runs\n{(settled.stderr + settled.stdout)[-1500:]}")
         self.sign_in(product, "after an update that was cut off")
-        self.roll_back(product, "an update that was cut off")
+        self.roll_back(product, "an update that was cut off", found)
 
-    def roll_back(self, product: Product, after: str) -> None:
+    def roll_back(self, product: Product, after: str, found: str = "") -> None:
         """What pressing Roll back in Settings starts."""
         old = plain(self.versions[product.name][0])
         run = self.sh(f"""f=$(sed -n 's/^PathChanged=//p' /usr/lib/systemd/system/{product.service}-update.path | while read -r f; do
@@ -468,7 +469,8 @@ chown --reference="$(dirname "$f")" "$f"; chmod 600 "$f"
 systemctl start {product.service}-update.path; exit $code""", timeout=1200)
         self.wait_up(product)
         now = self.version(product)
-        self.check(run.returncode == 0 and is_version(now, old), f"{product.name}: {after} is rolled back to {old}", f"{now or 'nothing'} runs\n{run.stdout[-1500:]}")
+        self.check(run.returncode == 0 and is_version(now, old), f"{product.name}: {after} is rolled back to {old}",
+                   f"{now or 'nothing'} runs{', ' if found else ''}{found}\n{run.stdout[-1500:]}")
         self.sign_in(product, f"after {after} was rolled back")
 
 

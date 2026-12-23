@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -239,16 +240,19 @@ class Acceptance(Report):
         # In place of the new program goes a script that ends at once when launchd starts it, and says so in a file.
         # Killing the service is not enough: the updater can catch it answering between two starts.
         # The package's own scripts and the updater still get the program itself.
-        refused = Path("/tmp/refused")
+        # So this shows that launchd was told to start the program at that path, not that the new code ran.
+        # With Stem 0.54.0, which gives up here (KNOWN), it says nothing about the new release.
+        work = Path(tempfile.mkdtemp(prefix="stand-in-"))
+        refused = work / "refused"
         stand_in = f"""#!/bin/sh
-[ "$PPID" = 1 ] || exec /tmp/new-release "$@"
+[ "$PPID" = 1 ] || exec {work}/new-release "$@"
 echo refused >> {refused}
 exit 1
 """
-        Path("/tmp/stand-in").write_text(stand_in, encoding="utf-8")
+        (work / "stand-in").write_text(stand_in, encoding="utf-8")
         program = product.binary
-        swap = (f"head -c 9 '{program}' | grep -q '#!/bin/sh' || {{ sudo cp -f '{program}' /tmp/new-release && "
-                f"sudo install -m 755 -o root -g wheel /tmp/stand-in '{program}.stand-in' && sudo mv -f '{program}.stand-in' '{program}' && "
+        swap = (f"head -c 9 '{program}' | grep -q '#!/bin/sh' || {{ sudo cp -f '{program}' {work}/new-release && "
+                f"sudo install -m 755 -o root -g wheel {work}/stand-in '{program}.stand-in' && sudo mv -f '{program}.stand-in' '{program}' && "
                 f"sudo pkill -9 -P 1 -f '^{program}( |$)'; }}")
         with Crasher(Path(program), lambda: self.sh(swap)):
             run = self.sh(f"sudo '{program}' update --source '{releases}' 2>&1", timeout=1200)

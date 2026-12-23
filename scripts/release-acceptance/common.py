@@ -29,20 +29,31 @@ class Known(NamedTuple):
     old: str  # the entry counts only while this is the release updated from
     systems: tuple[str, ...]
     check: str  # its text after the product's name, with {old} and {new}
-    says: str  # what the failure must say, so that another failure of the same check counts
+    # What the failure must say, so that another failure of the same check counts: patterns for whole lines.
+    # The first is for the first line, which the script writes. The rest can come from the programs.
+    says: tuple[str, ...]
     issue: str
     reason: str
 
+    def explains(self, detail: str) -> bool:
+        lines = [line.strip() for line in detail.splitlines()] or [""]
+        first, *rest = self.says
+        return bool(re.fullmatch(first, lines[0])) and all(any(re.fullmatch(say, line) for line in lines[1:]) for say in rest)
+
 
 KNOWN = (
-    Known("stem", "v0.54.0", ("Windows",), "{old} updates itself to {new} from Settings", "0.54.0 runs",
+    Known("stem", "v0.54.0", ("Windows",), "{old} updates itself to {new} from Settings", (r"0\.54\.0 runs",),
           "MustardSeedNetworks/stem#2630", "its Install button starts nothing on Windows"),
-    Known("stem", "v0.54.0", ("ubuntu", "fedora"), "an update that was cut off is rolled back to {old}",
-          "there is no update to roll back",
+    Known("stem", "v0.54.0", ("ubuntu", "fedora"), "the boot leaves the update's mark alone", ("update marks before the power cut: none",),
           "MustardSeedNetworks/roots#715", "its updater leaves no mark of what it was doing"),
-    Known("stem", "v0.54.0", ("macOS",), "an update that does not start is undone, and {old} runs again", "No process to signal",
+    Known("stem", "v0.54.0", ("ubuntu", "fedora"), "an update that was cut off is rolled back to {old}",
+          (r"\S+ runs, update marks before the power cut: none", "stem update: there is no update to roll back"),
+          "MustardSeedNetworks/roots#715", "its updater leaves no mark of what it was doing"),
+    Known("stem", "v0.54.0", ("macOS",), "an update that does not start is undone, and {old} runs again",
+          (r"the update exited 1, nothing runs, launchd started \S+ \d+ times",
+           r"stem update: .* and so did restoring 0\.54\.0 \(stop the service: launchctl kill .*: No process to signal\.\); .*"),
           "MustardSeedNetworks/roots#754", "its updater cannot stop a service that has no process, and gives up"),
-    Known("stem", "v0.54.0", ("macOS",), "sign-in works after an update that was undone", "ERR_CONNECTION_REFUSED",
+    Known("stem", "v0.54.0", ("macOS",), "sign-in works after an update that was undone", (r".*net::ERR_CONNECTION_REFUSED at .*",),
           "MustardSeedNetworks/roots#754", "nothing runs after that"),
 )
 
@@ -55,6 +66,11 @@ def is_version(running: str, tag: str) -> bool:
     """Whether a program that reports running is the release tag. A dry run shortens its commit to 7 or 8 characters."""
     running, wanted = plain(running), plain(tag)
     return running == wanted or (wanted.startswith(DRY_RUN) and running.startswith(wanted))
+
+
+def names_version(output: str, tag: str) -> bool:
+    """Whether one of the words a `version` command printed is the release tag."""
+    return any(is_version(word.strip("(),"), tag) for word in output.split())
 
 
 class Report:
@@ -81,7 +97,7 @@ class Report:
         product, _, check = what.partition(": ")
         old, new = self.versions.get(product, ("", ""))
         return next((k for k in KNOWN if (k.product, plain(k.old)) == (product, plain(old)) and self.system in k.systems and
-                     k.check.format(old=plain(old), new=plain(new)) == check and k.says in detail), None)
+                     k.check.format(old=plain(old), new=plain(new)) == check and k.explains(detail)), None)
 
     def check(self, ok: bool, what: str, detail: str = "") -> bool:
         """what starts with the name of the product it is about, if it is about one."""

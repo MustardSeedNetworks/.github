@@ -47,20 +47,20 @@ def main() -> int:
     parser.add_argument("--into", type=Path, required=True)
     args = parser.parse_args()
     old, new = last_two_releases(args.repo, args.tag)
-    tested = assets(args.repo, new)
+    listed = {tag: assets(args.repo, tag) for tag in (old, new)}
     for tag in (old, new):
         download(args.repo, tag, PATTERNS, args.into / tag)
         print(tag, *sorted(path.name for path in (args.into / tag).iterdir()), sep="\n  ")
-    digests = dict(line.split(" ") for line in tested.splitlines())
-    changed = [path.name for path in (args.into / new).iterdir()
-               if digests.get(path.name) != "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()]
-    if changed:
-        print("::error::not the files GitHub lists for the release:", *sorted(changed))
-        return 1
+        digests = dict(line.split(" ") for line in listed[tag].splitlines())
+        changed = [path.name for path in (args.into / tag).iterdir()
+                   if digests.get(path.name) != "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()]
+        if changed:
+            print(f"::error::not the files GitHub lists for {tag}:", *sorted(changed))
+            return 1
     print("not installed by the gate:", *sorted(digests.keys() - {path.name for path in (args.into / new).iterdir()}), sep="\n  ")
     if os.environ.get("GITHUB_ACTIONS") == "true":
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-            print("assets<<END-OF-ASSETS", tested, "END-OF-ASSETS", sep="\n", file=out)
+            print("assets<<END-OF-ASSETS", listed[new], "END-OF-ASSETS", sep="\n", file=out)
     (args.into / "latest").write_text(new + "\n", encoding="utf-8")
     return 0
 

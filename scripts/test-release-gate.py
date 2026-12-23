@@ -6,11 +6,11 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
 import tempfile
-import textwrap
 import time
 import unittest
 from pathlib import Path
@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "release-acceptance"))
 import linux
 import macos
 import windows
-from common import Crasher, Report, is_version, version_in
+from common import Crasher, Report, is_version, names_version, version_in
 
 SETTINGS = "stem: 0.54.0 updates itself to 0.55.0 from Settings"
 
@@ -57,10 +57,19 @@ class Judgement(unittest.TestCase):
         self.assertEqual(result(run, [])[0], 1)
 
     def test_another_failure_of_a_known_check_counts(self) -> None:
-        for system, detail in (("Windows", "nothing runs"), ("macOS", "0.54.0 runs")):
+        # The service's log and the updater's output follow the first line, and can say anything.
+        for system, detail in (("Windows", "nothing runs"), ("Windows", "nothing runs\n0.54.0 runs"), ("Windows", "10.54.0 runs"), ("macOS", "0.54.0 runs")):
             run = report(system=system)
             run.check(False, SETTINGS, detail)
             self.assertEqual(result(run, [])[0], 1, (system, detail))
+
+    def test_a_cut_off_update_is_excused_only_without_a_mark(self) -> None:
+        said = "level=INFO msg=due\nstem update: there is no update to roll back"
+        for first, failed in (("0.55.0 runs, update marks before the power cut: none", 0),
+                              ("0.55.0 runs, update marks before the power cut: /var/lib/.stem-update-A/attempt.json", 1), ("0.55.0 runs", 1)):
+            run = report(system="ubuntu")
+            run.check(False, "stem: an update that was cut off is rolled back to 0.54.0", f"{first}\n{said}")
+            self.assertEqual(result(run, [])[0], failed, first)
 
     def test_a_required_check_that_did_not_run_fails(self) -> None:
         run = report()
@@ -84,6 +93,8 @@ class Judgement(unittest.TestCase):
         for running in ("0.76.10", "10.76.1", "", "0.76"):
             self.assertFalse(is_version(running, "v0.76.1"), running)
         self.assertTrue(is_version("0.0.0-dryrun-699c1026", "0.0.0-dryrun-699c102"))
+        self.assertTrue(names_version("The Stem v0.76.1 (abc123)", "0.76.1"))
+        self.assertFalse(names_version("The Stem v0.76.10 (abc123)", "0.76.1"))
         self.assertEqual(version_in(Path("stem-0.55.0-darwin-arm64.pkg")), "0.55.0")
         self.assertEqual(version_in(Path("niac-0.0.0-dryrun-699c102-windows-amd64.msi")), "0.0.0-dryrun-699c102")
 
@@ -107,24 +118,57 @@ class Judgement(unittest.TestCase):
             self.assertIn("stem: sign-in works after an update that was undone", names)
 
 
+GH = """#!/bin/bash
+# As gh: `release view` runs its filter on the release's files, `release edit` publishes. Anything else is refused.
+case "$*" in
+  "release view v1 --repo o/r --json assets --jq "*) [ -e "$STUB/down" ] && exit 1; jq -r "${@: -1}" "$STUB/release.json" ;;
+  "release edit v1 --repo o/r --draft=false") touch "$STUB/published" ;;
+  *) echo "gh $*: not expected" >&2; exit 2 ;;
+esac
+"""
+STEM, NOTES = {"name": "stem.deb", "digest": "sha256:aa"}, {"name": "notes.txt", "digest": "sha256:bb"}
+TESTED = "notes.txt sha256:bb\nstem.deb sha256:aa"
+
+
 class Publish(unittest.TestCase):
-    """The action's own script, with a gh that lists one file."""
+    """publish-tested-release's script, with a gh that accepts only the two commands it should give."""
 
-    def publish(self, tested: str) -> tuple[int, bool]:
-        action = (ROOT / ".github/actions/publish-tested-release/action.yml").read_text()
-        script = textwrap.dedent(action.partition("run: |\n")[2])
+    def publish(self, tested: str, *files: dict[str, str], down: bool = False) -> bool:
         with tempfile.TemporaryDirectory() as work:
-            gh = Path(work) / "gh"
-            gh.write_text(f'#!/bin/sh\n[ "$2" = view ] && echo "stem.deb sha256:aa" || touch {work}/published\n')
-            gh.chmod(0o755)
-            env = {**os.environ, "PATH": f"{work}:{os.environ['PATH']}", "TAG": "v1", "GITHUB_REPOSITORY": "o/r", "TESTED": tested}
-            run = subprocess.run(["bash", "-c", script], env=env, capture_output=True, check=False)
-            return run.returncode, (Path(work) / "published").exists()
+            stub = Path(work)
+            (stub / "gh").write_text(GH)
+            (stub / "gh").chmod(0o755)
+            (stub / "release.json").write_text(json.dumps({"assets": files}))
+            if down:
+                (stub / "down").touch()
+            env = {**os.environ, "PATH": f"{work}:{os.environ['PATH']}", "STUB": work, "TAG": "v1", "GITHUB_REPOSITORY": "o/r", "TESTED": tested}
+            run = subprocess.run([str(ROOT / ".github/actions/publish-tested-release/publish.sh")], env=env, capture_output=True, text=True, check=False)
+            published = (stub / "published").exists()
+            self.assertNotIn("not expected", run.stderr)
+            self.assertEqual(run.returncode == 0, published, run.stderr)
+            return published
 
-    def test_only_the_tested_files_are_published(self) -> None:
-        self.assertEqual(self.publish("stem.deb sha256:aa"), (0, True))
-        for tested in ("", " \n", "stem.deb sha256:bb", "other.deb sha256:aa", "stem.deb sha256:aa\nmore.deb sha256:aa"):
-            self.assertEqual(self.publish(tested), (1, False), tested)
+    def test_the_tested_files_are_published(self) -> None:
+        self.assertTrue(self.publish(TESTED, STEM, NOTES))
+
+    def test_anything_else_stays_a_draft(self) -> None:
+        for why, tested, files in (
+            ("no list", "", (STEM, NOTES)),
+            ("a blank list", " \r\n ", (STEM, NOTES)),
+            ("a blank list and no files", "", ()),
+            ("a file added after the test", TESTED, (STEM, NOTES, {"name": "more.deb", "digest": "sha256:cc"})),
+            ("a file removed after the test", TESTED, (STEM,)),
+            ("a file replaced after the test", TESTED, ({**STEM, "digest": "sha256:cc"}, NOTES)),
+            ("a file renamed after the test", TESTED, ({**STEM, "name": "other.deb"}, NOTES)),
+            ("a file without a digest", TESTED, ({"name": "stem.deb"}, NOTES)),
+            ("CRLF", TESTED.replace("\n", "\r\n"), (STEM, NOTES)),
+            ("a trailing space", TESTED + " ", (STEM, NOTES)),
+        ):
+            with self.subTest(why):
+                self.assertFalse(self.publish(tested, *files))
+
+    def test_an_unreadable_release_stays_a_draft(self) -> None:
+        self.assertFalse(self.publish(TESTED, STEM, NOTES, down=True))
 
 
 if __name__ == "__main__":

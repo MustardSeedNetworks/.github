@@ -16,6 +16,8 @@ signed-in gh. Nothing it prints holds a setup code or a password.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import ctypes
 import json
 import os
 import re
@@ -24,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -36,6 +39,7 @@ from common import (
     fetched_packages,
     is_version,
     last_two_releases,
+    names_version,
     packages_under_test,
     pairs,
     prepare_browser,
@@ -82,6 +86,22 @@ foreach ($name in 'Seed','Stem','NiAC','Trellis') {
 """
 
 BROWSERS = "'msedge.exe','chrome.exe','firefox.exe','iexplore.exe'"
+
+
+def running_program(pid: int) -> Path | None:
+    """The file a process runs, under the name it has now."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes, kernel.OpenProcess.restype = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    process = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not process:
+        return None
+    try:
+        name, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD(32768)
+        return Path(name.value) if kernel.QueryFullProcessImageNameW(process, 0, name, ctypes.byref(size)) else None
+    finally:
+        kernel.CloseHandle(process)
 
 
 class Acceptance(Report):
@@ -236,13 +256,19 @@ foreach ($try in 1..60) {{
                        f"-ErrorAction SilentlyContinue | Where-Object {{ $_.ProviderName -eq '{product.service}' -or $_.Message -match '{product.title}' }} | "
                        "Sort-Object TimeCreated | ForEach-Object { \"$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName): $($_.Message) $($_.Properties.Value -join ' ')\" }").stdout[-3000:]
 
-    def kill(self, product: Product) -> str:
-        """Kills the service's process; returns its number."""
+    def kill(self, product: Product) -> Path | None:
+        """Kills the service's process; returns the program it was running, where that is now.
+
+        An installer can rename a program that runs, and Windows then names the
+        renamed file. So a process of the previous release is not taken for one
+        of the release that has its place.
+        """
         found = re.search(r"PID\s*:\s*([1-9]\d*)", subprocess.run(["sc.exe", "queryex", product.service], capture_output=True, text=True, check=False).stdout)
         if not found:
-            return ""
+            return None
+        image = running_program(int(found.group(1)))
         killed = subprocess.run(["taskkill.exe", "/F", "/PID", found.group(1)], capture_output=True, check=False)
-        return found.group(1) if killed.returncode == 0 else ""
+        return image if killed.returncode == 0 else None
 
     def update_itself(self, product: Product, releases: Path, shell: str) -> None:
         """The previous release installs the new one with its own updater.
@@ -287,14 +313,23 @@ foreach ($try in 1..60) {{
         was, wanted = self.versions[product.name]
         self.set_up(product)
         program = PROGRAMS / product.binary
-        killed = {before := self.pid(product)}
-        with Crasher(program, lambda: killed.add(self.kill(product))):
+        stopped = []
+
+        def stop() -> None:
+            image = self.kill(product)
+            # Asking a program its version keeps the file open for a moment, so once is enough.
+            if image and not stopped:
+                with contextlib.suppress(OSError):  # being replaced
+                    says = subprocess.run([str(image), "version"], capture_output=True, text=True, check=False).stdout
+                    if names_version(says, wanted):
+                        stopped.append(image)
+
+        with Crasher(program, stop):
             run = subprocess.run([str(program), "update", "--source", str(releases)], capture_output=True, text=True, encoding="utf-8",
                                  errors="replace", timeout=1200, check=False)
         self.wait_up(product)
         now, output = self.version(product), (run.stdout + run.stderr)[-1500:]
-        # The previous release's own process does not count.
-        self.check(bool(killed - {"", before}), f"{product.name}: the update gets as far as starting {wanted}", f"Windows never started it\n{output}")
+        self.check(bool(stopped), f"{product.name}: the update gets as far as starting {wanted}", f"no process of it was seen\n{output}")
         undone = run.returncode != 0 and is_version(now, was)
         self.check(undone, f"{product.name}: an update that does not start is undone, and {was} runs again",
                    "" if undone else f"the update exited {run.returncode}, {now or 'nothing'} runs\n{output}{self.service_errors(product)}")
