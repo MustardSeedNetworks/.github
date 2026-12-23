@@ -2,7 +2,8 @@ name: macOS update proof
 description: >-
   Does an update that Settings or the automatic mode starts on macOS get to its
   end: installed, checked and recorded, and undone when the new version does not
-  come up? Installs, updates and breaks the product on the runner itself, so it
+  come up? And does the uninstaller finish one that was cut off before it removes
+  anything? Installs, updates and breaks the product on the runner itself, so it
   belongs in a job of its own. The product checkout is changed on the way.
 
 inputs:
@@ -50,3 +51,10 @@ runs:
       env:
         PRODUCT: ${{ inputs.product }}
       run: sudo "$GITHUB_ACTION_PATH/prove.sh" "$PRODUCT" 0.99.1 0.98.0 rolled_back
+
+    - name: The uninstaller finishes an update that was cut off
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        PRODUCT: ${{ inputs.product }}
+      run: sudo "$GITHUB_ACTION_PATH/uninstall.sh" "$PRODUCT"

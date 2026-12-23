@@ -1,0 +1,40 @@
+# start.sh: sourced with NAME, the product, and TO, the version to offer. Puts back
+# the 0.98.0 that an earlier step installed and set up, starts it, and has a
+# directory offer TO.
+# shellcheck shell=bash
+case "$NAME" in
+  seed) PORT=8443 ;;
+  stem) PORT=8444 ;;
+  niac) PORT=8445 ;;
+  *)
+    echo "no such product: $NAME"
+    exit 1
+    ;;
+esac
+FROM=0.98.0
+D=/usr/local/$NAME JOB=com.$NAME.update
+LOG=$D/logs/update.log
+
+fail() { echo "::error::$NAME, $FROM to $TO: $*"; exit 1; }
+up() { curl -sk --max-time 3 "https://127.0.0.1:$PORT/__version" | grep -q "$1"; }
+
+for label in "$JOB" "com.$NAME"; do launchctl bootout "system/$label" 2>/dev/null; done
+for _ in $(seq 40); do pgrep -f "^$D/$NAME " >/dev/null || break; sleep 0.5; done
+rm -rf "$D" "/usr/local/.$NAME"-*
+cp -pR "/tmp/snap" "$D"
+rm -f "$LOG"
+find "$D" -name update-status.json -delete
+launchctl bootstrap system "/Library/LaunchDaemons/com.$NAME.plist"
+launchctl bootstrap system "/Library/LaunchDaemons/$JOB.plist"
+for _ in $(seq 60); do up "$FROM" && break; sleep 1; done
+up "$FROM" || { tail -5 "$D"/logs/*error.log; fail "$FROM did not start"; }
+
+# A directory offers the newest release in it, so it holds only this one, and the
+# running one, which the updater wants at hand to put it back.
+rm -rf /tmp/mirror
+mkdir /tmp/mirror
+cp -R "/tmp/pkgs/v$TO" "/tmp/pkgs/v$FROM" /tmp/mirror/
+echo "v$TO" >/tmp/mirror/latest
+
+"$D/$NAME" update --mode automatic --source /tmp/mirror || fail "the update settings were refused"
+launchctl kickstart "system/$JOB"
