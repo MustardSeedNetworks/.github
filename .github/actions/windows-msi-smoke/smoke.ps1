@@ -473,11 +473,11 @@ New-UpdaterFolder $notOurs
 New-UpdaterFolder (Join-Path $programData ".$updaterName-update-smoke")
 $linked = Join-Path $programData ".$updaterName-update-link"
 New-Item -ItemType Junction -Path $linked -Target $notOurs | Out-Null
-# Nor is one that others may write to, though the system owns it.
+# Nor is one that others may write to, though administrators own it.
 $shared = Join-Path $programData ".$updaterName-update-shared"
 New-UpdaterFolder $shared
 $acl = Get-Acl -LiteralPath $shared
-$acl.SetSecurityDescriptorSddlForm('O:SYG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)')
+$acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)')
 Set-Acl -LiteralPath $shared -AclObject $acl
 Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log')
 Compare-HostState $before (Get-HostState) 'After a purge'
