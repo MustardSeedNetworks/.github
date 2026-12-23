@@ -755,6 +755,14 @@ class Move(windows.Acceptance):
         self.holds("the rollback", "0.162.0", "mine", False, said)
         self.purge("after it")
 
+    def threads(self) -> None:
+        self.say("listing the installed packages, with each call on its own thread and with all on one")
+        self.install(NIAC, TEMP / "new.msi", "0.162.0")
+        run = subprocess.run([str(TEMP / "threads.exe")], capture_output=True, text=True, check=False, timeout=600)
+        print(run.stdout, run.stderr, flush=True)
+        self.check(run.returncode == 0, "it ran")
+        self.uninstall(NIAC, TEMP / "new.msi", purge=True)
+
     def gone(self) -> bool:
         return not (windows.PROGRAMS / NIAC.binary).exists()
 
@@ -779,8 +787,7 @@ class Move(windows.Acceptance):
             was = self.gone(), updater.poll() is None
             updater.kill()
             updater.wait(30)
-            if not busy:
-                self.ps("Stop-Process -Name msiexec -Force")
+            self.ps("Stop-Process -Name msiexec -Force")
             self.end_updaters()
             if busy:
                 kernel.ReleaseMutex(busy)
@@ -804,6 +811,12 @@ class Move(windows.Acceptance):
             ok, detail = self.msi("/i", TEMP / package)
             self.check(ok and self.wait_up(NIAC) and self.version(NIAC) == release, f"{release} by hand answers", detail)
             self.check(self.saved() == "before", "with its data", self.saved())
+            if by_hand == "newer":  # the same .msi once more, over a release in order
+                ok, _ = self.msi("/i", TEMP / package)
+                text = (self.logs / f"{Path(package).stem}-i.log").read_text(encoding="utf-16", errors="replace").splitlines()
+                why = [line for n, line in enumerate(text) if any("Return value 3" in later or "MainEngineThread is returning" in later for later in text[n:n + 12])]
+                print("      the same .msi again:", ok, "\n        ".join(why[-60:]), flush=True)
+                self.wait_up(NIAC)
             self.save("by hand")
             self.holds("the next nightly run", release, "by hand", False, self.task("NiAC Update"))
             for name in ("NiAC Update after start", "NiAC Update"):

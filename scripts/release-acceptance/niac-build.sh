@@ -90,3 +90,85 @@ go build -trimpath -ldflags "-X $VERSION=0.163.0 -X ${VERSION%Version}UIBuildHas
 for one in old:0.161.0 new:0.162.0 next:0.163.0; do
   mkdir -p "$TMP/built/${one#*:}" && cp "$TMP/${one%%:*}/niac.exe" "$TMP/built/${one#*:}/niac.exe"
 done
+
+if [ "${PART:-}" = threads ]; then
+  mkdir -p cmd/threads
+  cat >cmd/threads/main.go <<'G'
+// threads asks Windows Installer for the packages of one product in three ways.
+package main
+
+import (
+	"fmt"
+	"runtime"
+	"sync"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+var related = windows.NewLazySystemDLL("msi.dll").NewProc("MsiEnumRelatedProductsW")
+
+func ask(index uintptr) windows.Errno {
+	upgrade, _ := windows.UTF16PtrFromString("{EFE13CD1-D0A3-4C3F-8472-45E4B792E7BE}")
+	var code [39]uint16
+	status, _, _ := related.Call(uintptr(unsafe.Pointer(upgrade)), 0, index, uintptr(unsafe.Pointer(&code[0])))
+	return windows.Errno(status)
+}
+
+// list is what roots does; between runs between the two calls.
+func list(between func()) windows.Errno {
+	for index := uintptr(0); ; index++ {
+		if got := ask(index); got != 0 {
+			return got
+		}
+		between()
+	}
+}
+
+func onThread(f func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runtime.LockOSThread() // never unlocked: the thread ends with it
+		f()
+	}()
+	<-done
+}
+
+func main() {
+	var first, second, again windows.Errno
+	onThread(func() { first = ask(0) })
+	onThread(func() { second = ask(1) })
+	onThread(func() { ask(0); again = ask(1) })
+	fmt.Printf("index 0 on one thread: %d (%v); index 1 on another: %d (%v); both on one: %d (%v)\n",
+		uint32(first), first, uint32(second), second, uint32(again), again)
+	for _, locked := range []bool{false, true} {
+		var mu sync.Mutex
+		results := map[windows.Errno]int{}
+		var all sync.WaitGroup
+		for range 8 {
+			all.Go(func() {
+				for range 500 {
+					if locked {
+						runtime.LockOSThread()
+					}
+					got := list(runtime.Gosched)
+					if locked {
+						runtime.UnlockOSThread()
+					}
+					mu.Lock()
+					results[got]++
+					mu.Unlock()
+				}
+			})
+		}
+		all.Wait()
+		fmt.Println("locked to a thread:", locked)
+		for status, n := range results {
+			fmt.Printf("  %d times %d (%v)\n", n, uint32(status), status)
+		}
+	}
+}
+G
+  go build -o "$TMP/threads.exe" ./cmd/threads
+fi
