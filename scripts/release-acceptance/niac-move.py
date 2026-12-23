@@ -869,6 +869,141 @@ class Move(windows.Acceptance):
                     print("      why:", *[lines[m][:260] for n in bad for m in range(max(0, n - 16), n + 1)], sep="\n        ", flush=True)
                 self.cleared()
 
+    RELEASED = "niac-0.163.0-windows-amd64.msi"
+
+    def cut_at_start(self) -> None:
+        """An ordinary update is cut off once its installer has begun: no program, and nothing on record."""
+        self.newer()
+        updater = self.undoing("--source", str(TEMP / "releases"))
+        until = time.monotonic() + 200
+        while not self.gone() and updater.poll() is None and time.monotonic() < until:
+            time.sleep(0.002)
+        time.sleep(1)
+        updater.kill()
+        updater.wait(30)
+        self.ps("Stop-Process -Name msiexec -Force")
+        self.end_updaters()
+        time.sleep(20)
+        self.check(self.gone() and bool(self.found()), "it was cut off without a program", str(self.state()))
+
+    def by_hand(self, name: str) -> None:
+        package = TEMP / "downloads" / name
+        package.parent.mkdir(exist_ok=True)
+        shutil.copyfile(TEMP / "releases/v0.163.0" / self.RELEASED, package)
+        ok, detail = self.msi("/i", package)
+        self.check(ok and self.wait_up(NIAC) and self.version(NIAC) == "0.163.0", f"{name} by hand answers", detail)
+        self.save("by hand")
+
+    def two_runs(self) -> None:
+        before = self.state()
+        for name in ("NiAC Update", "NiAC Update"):
+            self.holds(name, "0.163.0", "by hand", False, self.task(name))
+            self.wait_up(NIAC)
+            self.check(self.state() == before, "everything is as it was", f"{before}\n        {self.state()}")
+
+    def guide(self) -> None:
+        for name in (self.RELEASED,):
+            self.say("the guide: a file saved as (1) gets its own name back before it is opened")
+            self.cut_at_start()
+            self.by_hand(name)
+            self.two_runs()
+            self.sign_in(NIAC, "after it")
+            self.cleared()
+
+    def repaired(self) -> None:
+        import winreg
+        for name in ("niac-0.163.0-windows-amd64 (1).msi", "next.msi"):
+            self.say(f"cut at the start of the installer, then 0.163.0 by hand as {name}")
+            self.cut_at_start()
+            self.by_hand(name)
+            self.two_runs()
+            self.sign_in(NIAC, "after it")
+            left = [str(p) for p in windows.DATA.glob(".niac-update-*/**/as-installed")]
+            self.check(not left, "no renamed package is left", str(left))
+            self.cleared()
+
+        self.say("the updater is ended after 0.163.0 is on, before it is seen to answer")
+        self.newer()
+        self.mute("0.163.0")
+        updater = self.undoing("--source", str(TEMP / "releases"))
+        until = time.monotonic() + 200
+        while self.program() != "0.163.0" and time.monotonic() < until:
+            time.sleep(0.3)
+        time.sleep(15)
+        updater.kill()
+        updater.wait(30)
+        self.end_updaters()
+        self.mute()
+        self.restart()
+        self.wait_up(NIAC)
+        self.save("by hand")
+        self.two_runs()
+        self.cleared()
+
+        self.say("the repair fails for another reason: Windows Installer stays busy")
+        self.cut_at_start()
+        self.by_hand("niac-0.163.0-windows-amd64 (1).msi")
+        self.wait_idle()
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateMutexW.restype = ctypes.c_void_p
+        kernel.ReleaseMutex.argtypes = kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        busy = kernel.CreateMutexW(None, True, "Global\\_MSIExecute")
+        self.check(bool(busy) and ctypes.get_last_error() == 0, "Windows Installer is busy", str(ctypes.get_last_error()))
+        run = self.settle()
+        kernel.ReleaseMutex(busy)
+        kernel.CloseHandle(busy)
+        self.wait_up(NIAC)
+        self.check(run.returncode != 0 and self.version(NIAC) == "0.163.0" and self.saved() == "by hand" and bool(self.found()),
+                   "the repair failed, and the service answers", f"{run.returncode} {(run.stdout + run.stderr)[-900:]} {self.state()}")
+        self.two_runs()
+        self.cleared()
+
+        self.say("two versions on record, and only the older one is removed, as Settings does")
+        self.cut_at_start()
+        self.by_hand(self.RELEASED)
+        before = self.state()
+        print("      before:", before, flush=True)
+        older = [r.split()[0] for r in self.records() if r.endswith(" 0.162.0")]
+        if self.check(len(older) == 1, "0.162.0 is still on record", str(self.records())):
+            ok, detail = self.msi("/x", Path(older[0]))
+            print(f"      removed while the update is unfinished: {ok} {detail[-500:]}", flush=True)
+            if not ok:
+                self.two_runs()
+                self.log_installer()
+                ok, detail = self.msi("/x", Path(older[0]))
+                print(f"      removed after the update is settled: {ok} {detail[-500:]}", flush=True)
+            self.wait_up(NIAC)
+            after = self.state()
+            print("      after:", after, flush=True)
+            self.check(after["answers"] == "0.163.0" and after["program"] == "0.163.0", "0.163.0 still runs", str(after))
+            self.check(after["windows"] == before["windows"], "its service, rule and tasks are there", f"{before}\n        {after}")
+        self.cleared()
+
+        self.say("two versions on record, and a later one is installed over both")
+        self.install(NIAC, TEMP / "old.msi", "0.161.0")
+        cut = subprocess.Popen(["msiexec.exe", "/i", str(TEMP / "new.msi"), "/qn"])
+        until = time.monotonic() + 200
+        while not self.gone() and cut.poll() is None and time.monotonic() < until:
+            time.sleep(0.002)
+        time.sleep(1)
+        self.ps("Stop-Process -Name msiexec -Force")
+        time.sleep(20)
+        self.install(NIAC, TEMP / "new.msi", "0.162.0 by hand")
+        print("      on record:", self.records(), flush=True)
+        self.install(NIAC, TEMP / "next.msi", "0.163.0 over them")
+        self.check(len(self.records()) == 1, "one version is on record", str(self.records()))
+        self.cleared()
+
+    def wait_idle(self) -> None:
+        """Until no installation holds Windows Installer."""
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenMutexW.restype = ctypes.c_void_p
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        until = time.monotonic() + 120
+        while time.monotonic() < until and (held := kernel.OpenMutexW(0x00100000, False, "Global\\_MSIExecute")):
+            kernel.CloseHandle(held)
+            time.sleep(1)
+
     def cleared(self) -> None:
         for record in self.records():
             ok, detail = self.msi("/x", Path(record.split()[0]), "PURGE=1")
@@ -981,7 +1116,7 @@ NIAC = next(p for p in windows.PRODUCTS if p.name == "niac")
 if __name__ == "__main__":
     # The updater also wants the running release's own package, to go back to.
     for version, built in (("0.161.0", "old.msi"), ("0.162.0", "new.msi"), ("0.163.0", "next.msi")):
-        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward", "repair"):
+        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward", "repair", "repaired", "guide"):
             continue  # the others are about 0.162.0
         release, package = TEMP / f"releases/v{version}", f"niac-{version}-windows-amd64.msi"
         release.mkdir(parents=True)

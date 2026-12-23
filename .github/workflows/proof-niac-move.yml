@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [repair]
+        part: [repaired, guide]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: ${{ matrix.part == 'forward' && 'd5a249a3460a9749e202e6ba8b61be1f3ae3e33a' || 'b77ca3b4a0cf80cc16b8d54fd4bbe6fa22ba5e22' }}
+          ref: ${{ matrix.part == 'repaired' && '94ed15edd60598e8d4c108fff24f9ddd1d70967b' || 'b77ca3b4a0cf80cc16b8d54fd4bbe6fa22ba5e22' }}
           path: roots-new
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
