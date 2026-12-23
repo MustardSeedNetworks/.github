@@ -304,6 +304,9 @@ foreach ($try in 1..60) {{
             else:
                 run.returncode = 1
                 run.stderr += "\nthe updater still runs after 5 minutes"
+            # It ran as a scheduled task, so what it said is only here.
+            with contextlib.suppress(OSError):
+                run.stderr += "\n" + (DATA / product.data / "update-status.json").read_text(encoding="utf-8")
         self.wait_up(product)
         now = self.version(product)
         updated = run.returncode == 0 and is_version(now, wanted)

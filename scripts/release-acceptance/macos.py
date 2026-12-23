@@ -41,6 +41,8 @@ from common import (
     version_in,
 )
 
+OPEN_PORTS = "sudo pfctl -q -d; sudo pfctl -q -f /etc/pf.conf"
+
 
 @dataclass(frozen=True)
 class Product:
@@ -238,7 +240,7 @@ class Acceptance(Report):
         was, wanted = self.versions[product.name]
         self.set_up(product)
         # In place of the new program goes a script that ends at once when launchd starts it, and says so in a file.
-        # Killing the service is not enough: the updater can catch it answering between two starts.
+        # Until it is there the port is shut: launchd may start the program first, and the updater could catch it answering.
         # The package's own scripts and the updater still get the program itself.
         # So this shows that launchd was told to start the program at that path, not that the new code ran.
         # With Stem 0.54.0, which gives up here (KNOWN), it says nothing about the new release.
@@ -253,9 +255,15 @@ exit 1
         program = product.binary
         swap = (f"head -c 9 '{program}' | grep -q '#!/bin/sh' || {{ sudo cp -f '{program}' {work}/new-release && "
                 f"sudo install -m 755 -o root -g wheel {work}/stand-in '{program}.stand-in' && sudo mv -f '{program}.stand-in' '{program}' && "
-                f"sudo pkill -9 -P 1 -f '^{program}( |$)'; }}")
-        with Crasher(Path(program), lambda: self.sh(swap)):
-            run = self.sh(f"sudo '{program}' update --source '{releases}' 2>&1", timeout=1200)
+                f"{{ while sudo pkill -9 -P 1 -f '^{program}( |$)'; do sleep 0.1; done; {OPEN_PORTS}; }}; }}")
+        shut = self.sh(f"echo 'block return quick on lo0 proto tcp to port {product.port}' | sudo pfctl -q -e -f -")
+        if self.version(product):
+            raise RuntimeError(f"port {product.port} still answers: {shut.stderr}")
+        try:
+            with Crasher(Path(program), lambda: self.sh(swap)):
+                run = self.sh(f"sudo '{program}' update --source '{releases}' 2>&1", timeout=1200)
+        finally:
+            self.sh(OPEN_PORTS)
         self.wait_up(product)
         now, tries = self.version(product), len(refused.read_text().split()) if refused.exists() else 0
         self.check(tries > 0, f"{product.name}: the update gets as far as starting {wanted}", f"launchd never tried to\n{run.stdout[-1500:]}")

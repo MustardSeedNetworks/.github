@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "release-acceptance"))
@@ -23,7 +25,15 @@ sys.path.insert(0, str(ROOT / "scripts" / "release-acceptance"))
 import linux
 import macos
 import windows
-from common import Crasher, Report, is_version, last_releases, names_version, releases_in, the_package, version_in
+from common import (
+    Crasher,
+    Report,
+    is_version,
+    last_releases,
+    releases_in,
+    the_package,
+    version_in,
+)
 
 SETTINGS = "stem: 0.54.0 updates itself to 0.55.0 from Settings"
 
@@ -95,8 +105,6 @@ class Judgement(unittest.TestCase):
         for running in ("0.76.10", "10.76.1", "", "0.76"):
             self.assertFalse(is_version(running, "v0.76.1"), running)
         self.assertTrue(is_version("0.0.0-dryrun-699c1026", "0.0.0-dryrun-699c102"))
-        self.assertTrue(names_version("The Stem v0.76.1 (abc123)", "0.76.1"))
-        self.assertFalse(names_version("The Stem v0.76.10 (abc123)", "0.76.1"))
         self.assertEqual(version_in(Path("stem-0.55.0-darwin-arm64.pkg")), "0.55.0")
         self.assertEqual(version_in(Path("niac-0.0.0-dryrun-699c102-windows-amd64.msi")), "0.0.0-dryrun-699c102")
 
@@ -215,6 +223,32 @@ class UpdateFromSettings(unittest.TestCase):
         ):
             with self.subTest(why):
                 self.assertEqual([passed], self.update(windows.PRODUCTS[0], updating, after)[0])
+
+
+class Blocked(unittest.TestCase):
+    """The rule that keeps Windows from starting the new release."""
+
+    def test_a_program_is_known_by_its_headers_and_the_whole(self) -> None:
+        program = bytearray(2048)
+        struct.pack_into("<I", program, 0x3C, 128)  # where the PE header is
+        struct.pack_into("<H", program, 152, 0x20B)  # 64-bit
+        struct.pack_into("<I", program, 152 + 60, 1024)  # the headers' size
+        first = windows.program_hashes(bytes(program))
+        self.assertEqual([40, 64, 40, 64], [len(digest) for digest in first])
+        for why, place, same in (("checksum", 152 + 64, [True] * 4), ("place of a signature", 152 + 144, [True] * 4),
+                                 ("headers", 1000, [False] * 4), ("code", 1500, [False, False, True, True])):
+            with self.subTest(why):
+                changed = bytearray(program)
+                changed[place] = 1
+                self.assertEqual(same, [one == other for one, other in zip(first, windows.program_hashes(bytes(changed)), strict=True)])
+
+    def test_the_rule_is_for_programs_and_not_for_drivers(self) -> None:
+        scenario = '<SigningScenario Value="{}"><ProductSigners><FileRulesRef><FileRuleRef RuleID="{}" /></FileRulesRef></ProductSigners></SigningScenario>'
+        allow = f'<P><FileRules><Allow ID="A" /></FileRules><S>{scenario.format(131, "D")}{scenario.format(12, "A")}</S></P>'
+        policy = ElementTree.fromstring(windows.deny(allow, ["AB", "CD"]))
+        self.assertEqual(["AB", "CD"], [rule.get("Hash") for rule in policy.iter("Deny")])
+        rules = {s.get("Value"): [ref.get("RuleID") for ref in s.iter("FileRuleRef")] for s in policy.iter("SigningScenario")}
+        self.assertEqual({"131": ["D"], "12": ["A", *(rule.get("ID") for rule in policy.iter("Deny"))]}, rules)
 
 
 class Publish(unittest.TestCase):
