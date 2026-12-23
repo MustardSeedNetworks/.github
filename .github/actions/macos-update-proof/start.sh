@@ -35,12 +35,25 @@ cut_off() {
 }
 up() { curl -sk --max-time 3 "https://127.0.0.1:$PORT/__version" | grep -q "$1"; }
 
+loaded() { launchctl print "system/com.$NAME" >/dev/null 2>&1 || launchctl print "system/$JOB" >/dev/null 2>&1; }
+# state: what launchd and the updater are doing.
+state() {
+  date -u +%T
+  for label in "com.$NAME" "$JOB" "$JOB-boot"; do
+    echo "$label: $(launchctl print "system/$label" 2>&1 | grep -E 'state = |pid = |runs = |last exit|Could not' | tr -s '\t\n' ' ')"
+  done
+  pgrep -fl "^$D/$NAME"
+  tail -3 "$LOG" 2>/dev/null | cut -c1-300
+}
+
+state
 for label in "$JOB" "com.$NAME"; do launchctl bootout "system/$label" 2>/dev/null; done
 # launchd forgets a job once its process has ended, and refuses to load it before.
 for _ in $(seq 60); do
-  launchctl print "system/com.$NAME" >/dev/null 2>&1 || launchctl print "system/$JOB" >/dev/null 2>&1 || break
+  loaded || break
   sleep 0.5
 done
+loaded && { state; tail -5 "$D"/logs/*.log | cut -c1-300; fail "launchd still has $NAME 30 seconds after it was told to stop it"; }
 rm -rf "$D" "/usr/local/.$NAME"-*
 cp -pR "/tmp/snap" "$D"
 rm -f "$LOG"
