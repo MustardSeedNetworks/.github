@@ -5,11 +5,15 @@ the scenario goes into the library folder directly, and the runs into the run
 history through NIAC's own storage package.
 """
 
+import contextlib
+import ctypes
+import faulthandler
 import hashlib
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -26,6 +30,9 @@ OLD, KEYS = PROFILE / ".niac", PROFILE / "AppData/Roaming/niac/ssh-host-keys"
 NEW = windows.DATA / "NiAC"
 WALKS = f"{OLD}\\library\\walks"
 SCENARIO = f'include_path: "{WALKS}"\ndevices: []\n'.replace("\\", "\\\\")
+CHANGED = SCENARIO + "# changed by 0.161.0 after the update was undone\n"
+RELEASES = {(TEMP / "old/niac.exe").stat().st_size: "0.161.0", (TEMP / "new/niac.exe").stat().st_size: "0.162.0"}
+assert len(RELEASES) == 2
 KEY = b"k" * 32
 GIB = 1 << 30
 
@@ -41,11 +48,11 @@ class Move(windows.Acceptance):
         self.ps("Start-Service NiACSimulator -WarningAction SilentlyContinue")
         return self.wait_up(NIAC)
 
-    def plant(self, run: str) -> None:
+    def plant(self, run: str, scenario: str = SCENARIO) -> None:
         """What a customer has: a scenario, a run and a simulated device's key."""
         self.stop()
         (OLD / "library/networks").mkdir(parents=True, exist_ok=True)
-        (OLD / "library/networks/kept.yaml").write_text(SCENARIO, encoding="utf-8", newline="\n")
+        (OLD / "library/networks/kept.yaml").write_text(scenario, encoding="utf-8", newline="\n")
         KEYS.mkdir(parents=True, exist_ok=True)
         (KEYS / "kept.key").write_bytes(KEY)
         done = subprocess.run([str(HISTORY), str(OLD / "niac.db"), run], capture_output=True, text=True, check=False)
@@ -66,9 +73,9 @@ class Move(windows.Acceptance):
         self.start()
         return listed
 
-    def arrived(self, when: str, runs: list[str], before: dict[str, str]) -> None:
+    def arrived(self, when: str, runs: list[str], before: dict[str, str], scenario: str = SCENARIO) -> None:
         kept = NEW / "library/networks/kept.yaml"
-        want = SCENARIO.replace(f"{OLD}\\library".replace("\\", "\\\\"), f"{NEW.as_posix()}/library")
+        want = scenario.replace(f"{OLD}\\library".replace("\\", "\\\\"), f"{NEW.as_posix()}/library")
         got = kept.read_text(encoding="utf-8") if kept.exists() else "not there"
         self.check(got == want, f"{when}: the scenario is there, with the new path", got)
         self.check((NEW / "ssh-host-keys/kept.key").exists() and (NEW / "ssh-host-keys/kept.key").read_bytes() == KEY,
@@ -90,7 +97,7 @@ class Move(windows.Acceptance):
 
     def update(self) -> subprocess.CompletedProcess[str]:
         return subprocess.run([str(windows.PROGRAMS / NIAC.binary), "update", "--source", str(TEMP / "releases")],
-                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600, check=False)
 
     def purge(self, when: str) -> None:
         code = self.ps(r"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
@@ -106,6 +113,7 @@ class Move(windows.Acceptance):
         self.install(NIAC, TEMP / "old.msi", "0.161.0")
         self.set_up(NIAC)
         self.plant("first")
+        self.check(not (NEW / "niac.db").exists(), "0.161.0 leaves no run history in the new place", str([p.name for p in NEW.iterdir()]))
         before = self.old_place()
         run = self.update()
         self.wait_up(NIAC)
@@ -143,13 +151,122 @@ class Move(windows.Acceptance):
         self.check(now == before, "0.161.0 has all its data", json.dumps(sorted(set(now.items()) ^ set(before.items())))[:900])
         self.check(not (NEW / "profile-copied").exists() and not (NEW / "niac.db").exists(), "nothing of the copy is left",
                    str([p.name for p in NEW.iterdir()]))
-        self.plant("second")
+        self.plant("second", CHANGED)
         before = self.old_place()
         run = self.update()
         self.wait_up(NIAC)
         self.check(run.returncode == 0 and self.version(NIAC) == "0.162.0", "the next update works", (run.stdout + run.stderr)[-1500:])
-        self.arrived("after the next update", ["first", "second"], before)
+        self.arrived("after the next update", ["first", "second"], before, CHANGED)
         self.purge("after the next update")
+
+    def untouched(self, what: str, before: dict[str, str]) -> None:
+        """0.161.0 runs again with its data, and the copy left nothing."""
+        self.wait_up(NIAC)
+        self.check(self.version(NIAC) == "0.161.0", f"{what}: 0.161.0 runs again", self.service_errors(NIAC))
+        now = self.old_place()
+        self.check(now == before, f"{what}: 0.161.0 has all its data", json.dumps(sorted(set(now.items()) ^ set(before.items())))[:900])
+        left = [n for n in ("profile-copied", ".profile-copy.part", "niac.db", "library", "configs", "ssh-host-keys") if (NEW / n).exists()]
+        self.check(not left, f"{what}: nothing of the copy is left", str(left))
+
+    def linked(self) -> None:
+        self.say("a junction at the library's root")
+        self.install(NIAC, TEMP / "old.msi", "0.161.0")
+        self.set_up(NIAC)
+        self.plant("first")
+        self.stop()
+        library, moved = OLD / "library", TEMP / "moved-library"
+        shutil.move(library, moved)
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(library), str(moved)], check=True, capture_output=True)
+        self.check(self.start(), "0.161.0 runs with it")
+        before = self.old_place()
+        run = self.update()
+        self.check(run.returncode != 0, "the update is undone", (run.stdout + run.stderr)[-900:])
+        self.untouched("a junction", before)
+        self.check(f"{library}: this is a link" in self.log(), "the log names the junction", self.log()[-1500:])
+        self.check(f"{library}: this is a link" in self.service_errors(NIAC), "the event log names the junction", self.service_errors(NIAC))
+        self.stop()
+        os.rmdir(library)
+        shutil.move(moved, library)
+        self.start()
+        before = self.old_place()
+        run = self.update()
+        self.wait_up(NIAC)
+        self.check(run.returncode == 0 and self.version(NIAC) == "0.162.0", "with the real folder the update works", (run.stdout + run.stderr)[-1500:])
+        self.arrived("after the real folder", ["first"], before)
+        self.purge("after the real folder")
+
+    def service_now(self) -> tuple[str, str, str]:
+        """The service's state, its process and the release that runs in it."""
+        told = subprocess.run(["sc.exe", "queryex", NIAC.service], capture_output=True, text=True, check=False).stdout
+        state, pid = re.search(r"STATE\s*:\s*\d+\s+(\w+)", told), re.search(r"PID\s*:\s*([1-9]\d*)", told)
+        release = ""
+        if pid:
+            with contextlib.suppress(OSError):
+                image = windows.running_program(int(pid.group(1)))
+                release = RELEASES.get(image.stat().st_size, "?") if image else "?"
+        return (state.group(1) if state else "none", pid.group(1) if pid else "", release)
+
+    def fails_late(self) -> None:
+        self.say("a copy that fails after the service counts as running, in an update by 0.161.0 itself")
+        self.install(NIAC, TEMP / "old.msi", "0.161.0")
+        self.set_up(NIAC)
+        self.plant("first")
+        big, locked = OLD / "library/pcaps/big.pcap", OLD / "library/zz-locked.pcap"
+        big.parent.mkdir(parents=True, exist_ok=True)
+        with big.open("wb") as file:
+            for _ in range(5 * GIB // (64 << 20)):
+                file.write(b"\xa5" * (64 << 20))
+        locked.write_bytes(b"locked")
+        before = self.old_place()
+        seen, answered, done, begun = [], [], threading.Event(), time.monotonic()
+
+        def watch() -> None:
+            while not done.is_set():
+                now = self.service_now()
+                if not seen or seen[-1][1:] != now:
+                    seen.append((time.monotonic() - begun, *now))
+                if now[2] == "0.162.0":
+                    with socket.socket() as probe:
+                        probe.settimeout(0.3)
+                        if probe.connect_ex(("127.0.0.1", NIAC.port)) == 0:
+                            answered.append(now)
+                time.sleep(0.2)
+
+        create = ctypes.windll.kernel32.CreateFileW
+        create.restype = ctypes.c_void_p
+        handle = create(str(locked), 0x80000000, 0, None, 3, 0, None)  # read, and shared with nobody
+        assert handle not in (None, ctypes.c_void_p(-1).value)
+        watcher = threading.Thread(target=watch)
+        watcher.start()
+        try:
+            run = self.update()
+            time.sleep(45)  # longer than both of Windows' restarts
+        finally:
+            done.set()
+            watcher.join()
+            ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
+        print("      service:", *(f"{at:.1f} s {state} {pid} {release}" for at, state, pid, release in seen), sep="\n        ", flush=True)
+        self.check(run.returncode != 0, "the update is undone", (run.stdout + run.stderr)[-900:])
+        log = self.log()
+        self.check("Still starting" in log and "waits for the update to be undone" in log, "the copy failed late", log[-1500:])
+        processes = list(dict.fromkeys((pid, release) for _, _, pid, release in seen if pid and release))
+        self.check(sum(release == "0.162.0" for _, release in processes) == 1 and all(release != "?" for _, release in processes),
+                   "0.162.0 was started once, and not again during the undo", str(processes))
+        self.check(not answered, "0.162.0 never listens after its copy failed", str(answered[:3]))
+        waits = [later[0] - one[0] for one, later in zip(seen, seen[1:]) if one[1] == "STOP_PENDING" and one[3] == "0.162.0"]
+        self.check(all(wait < 5 for wait in waits), "it stops at once when it is asked to", str(waits))
+        self.untouched("a late failure", before)
+        errors = self.service_errors(NIAC)
+        self.check(str(locked) in errors or "zz-locked.pcap" in errors, "the event log names the file", errors)
+        self.sign_in(NIAC, "after the late failure")
+        locked.unlink()
+        big.unlink()
+        before = self.old_place()
+        run = self.update()
+        self.wait_up(NIAC)
+        self.check(run.returncode == 0 and self.version(NIAC) == "0.162.0", "the next update works after it", (run.stdout + run.stderr)[-1500:])
+        self.arrived("after the late failure", ["first"], before)
+        self.purge("after the late failure")
 
     def by_hand(self) -> None:
         self.say("the .msi by hand over 0.161.0, with a large library and a cut in the copy")
@@ -182,9 +299,8 @@ class Move(windows.Acceptance):
         killer.join()
         self.check(cuts == [True], "the copy is cut while it runs, and no half file has the file's name", str(cuts))
         self.ps("Start-Service NiACSimulator -WarningAction SilentlyContinue")
-        for _ in range(600):
-            if self.version(NIAC):
-                break
+        until = time.monotonic() + 420
+        while not self.version(NIAC) and time.monotonic() < until:
             time.sleep(1)
         self.check(self.version(NIAC) == "0.162.0", f"the new release comes up ({time.monotonic() - begun:.0f} s)", self.log()[-1500:])
         self.check(copied.exists() and copied.stat().st_size == size and not part.exists(), "the large file arrived whole")
@@ -205,10 +321,7 @@ if __name__ == "__main__":
             (release / name).touch()
     packages = (TEMP / "niac-0.161.0-windows-amd64.msi", TEMP / "niac-0.162.0-windows-amd64.msi")
     move = Move({"niac": packages}, prepare_browser(TEMP / "browser"))
-    for part in (move.updated, move.undone, move.by_hand):
-        try:
-            part()
-        except Exception as error:  # noqa: BLE001 -- the next part still tells something
-            move.check(False, f"{part.__name__} ran to its end", repr(error))
-            move.purge("clean-up")
+    faulthandler.dump_traceback_later(28 * 60, exit=True)  # where a stuck run was
+    getattr(move, sys.argv[1])()
+    faulthandler.cancel_dump_traceback_later()
     sys.exit(1 if move.finish([]) else 0)

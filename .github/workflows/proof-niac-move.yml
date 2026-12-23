@@ -7,7 +7,11 @@ permissions:
 jobs:
   move:
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [updated, undone, linked, fails_late, by_hand]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,17 +88,47 @@ jobs:
           output: ${{ runner.temp }}/new.msi
       - name: Update, undo, and install by hand
         shell: pwsh
+        timeout-minutes: 32
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/release-acceptance/niac-move.py
-      - name: The administrator commands' check, with an earlier release's files
+          PART: ${{ matrix.part }}
+        run: |
+          python -u scripts/release-acceptance/niac-move.py $env:PART 2>&1 |
+            ForEach-Object { "$(Get-Date -Format HH:mm:ss) $_" } | Tee-Object "$env:RUNNER_TEMP\proof.txt"
+          exit $LASTEXITCODE
+      - name: Collect what NIAC and Windows logged
         if: always()
+        timeout-minutes: 3
         shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\proof-logs" | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\proof.txt" "$env:RUNNER_TEMP\proof-logs" -ErrorAction SilentlyContinue
+          Copy-Item "$env:ProgramData\NiAC\logs" "$env:RUNNER_TEMP\proof-logs\niac" -Recurse -ErrorAction SilentlyContinue
+          sc.exe queryex NiACSimulator
+          Get-Process niac, msiexec -ErrorAction SilentlyContinue | Format-Table Id, StartTime, Path
+          Get-PSDrive C, D -ErrorAction SilentlyContinue | Format-Table Name, Used, Free
+          Get-WinEvent -FilterHashtable @{LogName='Application','System'; StartTime=(Get-Date).AddMinutes(-40)} -ErrorAction SilentlyContinue |
+            Where-Object { "$($_.ProviderName) $($_.Message)" -match 'NiAC|MsiInstaller' } |
+            ForEach-Object { "$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName) $($_.Message)" } |
+            Set-Content "$env:RUNNER_TEMP\proof-logs\events.txt"
+          exit 0
+      - name: Keep the logs
+        if: always()
+        timeout-minutes: 3
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proof-${{ matrix.part }}
+          path: ${{ runner.temp }}/proof-logs
+      - name: The administrator commands' check, with an earlier release's files
+        if: always() && matrix.part == 'updated'
+        shell: pwsh
+        timeout-minutes: 8
         run: new/scripts/windows-admin-files-check.ps1 -Msi "$env:RUNNER_TEMP\new.msi"
       - name: The new tests on Windows
-        if: always()
+        if: always() && matrix.part == 'updated'
         shell: bash
         working-directory: new
+        timeout-minutes: 12
         env:
           CGO_ENABLED: "0"
         run: |
