@@ -16,10 +16,13 @@ Filter text is the subset of dorny/paths-filter YAML the fleet writes:
 true when any changed path matches one of its positive globs and none of its
 exclusions. On `merge_group` and `schedule`, or with FULL=true, every declared
 filter is true: the queue tests the merged result, and the nightly run is the
-full suite. `full` in the output says so, and the full-suite action marks the commit.
+full suite. The one exception is a filter named in QUEUE_FILTERS, which the queue
+decides from the entry's own diff. A release PR never gets that exception,
+because the commit it lands is the one that ships. `full` in the output says
+every filter was true, and the full-suite action marks the commit.
 
-Reads FILTERS, EVENT_NAME and FULL from the environment (never from argv — a filter
-blob is data). Changed paths come from stdin, one per line. Prints a JSON
+Reads FILTERS, EVENT_NAME, FULL and QUEUE_FILTERS from the environment (never
+from argv — a filter blob is data). Changed paths come from stdin, one per line. Prints a JSON
 object of filter name to "true"/"false". When GITHUB_OUTPUT is set, also
 writes `filters` and the fleet's known output names.
 """
@@ -127,8 +130,23 @@ def file_matches(path: str, patterns: list[str]) -> bool:
     return True
 
 
+RELEASE_MANIFEST = ".release-please-manifest.json"
+
+
 def is_full(event: str, requested: str) -> bool:
     return event in ("merge_group", "schedule") or requested == "true"
+
+
+def queue_exempt(filters: dict[str, list[str]], files: list[str], event: str, names: list[str]) -> list[str]:
+    """The QUEUE_FILTERS this merge-queue entry did not touch."""
+    unknown = [name for name in names if name not in filters]
+    if unknown:
+        raise SystemExit(f"queue-filters: {', '.join(unknown)} is not a declared filter")
+    # No files means the diff could not be read. Run everything.
+    if event != "merge_group" or not files or RELEASE_MANIFEST in files:
+        return []
+    touched = classify({name: filters[name] for name in names}, files, False)
+    return [name for name in names if touched[name] == "false"]
 
 
 def classify(filters: dict[str, list[str]], files: list[str], full: bool) -> dict[str, str]:
@@ -156,7 +174,12 @@ def main() -> int:
     filters = parse_filters(os.environ.get("FILTERS", ""))
     full = is_full(os.environ.get("EVENT_NAME", ""), os.environ.get("FULL", ""))
     files = [line.strip() for line in sys.stdin.read().splitlines() if line.strip()]
+    event = os.environ.get("EVENT_NAME", "")
     result = classify(filters, files, full)
+    if os.environ.get("FULL") != "true":
+        for name in queue_exempt(filters, files, event, os.environ.get("QUEUE_FILTERS", "").split()):
+            result[name] = "false"
+            full = False
     write_github_output(result, full)
     json.dump(result, sys.stdout, sort_keys=True)
     sys.stdout.write("\n")

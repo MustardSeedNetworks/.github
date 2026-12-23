@@ -42,13 +42,13 @@ ci_infra:
 """
 
 
-def classify(filters: str, files: list[str], event: str = "pull_request", full: str = "") -> dict[str, str]:
+def classify(filters: str, files: list[str], event: str = "pull_request", full: str = "", queue: str = "") -> dict[str, str]:
     proc = subprocess.run(
         [sys.executable, str(SCRIPT)],
         input="\n".join(files) + ("\n" if files else ""),
         capture_output=True,
         text=True,
-        env={**os.environ, "FILTERS": filters, "EVENT_NAME": event, "FULL": full},
+        env={**os.environ, "FILTERS": filters, "EVENT_NAME": event, "FULL": full, "QUEUE_FILTERS": queue},
         check=False,
     )
     if proc.returncode != 0:
@@ -105,6 +105,34 @@ class Classify(unittest.TestCase):
                 got = classify(SEED_FILTERS, ["README.md"], event=event, full=full)
                 self.assertTrue(all(value == "true" for value in got.values()))
                 self.assertEqual(set(got), {"backend", "frontend", "darwin_bridge", "docs", "ci_infra"})
+
+    def test_the_queue_skips_only_named_filters_the_entry_did_not_touch(self) -> None:
+        def off(files: list[str], event: str = "merge_group", full: str = "") -> set[str]:
+            got = classify(SEED_FILTERS, files, event=event, full=full, queue="docs darwin_bridge")
+            return {name for name, value in got.items() if value == "false"}
+
+        self.assertEqual(off(["main.go"]), {"docs", "darwin_bridge"})
+        self.assertEqual(off(["README.md"]), {"darwin_bridge"})
+        # The commit that ships, a nightly run, a full dispatch and an unreadable diff run everything.
+        self.assertEqual(off([".release-please-manifest.json", "main.go"]), set())
+        self.assertEqual(off(["main.go"], event="schedule"), set())
+        self.assertEqual(off(["main.go"], full="true"), set())
+        self.assertEqual(off([]), set())
+
+    def test_a_queue_run_that_skipped_a_filter_is_not_the_full_suite(self) -> None:
+        import tempfile
+        for path, want in (("main.go", "false"), (".release-please-manifest.json", "true"), ("README.md", "true")):
+            with self.subTest(path=path), tempfile.NamedTemporaryFile("r") as out:
+                os.environ["GITHUB_OUTPUT"] = out.name
+                try:
+                    classify(SEED_FILTERS, [path], event="merge_group", queue="docs")
+                finally:
+                    del os.environ["GITHUB_OUTPUT"]
+                self.assertIn(f"\nfull={want}\n", out.read())
+
+    def test_an_undeclared_queue_filter_fails(self) -> None:
+        with self.assertRaisesRegex(AssertionError, "typo is not a declared filter"):
+            classify(SEED_FILTERS, ["main.go"], event="merge_group", queue="typo")
 
     def test_a_run_says_whether_it_was_the_full_suite(self) -> None:
         import tempfile

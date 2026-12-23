@@ -26,6 +26,7 @@ NEW = {
     "ci-changes.yml": {
         "filters",
         "full",
+        "queue-filters",
     },
     "ci-backend.yml": {
         "enabled",
