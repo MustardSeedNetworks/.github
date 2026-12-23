@@ -73,7 +73,8 @@ Get-ChildItem ([Environment]::GetFolderPath('CommonPrograms')) -Recurse -Filter 
   ForEach-Object { "shortcut $($_.Name)" }
 foreach ($name in 'Seed','Stem','NiAC','Trellis') {
   foreach ($root in $env:ProgramFiles, $env:ProgramData) { if (Test-Path "$root\$name") { "folder $root\$name" } }
-  Get-ChildItem "$env:ProgramFiles\$name" -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { "file $($_.FullName)" }
+  # With -Recurse, a folder that does not exist is a name to look for in the whole of Program Files.
+  if (Test-Path "$env:ProgramFiles\$name") { Get-ChildItem "$env:ProgramFiles\$name" -Recurse -Force -File | ForEach-Object { "file $($_.FullName)" } }
 }
 "path $([Environment]::GetEnvironmentVariable('Path', 'Machine'))"
 """
