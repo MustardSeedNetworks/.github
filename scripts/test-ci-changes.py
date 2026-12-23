@@ -13,6 +13,8 @@ import unittest
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("ci-changes.py")
+# Every fleet repo keeps it here, this one included.
+RELEASE_MANIFEST = ".github/.release-please-manifest.json"
 
 # The shape seed's ci.yml passes to dorny/paths-filter, comments included.
 SEED_FILTERS = """\
@@ -114,14 +116,14 @@ class Classify(unittest.TestCase):
         self.assertEqual(off(["main.go"]), {"docs", "darwin_bridge"})
         self.assertEqual(off(["README.md"]), {"darwin_bridge"})
         # The commit that ships, a nightly run, a full dispatch and an unreadable diff run everything.
-        self.assertEqual(off([".release-please-manifest.json", "main.go"]), set())
+        self.assertEqual(off([RELEASE_MANIFEST, "main.go"]), set())
         self.assertEqual(off(["main.go"], event="schedule"), set())
         self.assertEqual(off(["main.go"], full="true"), set())
         self.assertEqual(off([]), set())
 
     def test_a_queue_run_that_skipped_a_filter_is_not_the_full_suite(self) -> None:
         import tempfile
-        for path, want in (("main.go", "false"), (".release-please-manifest.json", "true"), ("README.md", "true")):
+        for path, want in (("main.go", "false"), (RELEASE_MANIFEST, "true"), ("README.md", "true")):
             with self.subTest(path=path), tempfile.NamedTemporaryFile("r") as out:
                 os.environ["GITHUB_OUTPUT"] = out.name
                 try:
@@ -129,6 +131,9 @@ class Classify(unittest.TestCase):
                 finally:
                     del os.environ["GITHUB_OUTPUT"]
                 self.assertIn(f"\nfull={want}\n", out.read())
+
+    def test_the_release_manifest_is_where_release_please_writes_it(self) -> None:
+        self.assertTrue((SCRIPT.parent.parent / RELEASE_MANIFEST).is_file())
 
     def test_an_undeclared_queue_filter_fails(self) -> None:
         with self.assertRaisesRegex(AssertionError, "typo is not a declared filter"):

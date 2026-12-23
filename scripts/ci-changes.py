@@ -130,7 +130,7 @@ def file_matches(path: str, patterns: list[str]) -> bool:
     return True
 
 
-RELEASE_MANIFEST = ".release-please-manifest.json"
+RELEASE_MANIFEST = ".github/.release-please-manifest.json"
 
 
 def is_full(event: str, requested: str) -> bool:
