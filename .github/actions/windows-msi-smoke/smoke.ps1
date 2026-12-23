@@ -431,6 +431,16 @@ function Assert-Installed($before) {
     Write-Host "Service running, rule Domain+Private on $env:PORT, data directory private, certificate trusted (TLS verified), setup link printed."
 }
 
+function New-ProfileDirs {
+    foreach ($dir in $profileDirs) { New-Item -ItemType File -Path (Join-Path $dir 'old\file.txt') -Force | Out-Null }
+}
+
+function Assert-ProfileDirs([string]$what) {
+    foreach ($dir in $profileDirs) {
+        if (-not (Test-Path -LiteralPath (Join-Path $dir 'old\file.txt'))) { throw "$what removed $dir" }
+    }
+}
+
 $pendingBefore = @()
 $pendingBefore = @(Get-PendingRenames)
 $before = Get-HostState
@@ -443,15 +453,13 @@ Start-Copies
 New-ReplacedBinaries
 $updaterCopy = Join-Path $programData ".$updaterName-rollback"
 New-UpdaterFolder $updaterCopy
-foreach ($dir in $profileDirs) { New-Item -ItemType File -Path (Join-Path $dir 'old\file.txt') -Force | Out-Null }
+New-ProfileDirs
 Invoke-Msi @('/x', "`"$msi`"") (Join-Path $logs 'uninstall.log')
 Compare-HostState $before (Get-HostState) 'After uninstall'
 Assert-Removed 'After uninstall'
 if (-not (Test-Path -LiteralPath $dataDir)) { throw "uninstall removed $dataDir without PURGE=1" }
 if (-not (Test-Path -LiteralPath $updaterCopy)) { throw "uninstall removed $updaterCopy without PURGE=1" }
-foreach ($dir in $profileDirs) {
-    if (-not (Test-Path -LiteralPath (Join-Path $dir 'old\file.txt'))) { throw "uninstall removed $dir without PURGE=1" }
-}
+Assert-ProfileDirs 'an uninstall without PURGE=1'
 Write-Host "Data kept in $dataDir."
 
 Set-StaleRuntimeDirs
@@ -467,8 +475,10 @@ Set-ItemProperty -LiteralPath $serviceKey -Name Environment -Value $operatorEnvi
 if ($env:NEWER_MSI) {
     Start-Copies
     $msi = (Resolve-Path -LiteralPath $env:NEWER_MSI).Path
-    Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'upgrade.log')
+    # An upgrade removes the older version too, and must not purge with it.
+    Invoke-Msi @('/i', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'upgrade.log')
     Assert-Installed $before
+    Assert-ProfileDirs 'an upgrade with PURGE=1'
     Assert-ServiceEnvironment 'After an upgrade'
     Write-Host "The upgrade kept the service's environment."
 }
@@ -495,12 +505,20 @@ New-UpdaterFolder $shared
 $acl = Get-Acl -LiteralPath $shared
 $acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)')
 Set-Acl -LiteralPath $shared -AclObject $acl
-foreach ($dir in $profileDirs) { New-Item -ItemType Junction -Path (Join-Path $dir 'link') -Target $notOurs | Out-Null }
+# A link in the first of the old folders, and the last one replaced by a link.
+if ($profileDirs) {
+    New-Item -ItemType Junction -Path (Join-Path $profileDirs[0] 'link') -Target $notOurs | Out-Null
+    Remove-Item -LiteralPath $profileDirs[-1] -Recurse -Force
+    New-Item -ItemType Junction -Path $profileDirs[-1] -Target $notOurs | Out-Null
+}
 Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log')
 Compare-HostState $before (Get-HostState) 'After a purge'
 Assert-Removed 'After a purge'
 foreach ($dir in @($dataDir) + $profileDirs) {
-    if (Test-Path -LiteralPath $dir) { throw "PURGE=1 left $dir behind" }
+    if (Test-Path -LiteralPath $dir) {
+        Select-String -LiteralPath (Join-Path $logs 'purge.log') -Pattern 'QuietExec|Not removed' | ForEach-Object Line | Write-Host
+        throw "PURGE=1 left $dir behind"
+    }
 }
 if (Test-Path -LiteralPath $serviceKey) { throw "the uninstall left $serviceKey behind" }
 $left = @(Get-ChildItem -LiteralPath $programData -Force -Filter ".$updaterName-*" | ForEach-Object Name)
