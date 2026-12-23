@@ -16,7 +16,7 @@ Filter text is the subset of dorny/paths-filter YAML the fleet writes:
 true when any changed path matches one of its positive globs and none of its
 exclusions. On `merge_group` and `schedule`, or with FULL=true, every declared
 filter is true: the queue tests the merged result, and the nightly run is the
-full suite. `full` in the output says so, and ci-full-suite.yml marks the commit.
+full suite. `full` in the output says so, and the full-suite action marks the commit.
 
 Reads FILTERS, EVENT_NAME and FULL from the environment (never from argv — a filter
 blob is data). Changed paths come from stdin, one per line. Prints a JSON
