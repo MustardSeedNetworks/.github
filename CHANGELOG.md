@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.35.0](https://github.com/MustardSeedNetworks/.github/compare/v1.34.3...v1.35.0) (2026-12-23)
+
+
+### Features
+
+* **ci:** add the release acceptance scripts ([#535](https://github.com/MustardSeedNetworks/.github/issues/535)) ([8741922](https://github.com/MustardSeedNetworks/.github/commit/874192264d88e2fd982a8ad574871603f082d225))
+* **ci:** prove that a macOS update finishes, or is undone ([#550](https://github.com/MustardSeedNetworks/.github/issues/550)) ([714704d](https://github.com/MustardSeedNetworks/.github/commit/714704d6c3ebbc8c2ff2059103e85952e2da0040))
+* **windows-msi:** add a task that runs after every start ([#545](https://github.com/MustardSeedNetworks/.github/issues/545)) ([83c6206](https://github.com/MustardSeedNetworks/.github/commit/83c620617681145018ceadc0c99cc25852ab7d76))
+
+
+### Bug Fixes
+
+* **ci:** check a release's notes on its own pull request ([#547](https://github.com/MustardSeedNetworks/.github/issues/547)) ([fb44c75](https://github.com/MustardSeedNetworks/.github/commit/fb44c75828366ec1f323224febc378b8ae190fff))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.34.3 ([#543](https://github.com/MustardSeedNetworks/.github/issues/543)) ([51bab11](https://github.com/MustardSeedNetworks/.github/commit/51bab11b4fe5f4c01845c6fba40885056a92bb81))
+
 ## [1.34.3](https://github.com/MustardSeedNetworks/.github/compare/v1.34.2...v1.34.3) (2026-12-22)
 
 
