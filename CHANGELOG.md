@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.36.0](https://github.com/MustardSeedNetworks/.github/compare/v1.35.0...v1.36.0) (2026-12-23)
+
+
+### Features
+
+* **ci:** restore a Go build cache in the container jobs ([#552](https://github.com/MustardSeedNetworks/.github/issues/552)) ([a2ca5d8](https://github.com/MustardSeedNetworks/.github/commit/a2ca5d86f11824ccedbb95cd00eff8ca3a74586d))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.35.0 ([#553](https://github.com/MustardSeedNetworks/.github/issues/553)) ([bc95982](https://github.com/MustardSeedNetworks/.github/commit/bc95982efe6dae5a7e0dba969d723c3602ba29df))
+
 ## [1.35.0](https://github.com/MustardSeedNetworks/.github/compare/v1.34.3...v1.35.0) (2026-12-23)
 
 
