@@ -287,7 +287,7 @@ foreach ($try in 1..60) {{
                    "Settings": [str(program), "update", "--mode", "check", "--source", str(releases)]}[shell]
         run = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
         if shell == "Settings":
-            pressed = self.browser(product, "update")
+            pressed = self.browser(product, "update", product=product.name)
             self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", json.dumps(pressed))
             for _ in range(300):
                 if not pressed["ok"] or self.version(product) not in ("", was):
