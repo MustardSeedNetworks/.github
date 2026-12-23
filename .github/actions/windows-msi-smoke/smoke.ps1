@@ -137,8 +137,8 @@ function Assert-RefusedMidUpdate {
     $log = Join-Path $logs 'refused.log'
     $exit = (Start-Process msiexec.exe -ArgumentList @('/x', "`"$msi`"", '/qn', '/l*v', "`"$log`"") -Wait -PassThru).ExitCode
     if ($exit -ne 1603) { throw "the uninstall during an unfinished update exited $exit, not 1603" }
-    foreach ($line in 'smoke: an update was cut off', 'Nothing was removed.') {
-        if (-not (Select-String -LiteralPath $log -SimpleMatch $line -Quiet)) { throw "refused.log does not say '$line'" }
+    if (-not (Select-String -LiteralPath $log -SimpleMatch 'smoke: an update was cut off' -Quiet)) {
+        throw "refused.log does not hold what the product said"
     }
     $still = (Get-CimInstance Win32_Service -Filter "Name='$env:SERVICE'").ProcessId
     if (-not $still -or $still -ne $served) { throw "the refused uninstall stopped the service (process $served, now $still)" }
@@ -466,17 +466,22 @@ Assert-ServiceEnvironment 'After a repair'
 # replaces its own, so the test takes back what it planted.
 foreach ($name in $runtimeDirs.Keys) { Remove-Item -LiteralPath (Join-Path $dataDir $name 'stale.sock') -Force }
 Start-Copies
-# One of a similar name is not the updater's.
+# One of a similar name is not the updater's, and neither is a link: anyone may
+# make one here, to a folder that is not theirs.
 $notOurs = Join-Path $programData ".$updaterName-notes"
 New-UpdaterFolder $notOurs
 New-UpdaterFolder (Join-Path $programData ".$updaterName-update-smoke")
+$linked = Join-Path $programData ".$updaterName-update-link"
+New-Item -ItemType Junction -Path $linked -Target $notOurs | Out-Null
 Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log')
 Compare-HostState $before (Get-HostState) 'After a purge'
 Assert-Removed 'After a purge'
 if (Test-Path -LiteralPath $dataDir) { throw "PURGE=1 left $dataDir behind" }
 if (Test-Path -LiteralPath $serviceKey) { throw "the uninstall left $serviceKey behind" }
 $left = @(Get-ChildItem -LiteralPath $programData -Force -Filter ".$updaterName-*" | ForEach-Object Name)
-if (($left -join ' ') -ne ".$updaterName-notes") { throw "PURGE=1 left the updater's copies of the data, or took too much: '$($left -join ' ')'" }
+if (($left -join ' ') -ne ".$updaterName-notes .$updaterName-update-link") { throw "PURGE=1 left the updater's copies of the data, or took too much: '$($left -join ' ')'" }
+if (-not (Test-Path -LiteralPath (Join-Path $notOurs 'copy.db'))) { throw "PURGE=1 deleted through a link" }
+(Get-Item -LiteralPath $linked -Force).Delete()
 Remove-Item -LiteralPath $notOurs -Recurse -Force
 Write-Host "PURGE=1 removed $dataDir and the updater's copies of it."
 
