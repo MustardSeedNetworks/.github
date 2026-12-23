@@ -166,13 +166,15 @@
     <!-- Only the installed program can finish an update that was cut off, and
          without that the data may be no use to a later install. So an uninstall
          asks it first, while everything still runs, and fails if one waits. The
-         product answers 3 only for that and says how to finish it, which is in
-         the installer's log. One that cannot answer could not finish it either.
+         product answers 3 only for that and 4 only when it cannot tell, because
+         what the update left is damaged. It says what to do, which is in the
+         installer's log. With any other status it does not work, and could not
+         finish an update either.
          The scheduled tasks are switched off before it is asked, so that none
          starts an update after the answer; a run that is going on goes on, and
          counts as unfinished. A refusal switches back on those that were. -->
     <SetProperty Id="CheckUpdate" Sequence="execute" Before="CheckUpdate"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$tasks = @(Get-ScheduledTask | Where-Object { $_.Settings.Enabled -and $_.TaskName -in '$(var.UpdateTaskName)', '$(var.BootTaskName)' }); $tasks | Disable-ScheduledTask | Out-Null; &amp; '[#ProductExe]' update --unfinished; if ($LASTEXITCODE -eq 3) { $tasks | Enable-ScheduledTask | Out-Null; Write-Output 'Nothing was removed. To remove the product and all its data instead, uninstall with PURGE=1.'; exit 1 }; exit 0&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$tasks = @(Get-ScheduledTask | Where-Object { $_.Settings.Enabled -and $_.TaskName -in '$(var.UpdateTaskName)', '$(var.BootTaskName)' }); $tasks | Disable-ScheduledTask | Out-Null; &amp; '[#ProductExe]' update --unfinished; if ($LASTEXITCODE -in 3, 4) { $tasks | Enable-ScheduledTask | Out-Null; Write-Output 'Nothing was removed. To remove the product and all its data instead, uninstall with PURGE=1.'; exit 1 }; exit 0&quot;" />
     <CustomAction Id="CheckUpdate" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="check" />
     <!-- For an uninstall that fails after the check. -->

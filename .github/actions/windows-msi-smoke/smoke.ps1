@@ -94,23 +94,24 @@ function New-UpdaterFolder([string]$path) {
     Set-Content -LiteralPath (Join-Path $path 'copy.db') -Value 'x'
 }
 
-# Puts a program in the product's place that answers `update --unfinished` with 3,
-# as one with a cut-off update does; what makes it so is the product's own test.
+# Puts a program in the product's place that answers `update --unfinished` with
+# $status: 3, as one with a cut-off update does, or 4, as one that cannot tell. What
+# makes it so is the product's own test.
 # Anything else it hands to the product, which keeps running under a name that an
 # in-place update leaves behind.
-$standIn = Join-Path $env:RUNNER_TEMP 'unfinished.exe'
-function Set-Unfinished {
+function Set-Unfinished([int]$status = 3) {
+    $standIn = Join-Path $env:RUNNER_TEMP "unfinished-$status.exe"
     if (-not (Test-Path -LiteralPath $standIn)) {
         $source = @'
 using System; using System.Diagnostics;
 public static class StandIn {
     public static int Main(string[] args) {
         if (string.Join(" ", args) == "update --unfinished") {
-            Console.Error.WriteLine("smoke: an update was cut off");
+            Console.Error.WriteLine("smoke: the update answers STATUS");
             ProcessStartInfo ask = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"Get-ScheduledTask | ForEach-Object { 'smoke: task ' + $_.TaskName + ' is ' + $_.State }\"");
             ask.UseShellExecute = false;
             using (Process tasks = Process.Start(ask)) { tasks.WaitForExit(); }
-            return 3;
+            return STATUS;
         }
         string quoted = args.Length == 0 ? "" : "\"" + string.Join("\" \"", args) + "\"";
         ProcessStartInfo start = new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName + ".old9", quoted);
@@ -119,8 +120,8 @@ public static class StandIn {
     }
 }
 '@
-        $file = Join-Path $env:RUNNER_TEMP 'unfinished.cs'
-        Set-Content -LiteralPath $file -Value $source
+        $file = Join-Path $env:RUNNER_TEMP "unfinished-$status.cs"
+        Set-Content -LiteralPath $file -Value $source.Replace('STATUS', "$status")
         # Only Windows PowerShell can write an executable.
         powershell.exe -NoProfile -NonInteractive -Command "Add-Type -Path '$file' -OutputAssembly '$standIn' -OutputType ConsoleApplication"
         if ($LASTEXITCODE -ne 0) { throw "could not build the stand-in" }
@@ -134,15 +135,16 @@ function Clear-Unfinished {
 }
 
 # An update that was cut off has to be finished before the product goes, and an
-# uninstall says so before it stops or removes anything.
-function Assert-RefusedMidUpdate {
+# uninstall says so before it stops or removes anything. So does one that cannot
+# tell.
+function Assert-RefusedMidUpdate([int]$status) {
     $served = (Get-CimInstance Win32_Service -Filter "Name='$env:SERVICE'").ProcessId
-    Set-Unfinished
-    $log = Join-Path $logs 'refused.log'
+    Set-Unfinished $status
+    $log = Join-Path $logs "refused-$status.log"
     $exit = (Start-Process msiexec.exe -ArgumentList @('/x', "`"$msi`"", '/qn', '/l*v', "`"$log`"") -Wait -PassThru).ExitCode
-    if ($exit -ne 1603) { throw "the uninstall during an unfinished update exited $exit, not 1603" }
-    if (-not (Select-String -LiteralPath $log -SimpleMatch 'smoke: an update was cut off' -Quiet)) {
-        throw "refused.log does not hold what the product said"
+    if ($exit -ne 1603) { throw "the uninstall exited $exit when the product answered $status, not 1603" }
+    if (-not (Select-String -LiteralPath $log -SimpleMatch "smoke: the update answers $status" -Quiet)) {
+        throw "refused-$status.log does not hold what the product said"
     }
     foreach ($name in @($env:UPDATE_TASK, $env:BOOT_TASK) | Where-Object { $_ }) {
         if (-not (Select-String -LiteralPath $log -SimpleMatch "smoke: task $name is Disabled" -Quiet)) {
@@ -154,7 +156,7 @@ function Assert-RefusedMidUpdate {
     $still = (Get-CimInstance Win32_Service -Filter "Name='$env:SERVICE'").ProcessId
     if (-not $still -or $still -ne $served) { throw "the refused uninstall stopped the service (process $served, now $still)" }
     Clear-Unfinished
-    Write-Host "An unfinished update held the uninstall back with 1603 and its reason in the log; the service ran on."
+    Write-Host "The answer $status held the uninstall back with 1603 and its reason in the log; the service ran on."
 }
 
 function Assert-Shortcut {
@@ -448,7 +450,8 @@ $before = Get-HostState
 Assert-NoRestart
 Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'install.log')
 Assert-Installed $before
-Assert-RefusedMidUpdate
+Assert-RefusedMidUpdate 3
+Assert-RefusedMidUpdate 4
 Start-Copies
 New-ReplacedBinaries
 $updaterCopy = Join-Path $programData ".$updaterName-rollback"
