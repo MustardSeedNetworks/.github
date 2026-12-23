@@ -34,3 +34,7 @@ pkg/update/*
 # Network listeners and certificates
 pkg/httpserver/*
 pkg/truststore/*
+
+# What publishes a release
+.github/workflows/release*.yml
+.github/workflows/attach-*.yml

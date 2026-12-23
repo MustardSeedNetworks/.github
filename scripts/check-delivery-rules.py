@@ -14,7 +14,10 @@ Agreed with the owner on 2026-12-22 (DELIVERY.md in msn-plans):
    who else read it:
        Second reader: <who>, verdict: merge
    That is a statement, not proof: every session uses the owner's account, so
-   the only name this can refuse is the account's own.
+   the only name this can refuse is the account's own. A file where only the
+   version of our own shared CI pins changed needs no reader, if each new pin
+   is the commit of the release it names, and that release is newer. Other actions' pins do need one;
+   Renovate, a bot, normally moves them.
 
 The PR is read from GitHub rather than from the event, so re-running the job
 sees a new label or a PR that has closed since. Its text is only ever matched
@@ -26,6 +29,8 @@ Usage: check-delivery-rules.py OWNER/REPO NUMBER   (needs gh and GH_TOKEN)
 from __future__ import annotations
 
 import fnmatch
+import functools
+import itertools
 import json
 import re
 import subprocess
@@ -52,6 +57,9 @@ TESTS = ("*_test.go", "*.test.ts", "*.test.tsx", "*.spec.ts", "*.stories.tsx")
 
 SIZE = re.compile(r"^size:[ \t]*(\S.*)$", re.IGNORECASE | re.MULTILINE)
 SECOND_READER = re.compile(r"^second reader:[ \t]*(\S.*?),[ \t]*verdict:[ \t]*merge\.?[ \t]*\r?$", re.IGNORECASE | re.MULTILINE)
+SHARED_PIN = re.compile(
+    r"(?P<line> *(?:- )?uses: MustardSeedNetworks/\.github/[\w./-]+)@(?P<sha>[0-9a-f]{40}) # v(?P<version>[0-9]+\.[0-9]+\.[0-9]+)"
+)
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 SELF = {"me", "myself", "self", "author", "the author"}
 
@@ -62,6 +70,38 @@ def matches(path: str, patterns: tuple[str, ...] | list[str]) -> bool:
 
 def not_counted(path: str) -> bool:
     return matches(f"/{path}", NOT_COUNTED)
+
+
+@functools.cache
+def release_commit(version: str) -> str:
+    path = f"repos/MustardSeedNetworks/.github/commits/tags/{version}"
+    return subprocess.run(("gh", "api", path, "--jq", ".sha"), capture_output=True, text=True, check=False).stdout.strip()
+
+
+def is_newer_pin(old: str, new: str) -> bool:
+    before, after = SHARED_PIN.fullmatch(old), SHARED_PIN.fullmatch(new)
+    if not before or not after or before["line"] != after["line"]:
+        return False
+    was, now = ([int(part) for part in pin["version"].split(".")] for pin in (before, after))
+    return now > was and release_commit(f"v{after['version']}") == after["sha"]
+
+
+def only_moves_shared_pins(file: dict) -> bool:
+    # GitHub leaves the patch out when it is too large, and such a file needs a reader.
+    # Not splitlines(): it also breaks on characters that would hide the rest of a line.
+    lines = file.get("patch", "").split("\n")
+    blocks = [(sign, [line[1:] for line in block]) for sign, block in itertools.groupby(lines, lambda line: line[:1])]
+    if file.get("status") != "modified" or not any(sign == "-" for sign, _ in blocks):
+        return False
+    # Each removed block must be answered, right below it, by the same pins moved.
+    for index, (sign, block) in enumerate(blocks):
+        after = blocks[index + 1] if index + 1 < len(blocks) else ("", [])
+        before = blocks[index - 1][0] if index else ""
+        if sign == "+" and before != "-":
+            return False
+        if sign == "-" and (after[0] != "+" or len(after[1]) != len(block) or not all(map(is_newer_pin, block, after[1]))):
+            return False
+    return True
 
 
 def is_ours(pull: dict) -> bool:
@@ -106,6 +146,7 @@ def check_reader(pull: dict, body: str, files: list[dict], patterns: list[str]) 
     touched = sorted(
         name
         for f in files
+        if not only_moves_shared_pins(f)
         for name in {f["filename"], f.get("previous_filename", f["filename"])}
         if matches(name, patterns) and not not_counted(name) and not matches(name, TESTS)
     )

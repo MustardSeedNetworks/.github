@@ -75,3 +75,7 @@ internal/api/server_listeners.go
 internal/api/cert_reload.go
 internal/api/handlers_certificate.go
 cmd/seed/cert_*.go
+
+# What builds, signs and publishes a release
+.github/workflows/release*.yml
+.goreleaser*.yml

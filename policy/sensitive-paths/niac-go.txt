@@ -40,3 +40,7 @@ internal/api/server.go
 internal/api/cert_reload.go
 internal/api/handlers_certificate.go
 internal/daemon/daemon_tls.go
+
+# What builds, signs and publishes a release
+.github/workflows/release*.yml
+.goreleaser*.yml
