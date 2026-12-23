@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.36.1](https://github.com/MustardSeedNetworks/.github/compare/v1.36.0...v1.36.1) (2026-12-23)
+
+
+### Continuous Integration
+
+* **renovate:** update open branches only in their own window ([#556](https://github.com/MustardSeedNetworks/.github/issues/556)) ([d757a87](https://github.com/MustardSeedNetworks/.github/commit/d757a87cf345439622cce0b375285175a44217a1))
+
 ## [1.36.0](https://github.com/MustardSeedNetworks/.github/compare/v1.35.0...v1.36.0) (2026-12-23)
 
 
