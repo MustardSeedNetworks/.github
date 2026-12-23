@@ -749,7 +749,7 @@ class Move(windows.Acceptance):
         self.sign_in(NIAC, "after the update")
         self.say("and back to 0.162.0, as an administrator asks for it")
         (NEW / "update-request.json").write_text(json.dumps(
-            {"action": "rollback", "trigger": "request", "requestedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "by": "admin"}))
+            {"action": "rollback", "version": "0.162.0", "trigger": "request", "requestedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "by": "admin"}))
         said = self.task("NiAC Update")
         self.wait_up(NIAC)
         self.holds("the rollback", "0.162.0", "mine", False, said)
