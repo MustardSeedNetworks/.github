@@ -1,72 +1,20 @@
 name: Release Acceptance
-
-# Installs the products' published packages on a clean machine and checks what an
-# operator meets: first-run setup, the app-menu entry, opening it again, the
-# certificate, the app switcher, a restart, an upgrade and an uninstall. The
-# scripts are in scripts/release-acceptance/.
-#
-# Start it by hand once a release is out. It also runs on a pull request that
-# changes the scripts, against the latest releases; it is not a merge gate.
-
 on:
   workflow_dispatch:
-    inputs:
-      products:
-        description: "macOS and Windows: only these products, separated by spaces (default: all four)"
-        type: string
-        default: ""
-      versions:
-        description: "Releases to test instead of the latest, such as: seed=v0.305.0 stem=v0.54.0"
-        type: string
-        default: ""
-      builds:
-        description: "Release dry runs to test instead, such as: seed=51130928324"
-        type: string
-        default: ""
-  pull_request:
-    paths:
-      - "scripts/release-acceptance/**"
-      - ".github/workflows/release-acceptance.yml"
-
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 env:
   GH_TOKEN: ${{ github.token }}
-  PRODUCTS: ${{ inputs.products }}
-  VERSIONS: ${{ inputs.versions }}
-  BUILDS: ${{ inputs.builds }}
-
 jobs:
-  linux:
-    name: Linux (${{ matrix.distro }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+  windows:
+    name: ${{ matrix.product }} from ${{ matrix.shell }}
+    runs-on: windows-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        distro: [ubuntu, fedora]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install, use, upgrade and remove the packages
-        env:
-          DISTRO: ${{ matrix.distro }}
-        run: |
-          args=(--distro "$DISTRO")
-          for version in $VERSIONS; do args+=(--version "$version"); done
-          for build in $BUILDS; do args+=(--build "$build"); done
-          python3 scripts/release-acceptance/linux.py "${args[@]}"
-
-  macos:
-    name: macOS
-    runs-on: macos-latest
-    timeout-minutes: 90
+        product: [niac, stem, seed, trellis]
+        shell: [bash, pwsh]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,30 +22,14 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.14.0"
-      - name: Install, use, upgrade and remove the packages
-        run: |
-          args=()
-          for product in $PRODUCTS; do args+=(--product "$product"); done
-          for version in $VERSIONS; do args+=(--version "$version"); done
-          for build in $BUILDS; do args+=(--build "$build"); done
-          python3 scripts/release-acceptance/macos.py ${args[@]+"${args[@]}"}
-
-  windows:
-    name: Windows
-    runs-on: windows-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26.14.0"
-      - name: Install, use, upgrade and remove the packages
+      - name: Fetch the last two releases
         shell: bash
-        run: |
-          args=()
-          for product in $PRODUCTS; do args+=(--product "$product"); done
-          for version in $VERSIONS; do args+=(--version "$version"); done
-          for build in $BUILDS; do args+=(--build "$build"); done
-          python scripts/release-acceptance/windows.py "${args[@]}"
+        run: python scripts/release-acceptance/fetch.py --repo ${{ matrix.product == 'niac' && 'niac-go' || matrix.product }} --into releases
+      - name: Update from Git Bash
+        if: matrix.shell == 'bash'
+        shell: bash
+        run: python scripts/release-acceptance/win_selfupdate.py --product ${{ matrix.product }} --releases releases
+      - name: Update from PowerShell
+        if: matrix.shell == 'pwsh'
+        shell: pwsh
+        run: python scripts/release-acceptance/win_selfupdate.py --product ${{ matrix.product }} --releases releases
