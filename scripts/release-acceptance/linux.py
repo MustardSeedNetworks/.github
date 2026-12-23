@@ -225,7 +225,7 @@ class Acceptance(Report):
         self.sh(f"systemd-run --unit=accept-squatter python3 -m http.server {product.port}")
         time.sleep(2)
         self.sh(f"systemctl start {product.service}")
-        port = next((p for p in range(product.port + 1, product.port + 11) if p not in {q.port for q in PRODUCTS} and
+        port = next((p for p in range(product.port + 1, product.port + 11) if p not in {q.port for q in self.products} and
                      f'"{product.name}"' in self.sh(f"sleep 1; curl -sk --max-time 3 https://localhost:{p}/__version").stdout), 0)
         opened = self.open_from_menu(product)
         self.check(port != 0 and opened == f"https://localhost:{port}/",
