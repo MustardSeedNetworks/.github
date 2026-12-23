@@ -85,8 +85,9 @@ inputs:
   purge-profile-dirs:
     description: >-
       Folders in the system account's profile that an earlier release's service
-      kept data in, one per line, e.g. `.niac` or `AppData\Roaming\niac`. An
-      uninstall with PURGE=1 deletes them. Empty: none.
+      kept data in, one per line: `.<name>`, `AppData\Roaming\<name>` or
+      `AppData\Local\<name>`, with the binary's name without .exe. An uninstall
+      with PURGE=1 deletes them. Empty: none.
     required: false
     default: ''
   extra-binaries:
@@ -222,11 +223,11 @@ runs:
           if ($value -notmatch '^[A-Za-z0-9][A-Za-z0-9 ._-]*$') { throw "$name '$value' is not a plain name" }
         }
         $profileDirs = @($env:PROFILE_DIRS -split "`r?`n" | ForEach-Object Trim | Where-Object { $_ })
+        # The product's own folders alone, so that none of these is anybody else's.
+        $own = [IO.Path]::GetFileNameWithoutExtension($env:BINARY_NAME)
+        $allowed = ".$own", "AppData\Roaming\$own", "AppData\Local\$own"
         foreach ($dir in $profileDirs) {
-          # Each part starts or goes on with a letter or digit: never `..`.
-          if ($dir -notmatch '^\.?[A-Za-z0-9][A-Za-z0-9_-]*(\\\.?[A-Za-z0-9][A-Za-z0-9_-]*)*$') {
-            throw "purge-profile-dirs '$dir' is not a folder below the profile"
-          }
+          if ($dir -notin $allowed) { throw "purge-profile-dirs '$dir' is not one of $($allowed -join ', ')" }
         }
         if (-not (Test-Path -LiteralPath $env:BINARY -PathType Leaf)) { throw "binary '$env:BINARY' not found" }
 

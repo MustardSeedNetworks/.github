@@ -195,10 +195,10 @@
 
 <?if $(var.ProfileDirs) != "" ?>
     <!-- An earlier release's service may have kept data in the system account's
-         profile, where only administrators write. Delete removes a link in there
-         without following it. -->
+         profile. Nothing is reached through a link. Of one that has the folder's
+         name only the link goes, and Delete($true) treats one inside the same. -->
     <SetProperty Id="PurgeProfile" Sequence="execute" Before="PurgeProfile"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;foreach ($name in @($(var.ProfileDirs))) { $dir = '[System64Folder]config\systemprofile\' + $name; if (-not (Test-Path -LiteralPath $dir)) { continue }; try { (Get-Item -LiteralPath $dir -Force).Delete($true); Write-Output ('Removed ' + $dir) } catch { Write-Output ('Not removed: ' + $dir + ': ' + $_) } }&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;foreach ($name in @($(var.ProfileDirs))) { $dir = '[System64Folder]config\systemprofile'; $link = $false; $through = $false; foreach ($part in $name.Split('\')) { $through = $through -or $link; $dir += '\' + $part; $item = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue; $link = $item -and $item.Attributes -match 'ReparsePoint' }; if (-not $item) { continue }; if ($through) { Write-Output ('Not removed, it is reached through a link: ' + $dir); continue }; try { if ($link) { $item.Delete() } else { $item.Delete($true) }; Write-Output ('Removed ' + $dir) } catch { Write-Output ('Not removed: ' + $dir + ': ' + $_) } }&quot;" />
     <CustomAction Id="PurgeProfile" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 <?endif?>
