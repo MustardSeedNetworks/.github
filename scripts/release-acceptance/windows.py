@@ -137,7 +137,7 @@ class Acceptance(Report):
         # Its task can be made anew while it runs, so ask for the process; its file may be renamed by then.
         name = product.binary.rpartition("\\")[2]
         run = self.ps(f"$all = Get-CimInstance Win32_Process -Filter \"Name LIKE '{name}%'\" -ErrorAction Stop\n"
-                      "$all | Where-Object CommandLine -Match ' update --scheduled' | ForEach-Object ProcessId")
+                      "$all | Where-Object { -not $_.CommandLine -or $_.CommandLine -match ' update --scheduled' } | ForEach-Object ProcessId")
         return run.returncode != 0 or bool(run.stdout.strip())
 
     def wait_up(self, product: Product) -> bool:
@@ -301,8 +301,11 @@ foreach ($try in 1..60) {{
                     break
                 time.sleep(1)
             # The new version answers before the updater has judged it and may still undo it.
+            # One process can hand over to the next, so 10 seconds without any are the end.
+            quiet = 0
             for _ in range(300):
-                if not self.updating(product):
+                quiet = 0 if self.updating(product) else quiet + 1
+                if quiet > 10:
                     break
                 time.sleep(1)
             else:
