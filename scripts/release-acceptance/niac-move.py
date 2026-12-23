@@ -615,8 +615,15 @@ class Move(windows.Acceptance):
             "Get-ItemProperty 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' | Where-Object DisplayName -EQ 'NiAC' | "
             "Select-Object DisplayName, DisplayVersion | Out-String").stdout, flush=True)
         self.check(self.saved() == "before", "the older data is back all the same", self.saved())
+        code = self.ps(r"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
+                       "Where-Object DisplayName -EQ 'NiAC' | ForEach-Object PSChildName").stdout.strip()
+        if code:  # 0.163.0 is still on record, and an older .msi refuses to go over it
+            ok, _ = self.msi("/i", TEMP / "new.msi")
+            self.check(not ok, "the older .msi is refused while the newer release is on record")
+            self.uninstall(NIAC, Path(code), purge=False)
         ok, detail = self.msi("/i", TEMP / "new.msi")
-        self.check(ok and self.wait_up(NIAC), "the .msi by hand brings the service back", detail)
+        self.check(ok and self.wait_up(NIAC), "uninstalled and installed again, the service is back", detail)
+        self.check(self.saved() == "before", "with its data", self.saved())
 
     def undoing(self, *args: str) -> subprocess.Popen[bytes]:
         with (TEMP / "said.txt").open("wb") as out:
@@ -682,7 +689,9 @@ class Move(windows.Acceptance):
     def full_disk(self) -> None:
         self.say("a disk with too little room")
         self.newer()
-        (NEW / "library/big.bin").write_bytes(os.urandom(1 << 20) * 200)
+        with (NEW / "library/big.bin").open("wb") as big:
+            for _ in range(48):  # large, so that what is left is enough for the runner itself
+                big.write(b"\xa5" * (64 << 20))
         filler = Path(os.environ["SystemDrive"] + "\\") / "filler.bin"
 
         def leave(mb: int) -> None:
@@ -691,7 +700,7 @@ class Move(windows.Acceptance):
             self.check(made.returncode == 0, f"the disk has {mb} MB left", made.stdout + made.stderr)
 
         pid = self.pid(NIAC)
-        leave(500)
+        leave(2500)
         run = self.update()
         print("     ", run.returncode, (run.stdout + run.stderr)[-500:], flush=True)
         self.check(run.returncode != 0 and "MB free" in run.stdout + run.stderr and self.pid(NIAC) == pid, "it refuses, and the service was never stopped",
@@ -706,7 +715,7 @@ class Move(windows.Acceptance):
         self.end_updaters()
         time.sleep(5)
         self.holds("the updater is ended", "0.163.0", "mine", True, self.said())
-        leave(80)
+        leave(2500)
         run = self.settle()
         print("     ", run.returncode, (run.stdout + run.stderr)[-700:], flush=True)
         self.check(run.returncode != 0, "on a full disk it fails")
