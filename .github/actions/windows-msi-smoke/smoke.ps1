@@ -553,3 +553,49 @@ Compare-HostState $before (Get-HostState) 'After a purge during an unfinished up
 Assert-Removed 'After a purge during an unfinished update'
 if (Test-Path -LiteralPath $dataDir) { throw "PURGE=1 during an unfinished update left $dataDir behind" }
 Write-Host "PURGE=1 removed everything during an unfinished update."
+
+# An upgrade that is cut off, then installed by hand, leaves both versions on
+# record. The older entry shares every file with the newer one, so removing it,
+# even with PURGE=1, may touch nothing that the newer version runs on.
+function Get-Entries {
+    @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+        Where-Object { $_.DisplayName -eq $env:PRODUCT } | ForEach-Object DisplayVersion | Sort-Object)
+}
+function Get-Running {
+    @(Get-CimInstance Win32_Process | Where-Object { "$($_.ExecutablePath)".StartsWith($installDir) } |
+        ForEach-Object { "$($_.ProcessId) $($_.Name)" } | Sort-Object)
+}
+if ($env:NEWER_MSI) {
+    Invoke-Msi @('/i', "`"$firstMsi`"") (Join-Path $logs 'older.log')
+    $upgrade = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn') -PassThru
+    while ((Test-Path -LiteralPath $binary) -and -not $upgrade.HasExited) { Start-Sleep -Milliseconds 2 }
+    Get-Process msiexec -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process msiexec -ErrorAction SilentlyContinue | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $binary) { throw "the upgrade was not cut off before it put the new program in place" }
+    Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'by-hand.log')
+    $entries = Get-Entries
+    if ($entries.Count -ne 2) { throw "expected two versions on record after a cut-off upgrade, found '$($entries -join ', ')'" }
+
+    Start-Copies
+    New-UpdaterFolder $updaterCopy
+    New-ProfileDirs
+    $was = Get-HostState
+    $ran = Get-Running
+    Invoke-Msi @('/x', "`"$firstMsi`"", 'PURGE=1') (Join-Path $logs 'older-entry.log')
+    $runs = Get-Running
+    if (Compare-Object $ran $runs) { throw "removing the older entry stopped or restarted something: '$($ran -join ', ')', then '$($runs -join ', ')'" }
+    if (Compare-Object (Get-Entries) $entries[1]) { throw "on record after removing the older entry: '$((Get-Entries) -join ', ')'" }
+    Compare-HostState $was (Get-HostState) 'After removing the older entry'
+    if (-not (Test-Path -LiteralPath $updaterCopy)) { throw "removing the older entry took the updater's copies" }
+    Assert-ProfileDirs 'removing the older entry'
+    Assert-Installed $before
+    Write-Host "Removing the older entry left $($runs -join ', ') running."
+
+    Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'newer-entry.log')
+    Compare-HostState $before (Get-HostState) 'After removing the newer entry too'
+    Assert-Removed 'After removing the newer entry too'
+    foreach ($dir in @($dataDir, $updaterCopy) + $profileDirs) {
+        if (Test-Path -LiteralPath $dir) { throw "removing the last entry with PURGE=1 left $dir behind" }
+    }
+    Write-Host "Removing the newer entry after it removed everything."
+}
