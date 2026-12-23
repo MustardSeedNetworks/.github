@@ -4,6 +4,8 @@ name: macOS Update Proof
 # scripts or launchd jobs:
 #   gh workflow run macos-update-proof.yml -R MustardSeedNetworks/.github \
 #     -f product=niac -f ref=<branch>
+# It builds that ref and runs it as root on the runner: only refs you trust. The
+# cases are listed in the action, .github/actions/macos-update-proof.
 on:
   workflow_dispatch:
     inputs:
@@ -13,9 +15,13 @@ on:
         options: [stem, seed, niac]
         required: true
       ref:
-        description: Its branch, tag or commit
+        description: Its branch, tag or commit; runs as root
         type: string
         default: main
+      interval:
+        description: Seconds launchd waits between two starts, instead of the product's own
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -24,7 +30,7 @@ jobs:
   prove:
     name: Update started by launchd (${{ inputs.product }})
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,3 +52,4 @@ jobs:
         with:
           product: ${{ inputs.product }}
           path: product
+          interval: ${{ inputs.interval }}

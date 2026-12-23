@@ -2,8 +2,11 @@ name: macOS update proof
 description: >-
   Does an update that Settings or the automatic mode starts on macOS get to its
   end: installed, checked and recorded, and undone when the new version does not
-  come up? Installs, updates and breaks the product on the runner itself, so it
-  belongs in a job of its own. The product checkout is changed on the way.
+  come up? Is one that was cut off settled after a boot, also when the power went
+  while the package wrote the settle job's file, and does a later release over it
+  stay? And does the uninstaller finish one before it removes anything? Runs the
+  product's code and packages as root on the runner itself, changes the checkout,
+  and ends with the product uninstalled, so it belongs in a job of its own.
 
 inputs:
   product:
@@ -12,17 +15,24 @@ inputs:
   path:
     description: 'Where the product is checked out.'
     required: true
+  interval:
+    description: "Seconds launchd waits between two starts, instead of the product's own."
+    default: ''
 
 runs:
   using: composite
   steps:
-    - name: Build three packages
+    - name: Build the packages
       shell: bash
       working-directory: ${{ inputs.path }}
       env:
         PRODUCT: ${{ inputs.product }}
+        INTERVAL: ${{ inputs.interval }}
       run: |
         grep 'MustardSeedNetworks/roots ' go.mod
+        plist=deploy/launchd/com.$PRODUCT.plist
+        [ -z "$INTERVAL" ] || plutil -replace ThrottleInterval -integer "$INTERVAL" "$plist"
+        echo "between two starts: $(plutil -extract ThrottleInterval raw "$plist") seconds"
         "$GITHUB_ACTION_PATH/build.sh" "$PRODUCT"
         sudo chown -R root:wheel /tmp/pkgs
 
@@ -50,3 +60,31 @@ runs:
       env:
         PRODUCT: ${{ inputs.product }}
       run: sudo "$GITHUB_ACTION_PATH/prove.sh" "$PRODUCT" 0.99.1 0.98.0 rolled_back
+
+    - name: An update that was cut off settles and is rolled back
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        PRODUCT: ${{ inputs.product }}
+      run: sudo "$GITHUB_ACTION_PATH/settle.sh" "$PRODUCT"
+
+    - name: A later release installed over an update that was cut off stays
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        PRODUCT: ${{ inputs.product }}
+      run: sudo "$GITHUB_ACTION_PATH/later.sh" "$PRODUCT"
+
+    - name: An update cut off while its package writes the settle job settles
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        PRODUCT: ${{ inputs.product }}
+      run: sudo "$GITHUB_ACTION_PATH/postinstall.sh" "$PRODUCT"
+
+    - name: The uninstaller finishes an update that was cut off
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        PRODUCT: ${{ inputs.product }}
+      run: sudo "$GITHUB_ACTION_PATH/uninstall.sh" "$PRODUCT"
