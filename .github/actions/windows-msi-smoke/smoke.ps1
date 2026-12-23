@@ -96,16 +96,17 @@ function New-UpdaterFolder([string]$path) {
 
 # Puts a program in the product's place that answers `update --unfinished` with
 # $status: 3, as one with a cut-off update does, or 4, as one that cannot tell. What
-# makes it so is the product's own test.
+# makes it so is the product's own test. With 'never' it hangs, whatever it is asked.
 # Anything else it hands to the product, which keeps running under a name that an
 # in-place update leaves behind.
-function Set-Unfinished([int]$status = 3) {
+function Set-Unfinished([string]$status = '3') {
     $standIn = Join-Path $env:RUNNER_TEMP "unfinished-$status.exe"
     if (-not (Test-Path -LiteralPath $standIn)) {
         $source = @'
 using System; using System.Diagnostics;
 public static class StandIn {
     public static int Main(string[] args) {
+        HANG
         if (string.Join(" ", args) == "update --unfinished") {
             Console.Error.WriteLine("smoke: the update answers STATUS");
             ProcessStartInfo ask = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"Get-ScheduledTask | ForEach-Object { 'smoke: task ' + $_.TaskName + ' is ' + $_.State }\"");
@@ -121,7 +122,8 @@ public static class StandIn {
 }
 '@
         $file = Join-Path $env:RUNNER_TEMP "unfinished-$status.cs"
-        Set-Content -LiteralPath $file -Value $source.Replace('STATUS', "$status")
+        $hang = if ($status -eq 'never') { 'System.Threading.Thread.Sleep(-1);' } else { '' }
+        Set-Content -LiteralPath $file -Value $source.Replace('HANG', $hang).Replace('STATUS', $status.Replace('never', '0'))
         # Only Windows PowerShell can write an executable.
         powershell.exe -NoProfile -NonInteractive -Command "Add-Type -Path '$file' -OutputAssembly '$standIn' -OutputType ConsoleApplication"
         if ($LASTEXITCODE -ne 0) { throw "could not build the stand-in" }
@@ -502,6 +504,12 @@ $notOurs = Join-Path $programData ".$updaterName-notes"
 New-UpdaterFolder $notOurs
 New-UpdaterFolder (Join-Path $programData ".$updaterName-update-smoke")
 New-UpdaterFolder (Join-Path $programData ".$updaterName-updating")
+# What a write of the updater's mark leaves when it is cut off.
+$halfMark = Join-Path $programData "..$updaterName-taken-0123456789abcdef.tmp-ABCDEFGHIJKLMNOPQRSTUVW234"
+Set-Content -LiteralPath $halfMark -Value '{'
+$acl = Get-Acl -LiteralPath $halfMark
+$acl.SetOwner([Security.Principal.SecurityIdentifier]'S-1-5-32-544')
+Set-Acl -LiteralPath $halfMark -AclObject $acl
 $linked = Join-Path $programData ".$updaterName-update-link"
 New-Item -ItemType Junction -Path $linked -Target $notOurs | Out-Null
 # Nor is one that others may write to, though administrators own it.
@@ -533,11 +541,26 @@ foreach ($dir in $profileDirs) {
 if (Test-Path -LiteralPath $serviceKey) { throw "the uninstall left $serviceKey behind" }
 $left = @(Get-ChildItem -LiteralPath $programData -Force -Filter ".$updaterName-*" | ForEach-Object Name)
 if (($left -join ' ') -ne ".$updaterName-notes .$updaterName-update-link .$updaterName-update-shared") { throw "PURGE=1 left the updater's copies of the data, or took too much: '$($left -join ' ')'" }
+if (Test-Path -LiteralPath $halfMark) { throw "PURGE=1 left $halfMark behind" }
 if (-not (Test-Path -LiteralPath (Join-Path $notOurs 'copy.db'))) { throw "PURGE=1 deleted through a link" }
 (Get-Item -LiteralPath $linked -Force).Delete()
 Remove-Item -LiteralPath $shared -Recurse -Force
 Remove-Item -LiteralPath $notOurs -Recurse -Force
 Write-Host "PURGE=1 removed $dataDir and the updater's copies of it."
+
+# A program that never answers must not hold an uninstall for good.
+# Its certificate is not trusted here, because it could not take that back.
+Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'never-install.log')
+Set-Unfinished 'never'
+$log = Join-Path $logs 'never.log'
+$took = [Diagnostics.Stopwatch]::StartNew()
+Invoke-Msi @('/x', "`"$msi`"") $log
+Compare-HostState $before (Get-HostState) 'After a program that never answers'
+Assert-Removed 'After a program that never answers'
+foreach ($line in 'did not say within two minutes', 'did not remove its certificate within two minutes') {
+    if (-not (Select-String -LiteralPath $log -SimpleMatch $line -Quiet)) { throw "never.log does not say '$line'" }
+}
+Write-Host "A program that never answers was ended, and the uninstall went on: $([int]$took.Elapsed.TotalSeconds) seconds."
 
 # The updater runs the installer in the middle of an update, which looks
 # unfinished too, so that must never hold an upgrade back. Nor may it hold back
