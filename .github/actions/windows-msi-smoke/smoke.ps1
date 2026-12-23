@@ -1,7 +1,7 @@
 # The windows-msi-smoke action's test. Inputs arrive in the environment.
 $ErrorActionPreference = 'Stop'
 
-$msi = (Resolve-Path -LiteralPath $env:MSI).Path
+$msi = $firstMsi = (Resolve-Path -LiteralPath $env:MSI).Path
 $binary = Join-Path $env:ProgramFiles (Join-Path $env:INSTALL_DIR $env:BINARY_NAME)
 $dataDir = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) $env:DATA_DIR
 $ruleName = "$env:PRODUCT web interface"
@@ -93,26 +93,57 @@ function New-UpdaterFolder([string]$path) {
     Set-Content -LiteralPath (Join-Path $path 'copy.db') -Value 'x'
 }
 
-# An update that was cut off has to be finished before the product goes. A
-# product from before `update --unfinished` cannot tell.
+# Puts a program in the product's place that answers `update --unfinished` with 3,
+# as one with a cut-off update does; what makes it so is the product's own test.
+# Anything else it hands to the product, which keeps running under a name that an
+# in-place update leaves behind.
+$standIn = Join-Path $env:RUNNER_TEMP 'unfinished.exe'
+function Set-Unfinished {
+    if (-not (Test-Path -LiteralPath $standIn)) {
+        $source = @'
+using System; using System.Diagnostics;
+public static class StandIn {
+    public static int Main(string[] args) {
+        if (string.Join(" ", args) == "update --unfinished") {
+            Console.Error.WriteLine("smoke: an update was cut off");
+            return 3;
+        }
+        string quoted = args.Length == 0 ? "" : "\"" + string.Join("\" \"", args) + "\"";
+        ProcessStartInfo start = new ProcessStartInfo(Process.GetCurrentProcess().MainModule.FileName + ".old9", quoted);
+        start.UseShellExecute = false;
+        using (Process product = Process.Start(start)) { product.WaitForExit(); return product.ExitCode; }
+    }
+}
+'@
+        $file = Join-Path $env:RUNNER_TEMP 'unfinished.cs'
+        Set-Content -LiteralPath $file -Value $source
+        # Only Windows PowerShell can write an executable.
+        powershell.exe -NoProfile -NonInteractive -Command "Add-Type -Path '$file' -OutputAssembly '$standIn' -OutputType ConsoleApplication"
+        if ($LASTEXITCODE -ne 0) { throw "could not build the stand-in" }
+    }
+    Move-Item -LiteralPath $binary -Destination "$binary.old9" -Force
+    Copy-Item -LiteralPath $standIn -Destination $binary
+}
+function Clear-Unfinished {
+    Remove-Item -LiteralPath $binary -Force
+    Move-Item -LiteralPath "$binary.old9" -Destination $binary
+}
+
+# An update that was cut off has to be finished before the product goes, and an
+# uninstall says so before it stops or removes anything.
 function Assert-RefusedMidUpdate {
-    & $binary update --unfinished
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "::notice::$env:PRODUCT has no 'update --unfinished' yet, so its uninstall never refuses."
-        return
-    }
-    $folders = @($dataDir, $programData | ForEach-Object { Join-Path $_ ".$updaterName-update-smoke" })
-    foreach ($folder in $folders) {
-        New-UpdaterFolder $folder
-        Set-Content -LiteralPath (Join-Path $folder 'attempt.json') -Value '{}'
-    }
+    $served = (Get-CimInstance Win32_Service -Filter "Name='$env:SERVICE'").ProcessId
+    Set-Unfinished
     $log = Join-Path $logs 'refused.log'
-    $exit = (Start-Process msiexec -ArgumentList '/x', "`"$msi`"", '/qn', '/norestart', '/l*v', "`"$log`"" -Wait -PassThru).ExitCode
+    $exit = (Start-Process msiexec.exe -ArgumentList @('/x', "`"$msi`"", '/qn', '/l*v', "`"$log`"") -Wait -PassThru).ExitCode
     if ($exit -ne 1603) { throw "the uninstall during an unfinished update exited $exit, not 1603" }
-    if (-not (Select-String -LiteralPath $log -SimpleMatch 'Nothing was removed' -Quiet)) { throw "refused.log does not say why" }
-    if ((Get-Service -Name $env:SERVICE).Status -ne 'Running') { throw "the refused uninstall stopped the service" }
-    foreach ($folder in $folders) { Remove-Item -LiteralPath $folder -Recurse -Force }
-    Write-Host "An unfinished update held the uninstall back, with the service still running."
+    foreach ($line in 'smoke: an update was cut off', 'Nothing was removed.') {
+        if (-not (Select-String -LiteralPath $log -SimpleMatch $line -Quiet)) { throw "refused.log does not say '$line'" }
+    }
+    $still = (Get-CimInstance Win32_Service -Filter "Name='$env:SERVICE'").ProcessId
+    if (-not $still -or $still -ne $served) { throw "the refused uninstall stopped the service (process $served, now $still)" }
+    Clear-Unfinished
+    Write-Host "An unfinished update held the uninstall back with 1603 and its reason in the log; the service ran on."
 }
 
 function Assert-Shortcut {
@@ -448,3 +479,20 @@ $left = @(Get-ChildItem -LiteralPath $programData -Force -Filter ".$updaterName-
 if (($left -join ' ') -ne ".$updaterName-notes") { throw "PURGE=1 left the updater's copies of the data, or took too much: '$($left -join ' ')'" }
 Remove-Item -LiteralPath $notOurs -Recurse -Force
 Write-Host "PURGE=1 removed $dataDir and the updater's copies of it."
+
+# The updater runs the installer in the middle of an update, which looks
+# unfinished too, so that must never hold an upgrade back. Nor may it hold back
+# PURGE=1, the way to remove everything without finishing.
+Invoke-Msi @('/i', "`"$firstMsi`"") (Join-Path $logs 'unfinished-install.log')
+if ($env:NEWER_MSI) {
+    Set-Unfinished
+    Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'unfinished-upgrade.log')
+    Assert-Installed $before
+    Write-Host "An unfinished update did not hold the upgrade back."
+}
+Set-Unfinished
+Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'unfinished-purge.log')
+Compare-HostState $before (Get-HostState) 'After a purge during an unfinished update'
+Assert-Removed 'After a purge during an unfinished update'
+if (Test-Path -LiteralPath $dataDir) { throw "PURGE=1 during an unfinished update left $dataDir behind" }
+Write-Host "PURGE=1 removed everything during an unfinished update."
