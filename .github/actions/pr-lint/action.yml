@@ -23,7 +23,7 @@ description: >-
 
 inputs:
   rule:
-    description: "Which rule to run: `title` or `body`."
+    description: "Which rule to run: `title`, or `body`, which also checks the delivery rules."
     required: true
 
 runs:
@@ -102,3 +102,14 @@ runs:
           if (errors.length > 0) {
             core.setFailed(errors.join("\n"));
           }
+
+    # Here rather than in ci.yml, because this job runs again when the PR text
+    # is edited. It reads the PR through the API and checks nothing out.
+    - id: delivery-rules
+      name: Check the delivery rules
+      if: ${{ !cancelled() && inputs.rule == 'body' && github.event_name == 'pull_request' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: python3 "$GITHUB_ACTION_PATH/../../../scripts/check-delivery-rules.py" "$GITHUB_REPOSITORY" "$PR_NUMBER"
