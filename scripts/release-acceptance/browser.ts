@@ -160,7 +160,7 @@ async function installUpdate(page: Page, request: Request): Promise<void> {
   const install = page.getByTestId(steps.install);
   await install.waitFor({ timeout: STEP_TIMEOUT });
   if (steps.onPage) {
-    await page.keyboard.press('Escape');
+    await page.getByTestId('settings-drawer-close').click();
     await drawer.waitFor({ state: 'detached', timeout: STEP_TIMEOUT });
   }
   await install.click({ timeout: STEP_TIMEOUT });
