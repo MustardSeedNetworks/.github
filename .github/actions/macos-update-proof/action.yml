@@ -1,0 +1,52 @@
+name: macOS update proof
+description: >-
+  Does an update that Settings or the automatic mode starts on macOS get to its
+  end: installed, checked and recorded, and undone when the new version does not
+  come up? Installs, updates and breaks the product on the runner itself, so it
+  belongs in a job of its own. The product checkout is changed on the way.
+
+inputs:
+  product:
+    description: 'stem, seed or niac.'
+    required: true
+  path:
+    description: 'Where the product is checked out.'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Build three packages
+      shell: bash
+      working-directory: ${{ inputs.path }}
+      env:
+        PRODUCT: ${{ inputs.product }}
+      run: |
+        grep 'MustardSeedNetworks/roots ' go.mod
+        "$GITHUB_ACTION_PATH/build.sh" "$PRODUCT"
+        sudo chown -R root:wheel /tmp/pkgs
+
+    - name: Install and set up 0.98.0
+      shell: bash
+      env:
+        PRODUCT: ${{ inputs.product }}
+      run: |
+        sudo installer -pkg "/tmp/pkgs/v0.98.0/$PRODUCT-0.98.0-darwin-arm64.pkg" -target /
+        for label in "com.$PRODUCT.update" "com.$PRODUCT"; do sudo launchctl bootout "system/$label" || true; done
+        sleep 5
+        # The generated password is for this runner alone, and is not shown.
+        sudo env "HOME=/usr/local/$PRODUCT" "/usr/local/$PRODUCT/$PRODUCT" setup --generate-password >/dev/null
+        sudo cp -pR "/usr/local/$PRODUCT" /tmp/snap
+
+    - name: A good release is installed, checked and recorded
+      shell: bash
+      env:
+        PRODUCT: ${{ inputs.product }}
+      run: sudo "$GITHUB_ACTION_PATH/prove.sh" "$PRODUCT" 0.99.0 0.99.0 installed
+
+    - name: A release that does not come up is undone
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        PRODUCT: ${{ inputs.product }}
+      run: sudo "$GITHUB_ACTION_PATH/prove.sh" "$PRODUCT" 0.99.1 0.98.0 rolled_back
