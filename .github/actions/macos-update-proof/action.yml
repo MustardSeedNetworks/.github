@@ -20,7 +20,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Build three packages
+    - name: Build the packages
       shell: bash
       working-directory: ${{ inputs.path }}
       env:
@@ -65,6 +65,14 @@ runs:
       env:
         PRODUCT: ${{ inputs.product }}
       run: sudo "$GITHUB_ACTION_PATH/settle.sh" "$PRODUCT"
+
+    - name: A later release installed over an update that was cut off stays
+      if: ${{ !cancelled() }}
+      shell: bash
+      env:
+        PRODUCT: ${{ inputs.product }}
+      run: sudo "$GITHUB_ACTION_PATH/later.sh" "$PRODUCT"
+
     - name: The uninstaller finishes an update that was cut off
       if: ${{ !cancelled() }}
       shell: bash

@@ -27,6 +27,15 @@ ask() {
   ended
   tail -3 "$LOG" | cut -c1-300
 }
+# unload: take the service out of launchd, as an installer that was cut off leaves it.
+unload() {
+  launchctl bootout "system/com.$NAME"
+  for _ in $(seq 60); do
+    launchctl print "system/com.$NAME" >/dev/null 2>&1 || return 0
+    sleep 0.5
+  done
+  fail "the service does not stop"
+}
 DATA=$(dirname "$(find "$D" -name update.json -not -path "*/.$NAME-update-*" | head -1)")
 
 echo "== it settles, as after a boot"
@@ -49,5 +58,15 @@ echo "== it is rolled back"
 ask rollback
 for _ in $(seq 60); do up "$FROM" && break; sleep 1; done
 up "$FROM" || fail "$FROM does not run after the rollback"
+cat "$DATA/update-status.json"
+
+echo "== it is rolled back while launchd does not know the service"
+ask install
+for _ in $(seq 60); do up "$TO" && break; sleep 1; done
+up "$TO" || fail "$TO does not run after a second install"
+unload
+ask rollback
+for _ in $(seq 60); do up "$FROM" && break; sleep 1; done
+up "$FROM" || fail "$FROM does not run after a rollback that found no service"
 cat "$DATA/update-status.json"
 echo "passed"

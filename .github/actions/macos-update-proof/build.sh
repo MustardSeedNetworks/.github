@@ -41,7 +41,7 @@ package() { # package <version> <binary>
 cgo=1
 [ "$NAME" = stem ] && cgo=0
 
-for version in 0.98.0 0.99.0; do
+for version in 0.98.0 0.99.0 0.99.2; do
   CGO_ENABLED=$cgo go build -trimpath \
     -ldflags "-X $(go list -m)/internal/version.Version=$version" \
     -o "/tmp/$NAME-$version" "./cmd/$NAME"
