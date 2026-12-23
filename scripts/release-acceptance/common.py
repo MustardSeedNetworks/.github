@@ -64,9 +64,9 @@ class Report:
                     self.check(ok, f"{owner}: the app switcher of {viewer} lists {name}")
             self.check(listed <= lists.keys(), f"{viewer}: its app switcher lists nothing else", ", ".join(sorted(listed - lists.keys())))
 
-    def compare(self, before: set[str], after: set[str], when: str) -> None:
+    def compare(self, before: set[str], after: set[str], when: str, *, previous: bool = False) -> None:
         diff = [f"left behind: {x}" for x in sorted(after - before)] + [f"missing: {x}" for x in sorted(before - after)]
-        self.check(not diff, f"{when}, the system is as it was before the install", "\n      ".join(diff[:30]))
+        self.check(not diff, f"{when}, the system is as it was before the install", "\n      ".join(diff[:30]), previous=previous)
 
     def finish(self) -> int:
         print(f"\n{self.system}: {self.passed} passed, {len(self.failed)} failed")

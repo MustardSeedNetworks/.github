@@ -73,6 +73,7 @@ Get-ChildItem ([Environment]::GetFolderPath('CommonPrograms')) -Recurse -Filter 
   ForEach-Object { "shortcut $($_.Name)" }
 foreach ($name in 'Seed','Stem','NiAC','Trellis') {
   foreach ($root in $env:ProgramFiles, $env:ProgramData) { if (Test-Path "$root\$name") { "folder $root\$name" } }
+  Get-ChildItem "$env:ProgramFiles\$name" -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { "file $($_.FullName)" }
 }
 "path $([Environment]::GetEnvironmentVariable('Path', 'Machine'))"
 """
@@ -275,10 +276,12 @@ foreach ($try in 1..60) {{
                    "" if updated else (run.stdout + run.stderr)[-1500:] + self.service_errors(product))
         self.sign_in(product, "after it updated itself")
         # An updater that replaces the files alone leaves the previous .msi registered.
-        code = self.ps(r"(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
-                       f"Where-Object DisplayName -EQ '{product.title}').PSChildName").stdout.strip()
+        code, registered = self.ps(r"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
+                                   f"Where-Object DisplayName -EQ '{product.title}' | ForEach-Object {{ $_.PSChildName; $_.DisplayVersion }}").stdout.split()
         self.uninstall(product, Path(code), purge=True)
-        self.compare(before, self.snapshot(), f"{product.name}: after an update from {shell} and a purge")
+        self.compare(before, self.snapshot(), f"{product.name}: after an update from {shell} and a purge", previous=registered == was)
+        # The next install starts on a clean system again.
+        shutil.rmtree((PROGRAMS / product.binary).parent, ignore_errors=True)
 
     def clean_install(self, products: list[Product]) -> None:
         before = self.snapshot()
