@@ -13,6 +13,9 @@ inputs:
   path:
     description: 'Where the product is checked out.'
     required: true
+  interval:
+    description: "Seconds launchd waits between two starts, instead of the product's own."
+    default: ''
 
 runs:
   using: composite
@@ -22,8 +25,12 @@ runs:
       working-directory: ${{ inputs.path }}
       env:
         PRODUCT: ${{ inputs.product }}
+        INTERVAL: ${{ inputs.interval }}
       run: |
         grep 'MustardSeedNetworks/roots ' go.mod
+        plist=deploy/launchd/com.$PRODUCT.plist
+        [ -z "$INTERVAL" ] || plutil -replace ThrottleInterval -integer "$INTERVAL" "$plist"
+        echo "between two starts: $(plutil -extract ThrottleInterval raw "$plist") seconds"
         "$GITHUB_ACTION_PATH/build.sh" "$PRODUCT"
         sudo chown -R root:wheel /tmp/pkgs
 

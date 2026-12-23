@@ -16,6 +16,10 @@ on:
         description: Its branch, tag or commit
         type: string
         default: main
+      interval:
+        description: Seconds launchd waits between two starts, instead of the product's own
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -46,3 +50,4 @@ jobs:
         with:
           product: ${{ inputs.product }}
           path: product
+          interval: ${{ inputs.interval }}
