@@ -1,0 +1,81 @@
+# seed: a pull request that changes one of these needs a second reader
+# (DELIVERY.md). One pattern a line; `*` also matches `/`. Tests, generated
+# files and test data never count. Used by scripts/check-delivery-rules.py.
+
+# Sign-in, sessions and users
+internal/auth/*
+internal/identity/*
+internal/api/handlers_auth.go
+internal/api/handlers_passkeys.go
+internal/api/handlers_recovery*.go
+internal/api/handlers_setup.go
+internal/api/handlers_webauthn.go
+internal/api/recovery_tokens.go
+internal/api/sessions.go
+internal/api/setup_code.go
+internal/api/tokens.go
+internal/api/totp_enrolment.go
+internal/api/users*.go
+internal/api/webauthn_options.go
+internal/api/route.go
+internal/api/server_middleware.go
+internal/api/server_routes*.go
+internal/database/repository_api_tokens.go
+internal/database/users*.go
+internal/database/userstore.go
+cmd/seed/cmd_setup*.go
+cmd/seed/setup_ownership*.go
+cmd/seed/cmd_token.go
+
+# Secrets and file access
+internal/paths/trust_*.go
+internal/wifi/wifihelper/peer_*.go
+internal/api/handlers_device_credentials.go
+internal/api/handlers_device_authorization.go
+internal/api/server_vault.go
+internal/app/credentials.go
+internal/database/repository_device_*.go
+internal/polling/credentials/*
+cmd/seed/cmd_credentials.go
+
+# License
+internal/license/*
+internal/api/*license*.go
+internal/app/license.go
+cmd/seed/*license*.go
+
+# Update, install and removal
+internal/api/handlers_update.go
+cmd/seed/cmd_update.go
+cmd/seed/update_access.go
+cmd/seed/cmd_install*.go
+cmd/seed/cmd_uninstall.go
+deploy/*.sh
+
+# Deleting, restoring and migrating data
+internal/database/migrations/*
+internal/database/purge.go
+internal/database/retention.go
+internal/database/upgrade_copy.go
+internal/api/jobs_retention.go
+internal/app/retention.go
+internal/config/backup*
+internal/config/migrate.go
+cmd/seed/cmd_backup.go
+cmd/seed/cmd_reset*.go
+cmd/seed/restore_*.go
+
+# Network listeners and certificates
+internal/listener/*
+internal/tftp/*
+internal/app/listeners.go
+internal/api/server.go
+internal/api/server_init.go
+internal/api/server_listeners.go
+internal/api/cert_reload.go
+internal/api/handlers_certificate.go
+cmd/seed/cert_*.go
+
+# What builds, signs and publishes a release
+.github/workflows/release*.yml
+.goreleaser*.yml

@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,12 +29,16 @@ from pathlib import Path
 from common import (
     SETUP_LINK,
     SIBLINGS_TTL,
+    Crasher,
     Report,
     browser_result,
+    fetched_packages,
+    is_version,
     last_two_releases,
     packages_under_test,
     pairs,
     prepare_browser,
+    version_in,
 )
 
 
@@ -77,8 +82,8 @@ pgrep -lf '/(seed|stem|niac|trellisd)( |$)' | sed 's/^[0-9]* /running /'
 
 
 class Acceptance(Report):
-    def __init__(self, packages: dict[str, tuple[Path, Path]], browser: Path):
-        super().__init__("macOS")
+    def __init__(self, packages: dict[str, tuple[Path, Path]], browser: Path, others: set[str] | None = None):
+        super().__init__("macOS", {name: (version_in(old), version_in(new)) for name, (old, new) in packages.items()}, others)
         self.packages = packages
         self.browser_dir = browser
         self.usernames: dict[str, str] = {}
@@ -181,12 +186,13 @@ class Acceptance(Report):
         self.check(up and self.pid(product) != old, f"{product.name}: it is back after a restart")
         self.sign_in(product, "after a restart")
 
-    def switcher(self, product: Product, siblings: list[Product]) -> None:
+    def listed(self, product: Product) -> set[str]:
+        """The products its app switcher lists."""
         got = self.browser(product, "switcher")
-        want = {f"https://localhost:{p.port}" for p in siblings}
         links = got.get("detail", [])
-        have = {str(link).rstrip("/") for link in links} if got["ok"] and isinstance(links, list) else set()
-        self.check(have == want, f"{product.name}: the app switcher lists {', '.join(p.name for p in siblings) or 'nothing'}", json.dumps(got))
+        self.check(bool(got["ok"]), f"{product.name}: the app switcher opens", json.dumps(got))
+        names = {f"https://localhost:{p.port}": p.name for p in PRODUCTS}
+        return {names.get(str(link).rstrip("/"), str(link)) for link in links} if got["ok"] and isinstance(links, list) else set()
 
     def uninstall(self, product: Product, purge: bool) -> None:
         flag = " --purge" if purge and product.service else ""
@@ -201,14 +207,61 @@ class Acceptance(Report):
             old, new = self.packages[product.name]
             before = self.snapshot()
             self.install(product, old, "previous release")
-            was = self.version(product)
             self.set_up(product)
             self.install(product, new, "new release over it")
-            self.check(self.version(product) != was, f"{product.name}: the upgrade from {was} runs {self.version(product)}")
+            was, wanted = self.versions[product.name]
+            now = self.version(product)
+            self.check(is_version(now, wanted), f"{product.name}: the upgrade from {was} runs {wanted}", f"{now or 'nothing'} runs")
             self.sign_in(product, "after the upgrade")
             self.trusted(product)
             self.uninstall(product, purge=True)
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and an uninstall")
+
+    def update_itself(self, product: Product, releases: Path) -> None:
+        """The previous release installs the new one with its own updater."""
+        before = self.snapshot()
+        self.install(product, self.packages[product.name][0], "previous release")
+        was, wanted = self.versions[product.name]
+        self.set_up(product)
+        run = self.sh(f"sudo '{product.binary}' update --source '{releases}' 2>&1", timeout=1200)
+        self.wait_up(product)
+        now = self.version(product)
+        self.check(run.returncode == 0 and is_version(now, wanted), f"{product.name}: {was} updates itself to {wanted}",
+                   f"{now or 'nothing'} runs\n{run.stdout[-1500:]}")
+        self.sign_in(product, "after it updated itself")
+        self.uninstall(product, purge=True)
+        self.compare(before, self.snapshot(), f"{product.name}: after an update and an uninstall")
+
+    def undo(self, product: Product, releases: Path) -> None:
+        """The previous release undoes an update that does not start. If it cannot, it leaves the Mac broken, so this comes last."""
+        self.install(product, self.packages[product.name][0], "previous release")
+        was, wanted = self.versions[product.name]
+        self.set_up(product)
+        # In place of the new program goes a script that ends at once when launchd starts it, and says so in a file.
+        # Killing the service is not enough: the updater can catch it answering between two starts.
+        # The package's own scripts and the updater still get the program itself.
+        # So this shows that launchd was told to start the program at that path, not that the new code ran.
+        # With Stem 0.54.0, which gives up here (KNOWN), it says nothing about the new release.
+        work = Path(tempfile.mkdtemp(prefix="stand-in-"))
+        refused = work / "refused"
+        stand_in = f"""#!/bin/sh
+[ "$PPID" = 1 ] || exec {work}/new-release "$@"
+echo refused >> {refused}
+exit 1
+"""
+        (work / "stand-in").write_text(stand_in, encoding="utf-8")
+        program = product.binary
+        swap = (f"head -c 9 '{program}' | grep -q '#!/bin/sh' || {{ sudo cp -f '{program}' {work}/new-release && "
+                f"sudo install -m 755 -o root -g wheel {work}/stand-in '{program}.stand-in' && sudo mv -f '{program}.stand-in' '{program}' && "
+                f"sudo pkill -9 -P 1 -f '^{program}( |$)'; }}")
+        with Crasher(Path(program), lambda: self.sh(swap)):
+            run = self.sh(f"sudo '{program}' update --source '{releases}' 2>&1", timeout=1200)
+        self.wait_up(product)
+        now, tries = self.version(product), len(refused.read_text().split()) if refused.exists() else 0
+        self.check(tries > 0, f"{product.name}: the update gets as far as starting {wanted}", f"launchd never tried to\n{run.stdout[-1500:]}")
+        self.check(run.returncode != 0 and is_version(now, was), f"{product.name}: an update that does not start is undone, and {was} runs again",
+                   f"the update exited {run.returncode}, {now or 'nothing'} runs, launchd started {wanted} {tries} times\n{run.stdout[-1500:]}")
+        self.sign_in(product, "after an update that was undone")
 
     def clean_install(self, products: list[Product]) -> None:
         before = self.snapshot()
@@ -218,15 +271,15 @@ class Acceptance(Report):
             self.trusted(product)
             self.menu(product)
         time.sleep(SIBLINGS_TTL)
-        for product in products:
-            self.switcher(product, [p for p in products if p != product])
+        if len(products) > 1:
+            self.switchers({p.name: self.listed(p) for p in products})
         for product in products:
             self.restart(product)
         if len(products) > 1:
             gone, kept = products[-1], products[:-1]
             self.uninstall(gone, purge=False)
             time.sleep(SIBLINGS_TTL)
-            self.switcher(kept[0], kept[1:])
+            self.switchers({p.name: self.listed(p) for p in kept})
         else:
             kept = products
         for product in kept:
@@ -243,12 +296,41 @@ class Acceptance(Report):
         self.compare(before, self.snapshot(), "After removing everything")
 
 
+def required(products: list[Product], versions: dict[str, tuple[str, str]], gate: bool) -> list[str]:
+    """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
+    names = ["the runner trusts a certificate of its own", "After removing everything, the system is as it was before the install"]
+    for product in products:
+        old, new = versions[product.name]
+        purge = "uninstall --purge" if product.service else "uninstall"
+        set_up = ["a default install offers one first-run link", "setup finishes in the browser from that link"]
+        previous = ["install the previous release", "the previous release answers", *set_up]
+        checks = [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {old} runs {new}",
+                  "sign-in works after the upgrade", "the installed certificate gives no warning", purge,
+                  "after an upgrade and an uninstall, the system is as it was before the install",
+                  "install the new release", "the new release answers", *set_up, "the installed certificate gives no warning",
+                  "the Applications entry opens its page", "opening it again reuses the running copy", "the Applications entry has its icon",
+                  "it is back after a restart", "sign-in works after a restart", "uninstall", "its Applications entry and service are gone",
+                  "an uninstall keeps its data"]
+        if product.service:
+            checks.append(purge)
+        if len(products) > 1 and product != products[-1]:
+            checks.append("the app switcher opens")
+        if gate and product.service:
+            checks += [*previous, f"{old} updates itself to {new}", "sign-in works after it updated itself", purge,
+                       "after an update and an uninstall, the system is as it was before the install",
+                       *previous, f"the update gets as far as starting {new}",
+                       f"an update that does not start is undone, and {old} runs again", "sign-in works after an update that was undone"]
+        names += [f"{product.name}: {check}" for check in checks]
+    return names
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--product", action="append", choices=[p.name for p in PRODUCTS], help="only this product; repeat for more")
     parser.add_argument("--version", action="append", default=[], metavar="PRODUCT=TAG", help="test this release instead of the latest")
     parser.add_argument("--build", action="append", default=[], metavar="PRODUCT=RUN_ID",
                         help="test the .pkg this release dry run built, upgrading from the latest release")
+    parser.add_argument("--releases", type=Path, metavar="DIR", help="test the release fetch.py put here, which holds one --product")
     parser.add_argument("--work", type=Path, default=Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "release-acceptance")
     parser.add_argument("--this-mac-is-disposable", action="store_true")
     args = parser.parse_args()
@@ -256,14 +338,21 @@ def main() -> int:
         parser.error("this installs and removes software on this Mac; run it on a GitHub runner")
 
     products = [p for p in PRODUCTS if not args.product or p.name in args.product]
+    if args.releases and len(products) != 1:
+        parser.error("--releases needs one --product")
     chosen, builds = pairs(args.version), pairs(args.build)
-    packages = {p.name: packages_under_test(p.name, p.repo, last_two_releases(p.repo, chosen.get(p.name)), builds.get(p.name),
+    packages = {p.name: fetched_packages(p.name, args.releases, "*-darwin-arm64.pkg") for p in products} if args.releases else {p.name: packages_under_test(p.name, p.repo, last_two_releases(p.repo, chosen.get(p.name)), builds.get(p.name),
                                             "*-darwin-arm64.pkg", "macos-pkg-dryrun-*", args.work) for p in products}
-    run = Acceptance(packages, prepare_browser(args.work))
+    others = {p.name for p in products} - builds.keys() if builds else set()
+    run = Acceptance(packages, prepare_browser(args.work), others)
     run.trust_a_stand_in()
     run.upgrade(products)
+    if args.releases and products[0].service:
+        run.update_itself(products[0], args.releases)
     run.clean_install(products)
-    return 1 if run.finish() else 0
+    if args.releases and products[0].service:
+        run.undo(products[0], args.releases)
+    return 1 if run.finish(required(products, run.versions, bool(args.releases))) else 0
 
 
 if __name__ == "__main__":

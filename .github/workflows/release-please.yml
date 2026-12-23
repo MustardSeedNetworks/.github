@@ -1,5 +1,5 @@
 # =============================================================================
-# Release Please - one release per policy change
+# Release Please - at most one release a day
 # =============================================================================
 # Every product pins this repository's reusable workflows and composite
 # actions by commit. Until now nothing here was released: v1.14.0 sat 207
@@ -7,7 +7,9 @@
 # which Renovate has no version to bump. Each line moved by hand, so seed ran
 # nine policy commits at once (support plan G-39).
 #
-# A release on every merge gives each policy commit a vX.Y.Z. Callers pin all
+# A release collects a day of policy commits (owner 2026-12-22, msn-plans
+# DELIVERY.md): one on every merge moved every product's pins several times a
+# day. To ship an urgent fix sooner, arm the release PR by hand. Callers pin all
 # their refs to one release SHA with a `# vX.Y.Z` comment, the shared-workflows
 # Renovate group moves them together, and ci-conformance's shared_policy_pin
 # rule fails a repo whose refs disagree.
@@ -87,6 +89,14 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
+          # 20 hours rather than 24, so the daily tick is not held by a release
+          # that went out a few minutes after the previous day's.
+          if age="$(gh api "repos/${GITHUB_REPOSITORY}/releases/latest" \
+                      --jq '(now - (.published_at | fromdateiso8601)) | floor' 2>/dev/null)" \
+             && [ "${age}" -lt 72000 ]; then
+            echo "Holding: the latest release is ${age}s old; at most one a day."
+            exit 0
+          fi
           pr="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head release-please--branches--main --state open \
                   --json number,labels \
                   --jq '[.[] | select((.labels | map(.name) | index("release: hold")) | not) | .number] | first // empty')"

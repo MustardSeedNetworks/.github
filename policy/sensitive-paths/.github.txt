@@ -1,0 +1,15 @@
+# .github: a pull request that changes one of these needs a second reader
+# (DELIVERY.md). One pattern a line; `*` also matches `/`. Tests, generated
+# files and test data never count. Used by scripts/check-delivery-rules.py.
+
+# The rules themselves
+policy/sensitive-paths/*
+scripts/check-delivery-rules.py
+.github/actions/pr-lint/*
+
+# What signs, installs and publishes a release
+.github/actions/cosign*
+.github/actions/release-page/*
+.github/actions/windows-msi/*
+.github/actions/attest-provenance/*
+.github/workflows/release*.yml

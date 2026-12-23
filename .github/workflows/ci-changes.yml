@@ -5,7 +5,10 @@
 #
 # On merge_group every declared filter is "true": the queue has no PR base to
 # diff against, and it exists to test the merged result. Path filtering stays
-# in effect for pull_request and push.
+# in effect for pull_request and push. A caller can name filters in
+# `queue-filters` that the queue decides from the entry's own diff instead. Use
+# it only for a filter that lists everything its jobs read, and make those jobs
+# check out only that list, so an unlisted dependency fails them.
 #
 # The matcher is scripts/ci-changes.py, read from THIS commit. `github.job_workflow_sha`
 # is empty in the context (.github#73), so the commit comes from the OIDC
@@ -50,7 +53,24 @@ on:
           lines are ignored.
         type: string
         required: true
+      full:
+        description: >-
+          Report every filter as true, for a manual run of the whole suite. The
+          merge queue and scheduled runs always do.
+        type: boolean
+        required: false
+        default: false
+      queue-filters:
+        description: >-
+          Space-separated filter names that the merge queue decides from the
+          entry's own changed files. A release PR still runs everything.
+        type: string
+        required: false
+        default: ''
     outputs:
+      full:
+        description: '"true" when every filter was forced on, so the run is the full suite.'
+        value: ${{ jobs.changes.outputs.full }}
       filters:
         description: JSON object of every declared filter name to "true" or "false".
         value: ${{ jobs.changes.outputs.filters }}
@@ -102,6 +122,7 @@ jobs:
       pull-requests: read
       id-token: write
     outputs:
+      full: ${{ steps.classify.outputs.full }}
       filters: ${{ steps.classify.outputs.filters }}
       policy-sha: ${{ steps.policy.outputs.sha }}
       backend: ${{ steps.classify.outputs.backend }}
@@ -186,6 +207,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -193,6 +215,10 @@ jobs:
           : > "$out"
           case "$EVENT_NAME" in
             merge_group)
+              # Each queue entry has its own run, and its base is the entry
+              # ahead of it, so this is the entry's own change. Renames list
+              # both names.
+              git diff --name-only --no-renames "$QUEUE_BASE" HEAD >> "$out"
               ;;
             pull_request)
               gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" \
@@ -223,4 +249,6 @@ jobs:
         env:
           FILTERS: ${{ inputs.filters }}
           EVENT_NAME: ${{ github.event_name }}
+          FULL: ${{ inputs.full }}
+          QUEUE_FILTERS: ${{ inputs.queue-filters }}
         run: python3 .ci-changes/scripts/ci-changes.py < "$RUNNER_TEMP/changed-files.txt"

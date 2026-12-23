@@ -1,0 +1,181 @@
+name: Release Gate
+
+# Runs the release acceptance on the files of a release that is still a draft. A
+# product's release workflow calls it after everything is signed and uploaded,
+# and publishes only when it passes:
+#
+#   acceptance:
+#     needs: [provenance]
+#     permissions:
+#       contents: write   # GitHub shows a draft only to a token that can write
+#       id-token: write   # names the commit of this workflow
+#     uses: MustardSeedNetworks/.github/.github/workflows/release-gate.yml@<sha>
+#     with:
+#       product: stem
+#       tag: ${{ github.ref_name }}
+#
+# The job that publishes then takes the list of files that was tested:
+#
+#   publish-release:
+#     needs: [acceptance]
+#     permissions:
+#       contents: write
+#     steps:
+#       - uses: MustardSeedNetworks/.github/.github/actions/publish-tested-release@<sha>
+#         with:
+#           tag: ${{ github.ref_name }}
+#           assets: ${{ needs.acceptance.outputs.assets }}
+#
+# One job holds that token and only downloads. The jobs that install and run the
+# packages get the files from it, with a token that reads.
+#
+# Started by hand, it tests a published release. A pull request that changes it
+# tests Stem's latest, so a change is proven before a product takes it.
+
+on:
+  workflow_call:
+    inputs:
+      product:
+        description: seed, stem, niac or trellis
+        type: string
+        required: true
+      tag:
+        description: The release to test
+        type: string
+        required: true
+    outputs:
+      assets:
+        description: The release's files and their digests when they were tested, for publish-tested-release
+        value: ${{ jobs.files.outputs.assets }}
+  workflow_dispatch:
+    inputs:
+      product:
+        description: The product to test
+        type: choice
+        options: [seed, stem, niac, trellis]
+        required: true
+      tag:
+        description: A published release of it
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - "scripts/release-acceptance/**"
+      - ".github/workflows/release-gate.yml"
+
+permissions: {}
+
+env:
+  PRODUCT: ${{ inputs.product || 'stem' }}
+
+jobs:
+  files:
+    name: Fetch the draft's files
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+    outputs:
+      assets: ${{ steps.fetch.outputs.assets }}
+    steps:
+      # As in ci-conformance.yml: only the OIDC token names the commit of a
+      # called workflow, and the scripts must be the ones of that commit.
+      - name: Resolve this workflow's own commit
+        id: self
+        run: |
+          set -euo pipefail
+          sha=$(python3 - <<'PY'
+          import base64, json, os, urllib.request
+
+          request = urllib.request.Request(
+              os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"] + "&audience=release-gate-ref",
+              headers={"Authorization": "bearer " + os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]},
+          )
+          with urllib.request.urlopen(request, timeout=30) as response:
+              claims = json.load(response)["value"].split(".")[1]
+          print(json.loads(base64.urlsafe_b64decode(claims + "=" * (-len(claims) % 4)))["job_workflow_sha"])
+          PY
+          )
+          [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no commit of this workflow in the OIDC token"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: MustardSeedNetworks/.github
+          ref: ${{ steps.self.outputs.sha }}
+          sparse-checkout: scripts/release-acceptance
+          persist-credentials: false
+      - name: Download the release and the one before it
+        id: fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          repo=$PRODUCT
+          [ "$PRODUCT" = niac ] && repo=niac-go
+          python3 scripts/release-acceptance/fetch.py --repo "$repo" ${TAG:+--tag "$TAG"} --into releases
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-gate
+          path: |
+            scripts/release-acceptance/
+            releases/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+
+  linux:
+    name: Linux (${{ matrix.distro }})
+    needs: [files]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [ubuntu, fedora]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-gate
+      - name: Install, use, update and remove the packages
+        env:
+          DISTRO: ${{ matrix.distro }}
+        run: python3 scripts/release-acceptance/linux.py --distro "$DISTRO" --product "$PRODUCT" --releases "$PWD/releases"
+
+  macos:
+    name: macOS
+    needs: [files]
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-gate
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.14.0"
+          package-manager-cache: false
+      - name: Install, use, update and remove the package
+        run: python3 scripts/release-acceptance/macos.py --product "$PRODUCT" --releases "$PWD/releases"
+
+  windows:
+    name: Windows
+    needs: [files]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-gate
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.14.0"
+          package-manager-cache: false
+      - name: Install, use, update and remove the package
+        # From PowerShell, as an administrator does it: in Git Bash the files a
+        # command creates belong to another account.
+        shell: pwsh
+        run: python scripts/release-acceptance/windows.py --product $env:PRODUCT --releases "$PWD\releases"

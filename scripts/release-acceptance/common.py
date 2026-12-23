@@ -7,7 +7,11 @@ import re
 import secrets
 import shutil
 import subprocess
+import threading
+from collections import Counter
+from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 BROWSER_FILES = ("browser.ts", "package.json", "package-lock.json")
@@ -15,31 +19,163 @@ CODE = re.compile(r"(code=)[A-Za-z0-9-]+")
 # A product reuses the list of its siblings this long (roots fleet.SiblingsTTL).
 SIBLINGS_TTL = 31
 SETUP_LINK = r"https://localhost:{port}/setup#code=[A-Za-z0-9-]+"
+DRY_RUN = "0.0.0-dryrun-"
+
+
+class Known(NamedTuple):
+    """A fault of a published release that an update from it runs into, and that no later release can repair."""
+
+    product: str
+    old: str  # the entry counts only while this is the release updated from
+    systems: tuple[str, ...]
+    check: str  # its text after the product's name, with {old} and {new}
+    # What the failure must say, so that another failure of the same check counts: patterns for whole lines.
+    # The first is for the first line, which the script writes. The rest can come from the programs.
+    says: tuple[str, ...]
+    issue: str
+    reason: str
+
+    def explains(self, detail: str) -> bool:
+        lines = [line.strip() for line in detail.splitlines()] or [""]
+        first, *rest = self.says
+        return bool(re.fullmatch(first, lines[0])) and all(any(re.fullmatch(say, line) for line in lines[1:]) for say in rest)
+
+
+KNOWN = (
+    Known("stem", "v0.54.0", ("Windows",), "{old} updates itself to {new} from Settings", (r"0\.54\.0 runs",),
+          "MustardSeedNetworks/stem#2630", "its Install button starts nothing on Windows"),
+    Known("stem", "v0.54.0", ("ubuntu", "fedora"), "the boot leaves the update's mark alone", ("update marks before the power cut: none",),
+          "MustardSeedNetworks/roots#715", "its updater leaves no mark of what it was doing"),
+    Known("stem", "v0.54.0", ("ubuntu", "fedora"), "an update that was cut off is rolled back to {old}",
+          (r"\S+ runs, update marks before the power cut: none", "stem update: there is no update to roll back"),
+          "MustardSeedNetworks/roots#715", "its updater leaves no mark of what it was doing"),
+    Known("stem", "v0.54.0", ("macOS",), "an update that does not start is undone, and {old} runs again",
+          (r"the update exited 1, nothing runs, launchd started \S+ \d+ times",
+           r"stem update: .* and so did restoring 0\.54\.0 \(stop the service: launchctl kill .*: No process to signal\.\); .*"),
+          "MustardSeedNetworks/roots#754", "its updater cannot stop a service that has no process, and gives up"),
+    Known("stem", "v0.54.0", ("macOS",), "sign-in works after an update that was undone", (r".*net::ERR_CONNECTION_REFUSED at .*",),
+          "MustardSeedNetworks/roots#754", "nothing runs after that"),
+)
+
+
+def plain(tag: str) -> str:
+    return tag.removeprefix("v")
+
+
+def is_version(running: str, tag: str) -> bool:
+    """Whether a program that reports running is the release tag. A dry run shortens its commit to 7 or 8 characters."""
+    running, wanted = plain(running), plain(tag)
+    return running == wanted or (wanted.startswith(DRY_RUN) and running.startswith(wanted))
+
+
+def names_version(output: str, tag: str) -> bool:
+    """Whether one of the words a `version` command printed is the release tag."""
+    return any(is_version(word.strip("(),"), tag) for word in output.split())
 
 
 class Report:
     """The checks made on one system. Nothing it prints holds a setup code."""
 
-    def __init__(self, system: str):
+    def __init__(self, system: str, versions: dict[str, tuple[str, str]], others: set[str] | None = None):
+        """versions: the release each product is updated from, and the one under test.
+
+        others: products installed beside the ones under test, whose own faults
+        don't count. The release gate installs one product, and has none.
+        """
         self.system = system
-        self.results: list[tuple[bool, str]] = []
+        self.versions = versions
+        self.others = others or set()
+        self.passed = 0
+        self.ran: Counter[str] = Counter()
+        # What failed, and what is only listed: a fault of another product, or a known one of the previous release.
+        self.failed: list[str] = []
+        self.elsewhere: list[str] = []
         # One throwaway password for every product; it is never printed.
         self.password = f"{secrets.token_urlsafe(18)}-Aa1"
 
+    def known(self, what: str, detail: str) -> Known | None:
+        product, _, check = what.partition(": ")
+        old, new = self.versions.get(product, ("", ""))
+        return next((k for k in KNOWN if (k.product, plain(k.old)) == (product, plain(old)) and self.system in k.systems and
+                     k.check.format(old=plain(old), new=plain(new)) == check and k.explains(detail)), None)
+
     def check(self, ok: bool, what: str, detail: str = "") -> bool:
+        """what starts with the name of the product it is about, if it is about one."""
+        self.ran[what] += 1
         detail = CODE.sub(r"\1REDACTED", detail.strip())
-        self.results.append((ok, what))
-        print(f"{'PASS' if ok else 'FAIL'}  {self.system}: {what}" + (f"\n      {detail}" if detail and not ok else ""), flush=True)
+        known = None if ok else self.known(what, detail)
+        if known:
+            detail = f"{known.issue}: {known.reason}\n{detail}"
+        elsewhere = known or what.partition(":")[0] in self.others
+        if ok:
+            self.passed += 1
+        else:
+            (self.elsewhere if elsewhere else self.failed).append(what)
+        word = "PASS" if ok else "NOTE" if elsewhere else "FAIL"
+        print(f"{word}  {self.system}: {what}" + (f"\n      {detail}" if detail and not ok else ""), flush=True)
         return ok
+
+    def switchers(self, lists: dict[str, set[str]]) -> None:
+        """Checks what each product's app switcher lists, by product name.
+
+        A missing entry is the fault of the product nobody lists, or of the one
+        that lists nobody. Otherwise it is both products'.
+        """
+        for viewer, listed in lists.items():
+            for name in lists.keys() - {viewer}:
+                unseen = not any(name in seen for other, seen in lists.items() if other != name)
+                blamed = [name] if unseen and listed else [viewer] if not listed and not unseen else [viewer, name]
+                ok = name in listed
+                for owner in [viewer] if ok else blamed:
+                    self.check(ok, f"{owner}: the app switcher of {viewer} lists {name}")
+            self.check(listed <= lists.keys(), f"{viewer}: its app switcher lists nothing else", ", ".join(sorted(listed - lists.keys())))
 
     def compare(self, before: set[str], after: set[str], when: str) -> None:
         diff = [f"left behind: {x}" for x in sorted(after - before)] + [f"missing: {x}" for x in sorted(before - after)]
         self.check(not diff, f"{when}, the system is as it was before the install", "\n      ".join(diff[:30]))
 
-    def finish(self) -> int:
-        failed = sum(not ok for ok, _ in self.results)
-        print(f"\n{self.system}: {len(self.results) - failed} passed, {failed} failed\n")
-        return failed
+    def finish(self, required: Iterable[str]) -> int:
+        """The number of faults. A required check that did not run is one, however often others ran."""
+        missing = [f"did not run: {what}" for what in (Counter(required) - self.ran).elements() if what.partition(":")[0] not in self.others]
+        for what in missing or ([] if self.ran else ["did not run: any check"]):
+            print(f"FAIL  {self.system}: {what}")
+            self.failed.append(what)
+        print(f"\n{self.system}: {self.passed} passed, {len(self.failed)} failed, {len(self.elsewhere)} listed only")
+        if self.elsewhere:
+            print("Listed only, not a fault of the release under test:", *self.elsewhere, sep="\n  ")
+        print(flush=True)
+        return len(self.failed)
+
+
+class Crasher:
+    """Keeps a new release from running: calls stop whenever the program is not the one installed now.
+
+    It tells the two by their size, since reading the file could disturb the
+    installer. If the sizes are equal it does nothing, and the check that the
+    new release was started and stopped fails.
+    """
+
+    def __init__(self, program: Path, stop: Callable[[], None]):
+        self.program, self.stop = program, stop
+        self.size = program.stat().st_size
+        self.over = threading.Event()
+        self.thread = threading.Thread(target=self.watch, daemon=True)
+
+    def watch(self) -> None:
+        while not self.over.wait(0.2):
+            try:
+                replaced = self.program.stat().st_size != self.size
+            except OSError:  # it is being replaced
+                continue
+            if replaced:
+                self.stop()
+
+    def __enter__(self) -> None:
+        self.thread.start()
+
+    def __exit__(self, *_: object) -> None:
+        self.over.set()
+        self.thread.join()
 
 
 def browser_result(run: subprocess.CompletedProcess[str]) -> dict[str, object]:
@@ -57,6 +193,20 @@ def last_two_releases(repo: str, chosen: str | None) -> tuple[str, str]:
     published = run.stdout.split()
     new = chosen or published[0]
     return next(tag for tag in published if tag != new), new
+
+
+def version_in(package: Path) -> str:
+    """The version in a package's file name, such as stem-0.55.0-darwin-arm64.pkg."""
+    found = re.search(r"-(\d+\.\d+\.\d+(?:-dryrun-[0-9a-f]+)?)-(?:darwin|windows)-", package.name)
+    if not found:
+        raise ValueError(f"no version in {package.name}")
+    return found.group(1)
+
+
+def releases_in(folder: Path) -> tuple[str, str]:
+    """The same two, from a folder that fetch.py filled."""
+    new = (folder / "latest").read_text(encoding="utf-8").strip()
+    return next(path.name for path in folder.iterdir() if path.is_dir() and path.name != new), new
 
 
 def download(repo: str, tag: str, patterns: list[str], into: Path) -> None:
@@ -87,6 +237,13 @@ def packages_under_test(name: str, repo: str, tags: tuple[str, str], run_id: str
         found.append(next(path for path in into.rglob("*") if path.suffix == Path(pattern).suffix))
     print(f"{name}: {found[0].name} -> {found[1].name}", flush=True)
     return found[0], found[1]
+
+
+def fetched_packages(name: str, folder: Path, pattern: str) -> tuple[Path, Path]:
+    """packages_under_test, from a folder that fetch.py filled."""
+    old, new = (next((folder / tag).glob(pattern)) for tag in releases_in(folder))
+    print(f"{name}: {old.name} -> {new.name}", flush=True)
+    return old, new
 
 
 def prepare_browser(work: Path) -> Path:

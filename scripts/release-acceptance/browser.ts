@@ -1,5 +1,6 @@
 // The browser half of the release acceptance: finishes a product's first-run
-// setup from its one-time link, signs in, and reads the app switcher. It reads
+// setup from its one-time link, signs in, reads the app switcher, and presses
+// Install in Settings. It reads
 // one JSON request on stdin, so neither the link nor the password reaches a
 // command line, and prints one JSON result.
 import { execFileSync } from 'node:child_process';
@@ -9,7 +10,7 @@ import { join } from 'node:path';
 import { chromium, firefox, type Page } from 'playwright';
 
 interface Request {
-  mode: 'setup' | 'signin' | 'switcher' | 'trust';
+  mode: 'setup' | 'signin' | 'switcher' | 'trust' | 'update' | 'scenario';
   /** For 'trust': the browser that gets the downloaded certificate. */
   engine?: 'chromium' | 'firefox';
   origin: string;
@@ -28,6 +29,7 @@ const NEXT_STEP = [
   'setup-secure-skip',
   'setup-readiness-continue',
   'setup-snmp-skip',
+  'setup-integrations-skip',
   'setup-eox-save',
   'setup-role-finish',
 ];
@@ -73,12 +75,55 @@ async function signIn(page: Page, request: Request): Promise<void> {
   if ((await username.count()) > 0) await username.fill(request.username);
   await password.fill(request.password);
   await password.press('Enter');
-  await page.getByTestId('page-header-title').waitFor({ timeout: STEP_TIMEOUT });
+  const refused = page.getByTestId('login-error');
+  await page.getByTestId('page-header-title').or(refused).first().waitFor({ timeout: STEP_TIMEOUT });
+  if (await refused.isVisible()) throw new Error(`sign-in was refused: ${await refused.innerText()}`);
+}
+
+/** NIAC: saves an empty scenario with the wizard; returns its name. */
+async function saveScenario(page: Page, request: Request): Promise<string[]> {
+  await page.goto(new URL('/new-simulation', request.origin).href);
+  await page.getByTestId('wizard-interface-select').selectOption({ index: 1 });
+  await page.getByTestId('wizard-start-empty').click();
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/v1/library/drafts') && response.request().method() === 'POST',
+    { timeout: STEP_TIMEOUT },
+  );
+  await page.getByTestId('wizard-next-button').click();
+  const response = await saved;
+  if (!response.ok()) throw new Error(`the scenario was not saved: ${await response.text()}`);
+  return [((await response.json()) as { name: string }).name];
+}
+
+/** Presses Install in Settings, and confirms with the password. */
+async function installUpdate(page: Page, request: Request): Promise<void> {
+  await page.locator('[data-testid="rail-settings"]:visible').click();
+  const check = page.locator('[data-testid$="update-check-now"]');
+  const tabs = page.locator('[data-testid="settings-drawer"] [role="tab"]');
+  await check.or(tabs).first().waitFor({ timeout: STEP_TIMEOUT });
+  for (const tab of await tabs.all()) {
+    if (await check.isVisible()) break;
+    await tab.click();
+    await check.waitFor({ timeout: 5_000 }).catch(() => {});
+  }
+  await check.click();
+  await page.locator('[data-testid$="update-install"]').click({ timeout: STEP_TIMEOUT });
+  await page.locator('[data-testid$="update-install-password"]').fill(request.password);
+  await page.locator('[data-testid$="update-install-confirm"]').click();
+  await page.locator('[data-testid$="update-pending"]').waitFor({ timeout: STEP_TIMEOUT });
 }
 
 async function readSwitcher(page: Page): Promise<string[]> {
   // The rail and its phone drawer both hold the button; one of them shows.
-  await page.locator('[data-testid="rail-apps"]:visible').click();
+  // It is not there at all when no other product runs, so its absence is an answer.
+  const button = page.locator('[data-testid="rail-apps"]:visible');
+  const shown = await button.waitFor({ timeout: 15_000 }).then(
+    () => true,
+    () => false,
+  );
+  if (!shown) return [];
+  await button.click();
   const links = page.locator('[data-testid="app-switcher"] a, [role="menu"] a, a[role="menuitem"]');
   await links.first().waitFor({ timeout: STEP_TIMEOUT });
   return links.evaluateAll((found) => found.map((link) => (link as HTMLAnchorElement).href));
@@ -141,6 +186,8 @@ async function main(): Promise<void> {
     } else {
       await signIn(page, request);
       if (request.mode === 'switcher') detail = await readSwitcher(page);
+      if (request.mode === 'scenario') detail = await saveScenario(page, request);
+      if (request.mode === 'update') await installUpdate(page, request);
     }
     process.stdout.write(`${JSON.stringify({ ok: true, username, detail })}\n`);
   } catch (error) {

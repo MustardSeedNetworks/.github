@@ -91,10 +91,19 @@ jobs:
       - name: Release page self-test
         run: python3 scripts/test-release-page.py
 
+      # The gate decides what is published: a fault it only lists needs a reason
+      # that still holds, and a check that did not run is a failure.
+      - name: Release gate self-test
+        run: python3 scripts/test-release-gate.py
+
       # Every product release signs through this; a stub cosign fails once,
       # then always.
       - name: Cosign retry self-test
         run: python3 scripts/test-cosign-retry.py
+
+      # Real apt in a container, against local mirrors that are out of step (G-73).
+      - name: Run the apt mirror-skew test
+        run: python3 scripts/test-apt-install-skew.py
 
       # The merge-queue stop runs in four repos on every ejection; each case
       # runs its real step against a fixture timeline.
@@ -122,6 +131,9 @@ jobs:
       # whose rules it can no longer find.
       - name: Run the PR-body check tests
         run: python3 scripts/test-check-pr-body.py
+
+      - name: Run the delivery-rules tests
+        run: python3 scripts/test-check-delivery-rules.py
 
       # The repo checks are the one copy every product's CI and `make test`
       # run (G-21), so a checker that stops failing weakens four repos at once.
@@ -654,6 +666,27 @@ jobs:
           path: ${{ runner.temp }}/msi-logs
           retention-days: 7
 
+  # The delivery rules on this repo's own PRs, from this commit. Products run
+  # them inside the pr-lint action. Re-run the job after editing the PR text.
+  delivery-rules:
+    name: Delivery Rules
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the delivery rules
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 scripts/check-delivery-rules.py "$GITHUB_REPOSITORY" "$PR_NUMBER"
+
   # Calls the shared secret scan from THIS commit, so a change to gitleaks.yml
   # runs here, merge queue included, before any product pins it. This repo has
   # no .gitleaks.toml, so it scans with gitleaks' default rules.
@@ -681,6 +714,7 @@ jobs:
       - conformance-self-test-result
       - windows-msi-changes
       - windows-msi-self-test
+      - delivery-rules
       - gitleaks
     if: always()
     steps:

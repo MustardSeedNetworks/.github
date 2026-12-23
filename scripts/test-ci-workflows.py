@@ -25,6 +25,8 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 NEW = {
     "ci-changes.yml": {
         "filters",
+        "full",
+        "queue-filters",
     },
     "ci-backend.yml": {
         "enabled",
@@ -335,6 +337,42 @@ class ReusableWorkflows(unittest.TestCase):
         self.assertNotIn("cache/restore", save)
         self.assertNotIn("restore-keys", text)
 
+    def run_full_suite(self, result: str, event: str, open_issue: str = "", api: str = "true") -> list[str]:
+        """The action's own script against a fake gh. Returns the gh calls it made."""
+        text = (ROOT / ".github" / "actions" / "full-suite" / "action.yml").read_text()
+        script = textwrap.dedent(text[text.index("      run: |\n") + len("      run: |\n"):])
+        with tempfile.TemporaryDirectory() as tmp:
+            gh, log = Path(tmp) / "gh", Path(tmp) / "log"
+            gh.write_text(f'#!/bin/sh\necho "$*" >> {log}\n[ "$1" != api ] || {api}\n[ "$2" != list ] || echo "{open_issue}"\n')
+            (Path(tmp) / "sleep").symlink_to("/usr/bin/true")
+            gh.chmod(0o755)
+            env = {
+                **os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "RESULT": result, "TITLE": "T",
+                "GITHUB_EVENT_NAME": event, "GITHUB_SERVER_URL": "https://x", "GITHUB_REPOSITORY": "o/r",
+                "GITHUB_RUN_ID": "1", "GITHUB_SHA": "abc",
+            }
+            subprocess.run(["bash", "-c", script], env=env, check=True, capture_output=True)
+            return log.read_text().splitlines()
+
+    def test_full_suite_marks_only_a_success_as_passed(self) -> None:
+        for result, state in (("success", "success"), ("failure", "failure"), ("cancelled", "failure"), ("", "failure")):
+            with self.subTest(result=result):
+                calls = self.run_full_suite(result, "merge_group")
+                self.assertEqual(len(calls), 1, calls)
+                self.assertIn(f"statuses/abc -f state={state} -f context=Full Suite", calls[0])
+
+    def test_a_nightly_failure_opens_one_issue_and_a_pass_closes_it(self) -> None:
+        for result, issue, want in (
+            ("failure", "", "issue create"), ("failure", "7", "issue comment 7"), ("success", "7", "issue close 7"),
+        ):
+            with self.subTest(result=result, issue=issue):
+                self.assertIn(want, self.run_full_suite(result, "schedule", issue)[-1])
+        self.assertIn("issue list --state open --author app/github-actions", self.run_full_suite("success", "schedule")[-1])
+
+    def test_a_failed_status_post_neither_fails_the_queue_nor_hides_the_issue(self) -> None:
+        self.assertEqual(len(self.run_full_suite("success", "merge_group", api="exit 1")), 3)
+        self.assertIn("issue create", self.run_full_suite("failure", "schedule", api="exit 1")[-1])
+
     def test_aggregator_condition_is_not_cancelled(self) -> None:
         text = (WORKFLOWS / "ci-complete.yml").read_text()
         self.assertIn("if: ${{ !cancelled() }}", text)
@@ -439,10 +477,10 @@ class ReusableWorkflows(unittest.TestCase):
 class UiVisualCost(unittest.TestCase):
     """The visual gate costs a queued PR one job and a pull request nothing (UI-C-GATE-2)."""
 
-    def test_runs_only_in_the_merge_queue_or_on_dispatch(self) -> None:
+    def test_runs_everywhere_but_on_a_pull_request(self) -> None:
         text = (WORKFLOWS / "ui-visual.yml").read_text()
         self.assertIn(
-            "if: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' }}",
+            "if: ${{ github.event_name != 'pull_request' }}",
             text,
         )
 

@@ -1,0 +1,46 @@
+# niac-go: a pull request that changes one of these needs a second reader
+# (DELIVERY.md). One pattern a line; `*` also matches `/`. Tests, generated
+# files and test data never count. Used by scripts/check-delivery-rules.py.
+
+# Sign-in, sessions and tokens
+internal/api/auth/*
+internal/api/account/*
+internal/api/account_open.go
+internal/api/tokenstore/*
+internal/api/cli_token.go
+internal/api/token_file.go
+internal/api/handlers_account.go
+internal/api/handlers_auth*.go
+internal/api/handlers_passkey*.go
+internal/api/middleware.go
+internal/api/route.go
+internal/api/routes.go
+internal/tokenfile/*
+internal/daemon/recovery.go
+cmd/niac/cmd_token.go
+cmd/niac/datadir.go
+cmd/niac/setup*.go
+
+# Update, install and removal
+internal/updatepolicy/*
+internal/api/handlers_update.go
+cmd/niac/cmd_update.go
+cmd/niac/install_ca.go
+deploy/*.sh
+
+# Migrating data
+internal/schemamigrate/*
+internal/daemon/schema_migration.go
+
+# Which interfaces the simulator may use
+internal/attachpolicy/*
+
+# Network listeners and certificates
+internal/api/server.go
+internal/api/cert_reload.go
+internal/api/handlers_certificate.go
+internal/daemon/daemon_tls.go
+
+# What builds, signs and publishes a release
+.github/workflows/release*.yml
+.goreleaser*.yml
