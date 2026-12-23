@@ -139,6 +139,16 @@ runs:
       # archive.ubuntu.com (`mirror-fallback`). The measured size and the
       # achieved rate are logged so a slow mirror shows in the job log.
       #
+      # MIRROR SKEW: the mirror is up and fast, and another one is ahead of it.
+      # amd64 comes from archive.ubuntu.com and arm64 from ports.ubuntu.com, and
+      # for about an hour after a security update only one has it. A
+      # `Multi-Arch: same` package must have one version on every architecture,
+      # so apt finds no solution for a foreign package and says "held broken
+      # packages"; the same attempt again fails the same way. The next attempt
+      # therefore pins the foreign packages to the versions installed here, which
+      # the mirrors keep in an older suite. It failed niac's v0.148.0 release.
+      # See MustardSeedNetworks/niac-go#3462.
+      #
       # A composite step cannot carry `timeout-minutes`, so callers must keep a
       # step-level timeout as the outer backstop, and it has to cover the
       # worst case below or it pre-empts the second attempt it exists to allow
@@ -236,6 +246,27 @@ runs:
           fi
         }
 
+        # When apt has no solution for a foreign architecture, pins its packages
+        # to the versions of the ones installed here.
+        pins=/etc/apt/preferences.d/99-ci-mirror-skew
+        pin_foreign_architectures() {
+          native="$(dpkg --print-architecture)"
+          foreign="$(dpkg --print-foreign-architectures | tr '\n' ' ')"
+          [ -n "$foreign" ] || return 0
+          plan="$($SUDO env LC_ALL=C apt-get install -s $recommends $PACKAGES 2>&1)" && return 0
+          grep -Eq 'held broken packages|Unable to satisfy dependencies' <<<"$plan" || return 0
+          dpkg-query -W -f '${db:Status-Abbrev} ${Multi-Arch} ${Architecture} ${Package} ${Version}\n' \
+            | awk -v native="$native" -v foreign="$foreign" '
+                BEGIN { n = split(foreign, archs, " ") }
+                $1 == "ii" && $2 == "same" && $3 == native {
+                  for (i = 1; i <= n; i++)
+                    printf "Package: %s:%s\nPin: version %s\nPin-Priority: 1001\n\n", $4, archs[i], $5
+                }' \
+            | $SUDO tee "$pins" >/dev/null
+          echo "apt: the mirrors may be out of step; pinning ${foreign% } packages to the installed ${native} versions"
+        }
+        trap '$SUDO rm -f "$pins"' EXIT
+
         # The runner image ships a packages.microsoft.com source whose Ubuntu
         # 26.04 suite answers 403, which fails every apt-get update. Nothing
         # the fleet installs comes from it, so it is moved out of apt's view.
@@ -295,6 +326,7 @@ runs:
               took=$((SECONDS - started))
               fetched="$($SUDO du -sk /var/cache/apt/archives 2>/dev/null | cut -f1)"
               echo "apt: attempt ${attempt} ran ${took}s; ${fetched:-0} KB in the apt cache so far"
+              pin_foreign_architectures
             fi
           fi
 
