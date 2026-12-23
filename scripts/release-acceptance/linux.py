@@ -40,6 +40,7 @@ from common import (
     pairs,
     plain,
     releases_in,
+    the_package,
 )
 
 BROWSER_IMAGE = "accept-browser"
@@ -122,7 +123,7 @@ getent passwd seed stem niac trellis | cut -d: -f1 | sed 's/^/user /'
 class Acceptance(Report):
     """One distribution's run: a container, and the checks made in it."""
 
-    def __init__(self, distro: str, products: list[Product], packages: Path, versions: dict[str, tuple[str, str, str]], work: Path,
+    def __init__(self, distro: str, products: list[Product], packages: Path, versions: dict[str, tuple[str, ...]], work: Path,
                  others: set[str]):
         super().__init__(distro, versions, others)
         self.distro = distro
@@ -204,18 +205,20 @@ class Acceptance(Report):
         found = re.search(r'"version":\s*"([^"]*)"', self.sh(f"curl -sk --max-time 3 https://localhost:{product.port}/__version").stdout)
         return found.group(1) if found else ""
 
-    def first_run(self, product: Product, output: str) -> None:
+    def first_run(self, product: Product, output: str, start: str = "") -> None:
+        """start: what is upgraded from, when a run upgrades from more than one release."""
+        of = f" ({start})" if start else ""
         self.check(self.sh(f"systemctl is-active {product.service} && systemctl is-enabled {product.service}").returncode == 0,
-                   f"{product.name}: the service runs and starts with the computer",
+                   f"{product.name}: the service runs and starts with the computer{of}",
                    self.sh(f"systemctl status --no-pager {product.service} | tail -15").stdout)
         links = re.findall(SETUP_LINK.format(port=product.port), output)
-        self.check(len(links) == 1, f"{product.name}: the install prints one first-run link", f"found {len(links)}")
-        self.check("sudo " not in output, f"{product.name}: the install output asks for no sudo command")
+        self.check(len(links) == 1, f"{product.name}: the install prints one first-run link{of}", f"found {len(links)}")
+        self.check("sudo " not in output, f"{product.name}: the install output asks for no sudo command{of}")
         status = self.sh(f"curl -sk -o /dev/null -w '%{{http_code}}' https://localhost:{product.port}/api/v1/setup/status").stdout
-        self.check(status == "200", f"{product.name}: a setup code is available after a default install", f"status {status}")
+        self.check(status == "200", f"{product.name}: a setup code is available after a default install{of}", f"status {status}")
         if links:
             done = self.browser(mode="setup", link=links[0], origin=f"https://localhost:{product.port}", updates="off")
-            self.check(bool(done["ok"]), f"{product.name}: setup finishes in the browser from that link", json.dumps(done))
+            self.check(bool(done["ok"]), f"{product.name}: setup finishes in the browser from that link{of}", json.dumps(done))
             self.usernames[product.name] = str(done.get("username", "admin"))
 
     def trust(self, product: Product) -> None:
@@ -366,18 +369,20 @@ class Acceptance(Report):
         for product in self.products:
             old, new = self.versions[product.name][start], self.versions[product.name][1]
             output = self.install([product], start)
-            self.first_run(product, output)
+            self.first_run(product, output, old)
             marked = self.mark(product)
-            settings = f"cat $(find {product.data} -name update.json)"
+            settings = f"find {product.data} -name update.json -exec cat {{}} +"
             chosen = self.sh(settings).stdout
             output = self.install([product], 1)
             self.wait_up(product)
             version = self.version(product)
             self.check(is_version(version, new), f"{product.name}: the upgrade from {old} runs {new}", f"{version or 'nothing'} runs")
-            self.check("/setup#code=" not in output, f"{product.name}: an upgrade offers no new setup link")
-            self.check(self.sh(marked).returncode == 0, f"{product.name}: an upgrade keeps its data, settings and logs")
-            self.check(bool(chosen) and self.sh(settings).stdout == chosen, f"{product.name}: the choice about updates is as it was",
-                       f"was {chosen}")
+            self.check("/setup#code=" not in output, f"{product.name}: the upgrade from {old} offers no new setup link")
+            self.check(self.sh(marked).returncode == 0, f"{product.name}: the upgrade from {old} keeps its data, settings and logs")
+            now = self.sh(settings).stdout
+            # Setup chose off. A release that saved no choice leaves none to compare, and none may appear that calls out.
+            self.check(now == chosen if chosen else not now or json.loads(now).get("mode") == "off",
+                       f"{product.name}: the upgrade from {old} keeps the choice about updates", f"was {chosen or 'none'}, is {now or 'none'}")
             self.sign_in(product, f"after the upgrade from {old}")
 
     def update_itself(self, releases: str) -> None:
@@ -479,7 +484,7 @@ systemctl start {product.service}-update.path; exit $code""", timeout=1200)
         self.sign_in(product, f"after {after} was rolled back")
 
 
-def required(distro: str, products: list[Product], versions: dict[str, tuple[str, str, str]], gate: bool) -> list[str]:
+def required(distro: str, products: list[Product], versions: dict[str, tuple[str, ...]], gate: bool) -> list[str]:
     """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
     names = []
     for product in products:
@@ -505,8 +510,9 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
             checks += ["a scenario is saved in the browser", "a backup as root is refused and names the command to run",
                        "a backup as the service's account holds that scenario"]
         for start in (old, older):
-            checks += [*first_run, f"the upgrade from {start} runs {new}", "an upgrade offers no new setup link",
-                       "an upgrade keeps its data, settings and logs", "the choice about updates is as it was",
+            checks += [*(f"{check} ({start})" for check in first_run), f"the upgrade from {start} runs {new}",
+                       f"the upgrade from {start} offers no new setup link", f"the upgrade from {start} keeps its data, settings and logs",
+                       f"the upgrade from {start} keeps the choice about updates",
                        f"sign-in works after the upgrade from {start}"]
         if gate:
             old, new = plain(old), plain(new)
@@ -564,7 +570,7 @@ def main() -> int:
     packages = args.work / "packages"
     packages.mkdir(parents=True, exist_ok=True)
     chosen, builds = pairs(args.version), pairs(args.build)
-    versions = {p.name: releases_in(args.releases) if args.releases else last_releases(p.repo, chosen.get(p.name)) for p in products}
+    versions = {p.name: releases_in(args.releases, before=2) if args.releases else last_releases(p.repo, chosen.get(p.name), before=2) for p in products}
     for product in products:
         if run_id := builds.get(product.name):
             previous, latest, _ = versions[product.name]
@@ -582,6 +588,7 @@ def main() -> int:
                 for pattern in package_patterns(product, distro):
                     for path in (args.releases / tag).glob(pattern):
                         shutil.copy(path, folder)
+                the_package(folder, package_patterns(product, distro)[0])
     if args.releases:
         shutil.copytree(args.releases, packages / "releases")
 

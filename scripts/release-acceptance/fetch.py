@@ -26,10 +26,10 @@ from common import download, last_releases
 # The installers a gate runs, with everything the products check them by. It does
 # not install the release's other files: the packages for arm64 on Linux and
 # Windows, the .tar.gz archives and the SBOMs. Those are only listed.
-LINUX = ["*_amd64.deb*", "*_all.deb*", "*.x86_64.rpm*", "*.noarch.rpm*"]
+LINUX = ["*_amd64.deb*", "*_all.deb*", "*.x86_64.rpm*", "*.noarch.rpm*", "checksums.txt*"]
 PATTERNS = [*LINUX, "*-darwin-arm64.pkg*", "*-windows-amd64.msi*",
             "*-windows-amd64.zip*",  # what an updater without .msi support installs
-            "checksums.txt*", "*-slsa-provenance*"]
+            "*-slsa-provenance*"]
 
 
 def assets(repo: str, tag: str) -> str:
@@ -47,7 +47,7 @@ def main() -> int:
     parser.add_argument("--tag", help="the release to test (default: the latest one published)")
     parser.add_argument("--into", type=Path, required=True)
     args = parser.parse_args()
-    previous, new, older = last_releases(args.repo, args.tag)
+    previous, new, older = last_releases(args.repo, args.tag, before=2)
     listed = {tag: assets(args.repo, tag) for tag in (previous, older, new)}
     # Only the Linux run starts from the older one.
     for tag, patterns in ((previous, PATTERNS), (older, LINUX), (new, PATTERNS)):

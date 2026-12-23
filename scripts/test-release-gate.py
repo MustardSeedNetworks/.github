@@ -23,7 +23,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "release-acceptance"))
 import linux
 import macos
 import windows
-from common import Crasher, Report, is_version, names_version, releases_in, version_in
+from common import Crasher, Report, is_version, last_releases, names_version, releases_in, the_package, version_in
 
 SETTINGS = "stem: 0.54.0 updates itself to 0.55.0 from Settings"
 
@@ -123,7 +123,37 @@ class Judgement(unittest.TestCase):
             for name, tag in (("previous", "v0.54.0"), ("latest", "v0.55.0"), ("older", "v0.53.0")):
                 (Path(folder) / name).write_text(tag + "\n", encoding="utf-8")
                 (Path(folder) / tag).mkdir()
-            self.assertEqual(releases_in(Path(folder)), ("v0.54.0", "v0.55.0", "v0.53.0"))
+            self.assertEqual(releases_in(Path(folder), before=2), ("v0.54.0", "v0.55.0", "v0.53.0"))
+            self.assertEqual(releases_in(Path(folder)), ("v0.54.0", "v0.55.0"))
+
+    def test_the_releases_before_are_found_by_version(self) -> None:
+        published = "v0.9.2\nv0.55.0\nv0.54.0\nv0.10.0\nnightly\nv0.9.1\n"
+        with mock.patch("common.subprocess.run", return_value=subprocess.CompletedProcess([], 0, published, "")):
+            self.assertEqual(last_releases("stem", None, before=2), ("v0.54.0", "v0.55.0", "v0.10.0"))
+            self.assertEqual(last_releases("stem", "v0.56.0", before=2), ("v0.55.0", "v0.56.0", "v0.54.0"))
+            self.assertEqual(last_releases("stem", "v0.10.0", before=2), ("v0.9.2", "v0.10.0", "v0.9.1"))
+            # macOS and Windows start from one release, so they need no second.
+            self.assertEqual(last_releases("stem", "v0.9.2"), ("v0.9.1", "v0.9.2"))
+            with self.assertRaisesRegex(SystemExit, "stem has 1 published releases before v0.9.2, and this run needs 2"):
+                last_releases("stem", "v0.9.2", before=2)
+        with mock.patch("common.subprocess.run", return_value=subprocess.CompletedProcess([], 0, "", "")), \
+                self.assertRaisesRegex(SystemExit, "stem has no published release"):
+            last_releases("stem", None)
+
+    def test_a_release_without_the_package_is_named(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "checksums.txt").touch()
+            with self.assertRaisesRegex(SystemExit, r"no \*-darwin-arm64.pkg in"):
+                the_package(Path(folder), "*-darwin-arm64.pkg")
+
+    def test_a_fault_of_the_previous_release_does_not_excuse_the_older_one(self) -> None:
+        stem = [p for p in linux.PRODUCTS if p.name == "stem"]
+        names = [name for name in linux.required("ubuntu", stem, {"stem": ("v0.54.0", "v0.55.0", "v0.53.0")}, True) if "v0.53.0" in name]
+        self.assertEqual(len(names), 10)
+        for name in names:
+            run = Report("ubuntu", {"stem": ("v0.54.0", "v0.55.0", "v0.53.0")})
+            run.check(False, name, "0.55.0 runs, update marks before the power cut: none\nstem update: there is no update to roll back")
+            self.assertEqual(result(run, [])[0], 1, name)
 
     def test_every_gate_requires_the_update_checks(self) -> None:
         tags, versions = {"stem": ("v0.54.0", "v0.55.0", "v0.53.0")}, {"stem": ("0.54.0", "0.55.0")}

@@ -186,14 +186,25 @@ def browser_result(run: subprocess.CompletedProcess[str]) -> dict[str, object]:
         return {"ok": False, "error": (run.stdout + run.stderr)[-600:]}
 
 
-def last_releases(repo: str, chosen: str | None) -> tuple[str, str, str]:
-    """The release before the one under test, the one under test, and the one two before it."""
+def version_key(tag: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in plain(tag).split("."))
+
+
+def last_releases(repo: str, chosen: str | None, before: int = 1) -> tuple[str, ...]:
+    """The release before the one under test, the one under test, and with before=2 the one two before it.
+
+    By version, not by date: a release under test may be older than the latest one.
+    """
     run = subprocess.run(["gh", "release", "list", "-R", f"MustardSeedNetworks/{repo}", "--exclude-drafts", "--exclude-pre-releases",
-                          "-L", "4", "--json", "tagName", "-q", ".[].tagName"], check=True, capture_output=True, text=True)
-    published = run.stdout.split()
+                          "-L", "30", "--json", "tagName", "-q", ".[].tagName"], check=True, capture_output=True, text=True)
+    published = sorted((tag for tag in run.stdout.split() if re.fullmatch(r"v\d+\.\d+\.\d+", tag)), key=version_key, reverse=True)
+    if not chosen and not published:
+        raise SystemExit(f"::error::{repo} has no published release")
     new = chosen or published[0]
-    previous, older = [tag for tag in published if tag != new][:2]
-    return previous, new, older
+    earlier = [tag for tag in published if version_key(tag) < version_key(new)]
+    if len(earlier) < before:
+        raise SystemExit(f"::error::{repo} has {len(earlier)} published releases before {new}, and this run needs {before}")
+    return earlier[0], new, *earlier[1:before]
 
 
 def version_in(package: Path) -> str:
@@ -204,10 +215,16 @@ def version_in(package: Path) -> str:
     return found.group(1)
 
 
-def releases_in(folder: Path) -> tuple[str, str, str]:
-    """The same three, from a folder that fetch.py filled."""
-    previous, new, older = ((folder / name).read_text(encoding="utf-8").strip() for name in ("previous", "latest", "older"))
-    return previous, new, older
+def releases_in(folder: Path, before: int = 1) -> tuple[str, ...]:
+    """The same, from a folder that fetch.py filled."""
+    return tuple((folder / name).read_text(encoding="utf-8").strip() for name in ("previous", "latest", "older")[:before + 1])
+
+
+def the_package(folder: Path, pattern: str) -> Path:
+    found = sorted(folder.glob(pattern))
+    if not found:
+        raise SystemExit(f"::error::no {pattern} in {folder}")
+    return found[0]
 
 
 def download(repo: str, tag: str, patterns: list[str], into: Path) -> None:
@@ -223,7 +240,7 @@ def pairs(values: list[str]) -> dict[str, str]:
     return dict(value.split("=", 1) for value in values)
 
 
-def packages_under_test(name: str, repo: str, tags: tuple[str, str], run_id: str | None, pattern: str, artifact: str,
+def packages_under_test(name: str, repo: str, tags: tuple[str, ...], run_id: str | None, pattern: str, artifact: str,
                         work: Path) -> tuple[Path, Path]:
     """The package to upgrade from and the one under test: two releases, or the
     latest release and what the release dry run run_id built."""
@@ -231,7 +248,7 @@ def packages_under_test(name: str, repo: str, tags: tuple[str, str], run_id: str
     for tag in tags[1:] if run_id else tags:
         into = work / "packages" / name / tag
         download(repo, tag, [pattern], into)
-        found.append(next(into.glob(pattern)))
+        found.append(the_package(into, pattern))
     if run_id:
         into = work / "packages" / name / run_id
         subprocess.run(["gh", "run", "download", run_id, "-R", f"MustardSeedNetworks/{repo}", "-p", artifact, "-D", str(into)], check=True)
@@ -242,7 +259,7 @@ def packages_under_test(name: str, repo: str, tags: tuple[str, str], run_id: str
 
 def fetched_packages(name: str, folder: Path, pattern: str) -> tuple[Path, Path]:
     """packages_under_test, from a folder that fetch.py filled."""
-    old, new = (next((folder / tag).glob(pattern)) for tag in releases_in(folder)[:2])
+    old, new = (the_package(folder / tag, pattern) for tag in releases_in(folder))
     print(f"{name}: {old.name} -> {new.name}", flush=True)
     return old, new
 
