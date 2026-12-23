@@ -1038,7 +1038,7 @@ class Move(windows.Acceptance):
             time.sleep(0.01)
         subprocess.run(["taskkill.exe", "/F", "/IM", "msiexec.exe"], capture_output=True, check=False)
         time.sleep(20)
-        self.check(self.gone(), "it was cut off without a program", str(self.records()))
+        self.check(not self.records(), "it was cut off with neither version on record", str(self.records()))
         self.install(NIAC, TEMP / second, f"{second} by hand")
         self.check(len(self.records()) == 2, "two versions are on record", str(self.records()))
         self.save("mine")
@@ -1051,9 +1051,9 @@ class Move(windows.Acceptance):
         ok, detail = self.msi("/x", Path(code), *properties)
         self.check(ok, f"the entry of {version} can be removed" + (" with " + " ".join(properties) if properties else ""), detail)
         print(f"      it took {time.monotonic() - begun:.0f} s", flush=True)
-        return self.ran(self.logs / f"{code}-x.log")
+        return self.actions(self.logs / f"{code}-x.log")
 
-    def ran(self, log: Path) -> list[str]:
+    def actions(self, log: Path) -> list[str]:
         text = log.read_text(encoding="utf-16", errors="replace")
         for line in text.splitlines():
             if re.search(r"Component: Binary;|another client|another product", line):
@@ -1107,7 +1107,7 @@ class Move(windows.Acceptance):
             ran[version] = []
             for properties in ((), ("PURGE=1",)):
                 self.install(NIAC, TEMP / package, version)
-                ran[version].append(self.ran(self.logs / f"{Path(package).stem}-i.log"))
+                ran[version].append(self.actions(self.logs / f"{Path(package).stem}-i.log"))
                 self.set_up(NIAC)
                 self.plant_purged()
                 ran[version].append(self.drop(version, *properties))
@@ -1120,7 +1120,7 @@ class Move(windows.Acceptance):
             self.save("mine")
             before = self.everything()
             self.install(NIAC, TEMP / second, f"{second} over it")
-            over.append(self.ran(self.logs / f"{Path(second).stem}-i.log"))
+            over.append(self.actions(self.logs / f"{Path(second).stem}-i.log"))
             after = self.everything()
             self.check(all(before[k] == after[k] for k in ("windows", "saved", "trusted", "path")) and len(after["records"]) == 1,
                        "the update keeps service, rule, tasks, trust and data", f"{before}\n        {after}")
