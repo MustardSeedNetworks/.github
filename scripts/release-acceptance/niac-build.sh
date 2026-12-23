@@ -56,4 +56,9 @@ VERSION=github.com/MustardSeedNetworks/niac-go/internal/version.Version
 go build -o "$TMP/history.exe" ./cmd/history
 go build -trimpath -ldflags "-X $VERSION=0.161.0" -o "$TMP/old/niac.exe" ./cmd/niac
 cd ../new
+if [ "${PART:-}" = gives_up ]; then
+  # Ten minutes would be a long test. No setting changes it, so this build does.
+  sed -i 's/^const undoPatience = 10 \* time.Minute$/const undoPatience = time.Minute/' cmd/niac/cmd_service_windows.go
+  grep -q '^const undoPatience = time.Minute$' cmd/niac/cmd_service_windows.go
+fi
 go build -trimpath -ldflags "-X $VERSION=0.162.0" -o "$TMP/new/niac.exe" ./cmd/niac
