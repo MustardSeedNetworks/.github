@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.37.0](https://github.com/MustardSeedNetworks/.github/compare/v1.36.1...v1.37.0) (2026-12-23)
+
+
+### Features
+
+* **ci:** check the delivery rules on every pull request ([#561](https://github.com/MustardSeedNetworks/.github/issues/561)) ([2635356](https://github.com/MustardSeedNetworks/.github/commit/2635356782e2e14d3d75ba5979b40121d9325b7d))
+* **ci:** let the merge queue skip named jobs an entry cannot affect ([#568](https://github.com/MustardSeedNetworks/.github/issues/568)) ([ae7502e](https://github.com/MustardSeedNetworks/.github/commit/ae7502ea7a159e5147b440a3be8bca20774808ad))
+* **ci:** mark the commits that passed the full suite ([#559](https://github.com/MustardSeedNetworks/.github/issues/559)) ([5a53bf5](https://github.com/MustardSeedNetworks/.github/commit/5a53bf5c1976d4326438269cb4805913b06b0001))
+* **ci:** require a second reader for release workflows ([#565](https://github.com/MustardSeedNetworks/.github/issues/565)) ([dcda24c](https://github.com/MustardSeedNetworks/.github/commit/dcda24c83e21ef4e9552cca6411f69438e5558ff))
+
+
+### Bug Fixes
+
+* **apt-install:** retry when the amd64 and arm64 mirrors are out of step ([#570](https://github.com/MustardSeedNetworks/.github/issues/570)) ([71eea60](https://github.com/MustardSeedNetworks/.github/commit/71eea60365cec33a8b3c4a682445d27139df2ab9)), closes [#569](https://github.com/MustardSeedNetworks/.github/issues/569)
+* **ci:** look for the release manifest where the fleet keeps it ([#572](https://github.com/MustardSeedNetworks/.github/issues/572)) ([5bc6e92](https://github.com/MustardSeedNetworks/.github/commit/5bc6e923a349b2d53620dc59cf7dfd7cf660b3c5))
+
 ## [1.36.1](https://github.com/MustardSeedNetworks/.github/compare/v1.36.0...v1.36.1) (2026-12-23)
 
 
