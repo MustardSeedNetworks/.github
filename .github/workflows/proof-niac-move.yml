@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [refused]
+        part: [forward]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: ${{ matrix.part == 'forward' && '871f7bb5c6ac39cc739c247830fe11b5f2a510fa' || 'b77ca3b4a0cf80cc16b8d54fd4bbe6fa22ba5e22' }}
+          ref: ${{ matrix.part == 'forward' && 'd5a249a3460a9749e202e6ba8b61be1f3ae3e33a' || 'b77ca3b4a0cf80cc16b8d54fd4bbe6fa22ba5e22' }}
           path: roots-new
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -167,27 +167,3 @@ jobs:
         run: |
           go test -count=1 ./internal/profilecopy ./internal/libraryroot
           go test -count=1 ./cmd/niac -run '^(TestPrepareServiceDirs.*|TestTheWindowsService.*|TestResolveCommandDataDir|TestResolveServiceDirs.*)$'
-  thread:
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          repository: MustardSeedNetworks/roots
-          ref: 566bf459bad261ffa970bf36e34e3d6159b9b3ec
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: With and without the lock
-        shell: bash
-        run: |
-          echo "=== with the lock"
-          go test -count=20 -run 'TestInstalledPackagesAreListedFromOneThread' ./pkg/update 2>&1 | tail -20
-          go test -count=1 -v -run 'TestInstalledPackagesAreListedFromOneThread' ./pkg/update 2>&1 | tail -20
-          sed -i '/runtime.LockOSThread()$/d; /defer runtime.UnlockOSThread()/d; /^\t"runtime"$/d' pkg/update/msi_windows.go
-          git diff
-          echo "=== without the lock"
-          go test -count=5 -v -run 'TestInstalledPackagesAreListedFromOneThread' ./pkg/update 2>&1 | tail -30
-          echo "=== end, 0 passed, "
