@@ -18,6 +18,7 @@ from common import download, last_two_releases
 
 # The installers a gate runs, with everything the products check them by.
 PATTERNS = ["*_amd64.deb*", "*_all.deb*", "*.x86_64.rpm*", "*.noarch.rpm*", "*-darwin-arm64.pkg*", "*-windows-amd64.msi*",
+            "*-windows-amd64.zip*",  # what an updater without .msi support installs
             "checksums.txt*", "*-slsa-provenance*"]
 
 

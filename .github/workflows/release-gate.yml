@@ -18,7 +18,7 @@ name: Release Gate
 # packages get the files from it, with a token that reads.
 #
 # Started by hand, it tests a published release. A pull request that changes it
-# tests Stem's latest, so a change is proven before a product takes it.
+# tests NIAC's latest, so a change is proven before a product takes it.
 
 on:
   workflow_call:
@@ -50,7 +50,7 @@ on:
 permissions: {}
 
 env:
-  PRODUCT: ${{ inputs.product || 'stem' }}
+  PRODUCT: ${{ inputs.product || 'niac' }}
 
 jobs:
   files:

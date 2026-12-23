@@ -222,8 +222,7 @@ foreach ($try in 1..60) {{
 
     def update_itself(self, product: Product, releases: Path) -> None:
         """The previous release installs the new one with its own updater."""
-        old, new = self.packages[product.name]
-        self.install(product, old, "previous release")
+        self.install(product, self.packages[product.name][0], "previous release")
         was = self.version(product)
         self.set_up(product)
         run = subprocess.run([str(PROGRAMS / product.binary), "update", "--source", str(releases)], capture_output=True, text=True,
@@ -231,7 +230,10 @@ foreach ($try in 1..60) {{
         self.check(run.returncode == 0 and self.wait_up(product) and self.version(product) not in ("", was),
                    f"{product.name}: {was} updates itself to {self.version(product)}", (run.stdout + run.stderr)[-1500:])
         self.sign_in(product, "after it updated itself")
-        self.uninstall(product, new, purge=True)
+        # An updater that replaces the files alone leaves the previous .msi registered.
+        code = self.ps(r"(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
+                       f"Where-Object DisplayName -EQ '{product.title}').PSChildName").stdout.strip()
+        self.uninstall(product, Path(code), purge=True)
 
     def clean_install(self, products: list[Product]) -> None:
         before = self.snapshot()
