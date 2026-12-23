@@ -56,6 +56,12 @@ if args.case == "task":
         if now not in ("", was):
             break
     run.check(now not in ("", was), f"{product.name}: the task updates {was} to {now}")
+    print(run.ps(f"Get-ChildItem -Recurse -Force '{DATA / product.data}' | Get-Acl | "
+                 "ForEach-Object { $_.Owner + '  ' + $_.Path }").stdout, flush=True)
+    if now == was:
+        # The same command as the task's, to see what it says.
+        again = command("update", "--scheduled")
+        print(again.returncode, (again.stdout + again.stderr)[-1500:], flush=True)
     print(run.ps(f"Get-ScheduledTaskInfo -TaskName '{product.title} Update' | Format-List; "
                  f"Get-ChildItem -Recurse '{DATA / product.data}' -Filter update-status.json | Get-Content").stdout, flush=True)
     print(run.service_errors(product), flush=True)

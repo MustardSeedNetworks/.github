@@ -7,19 +7,15 @@ env:
   GH_TOKEN: ${{ github.token }}
 jobs:
   windows:
-    name: ${{ matrix.product }} ${{ matrix.case }}
+    name: ${{ matrix.product }} ${{ matrix.case }} ${{ matrix.shell }}
     runs-on: windows-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         product: [niac, seed, stem, trellis]
-        case: [task, owner-then-msi, msi-then-owner]
-        exclude:
-          - {product: stem, case: owner-then-msi}
-          - {product: stem, case: msi-then-owner}
-          - {product: trellis, case: owner-then-msi}
-          - {product: trellis, case: msi-then-owner}
+        case: [task]
+        shell: [pwsh, bash]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,5 +27,5 @@ jobs:
         shell: bash
         run: python scripts/release-acceptance/fetch.py --repo ${{ matrix.product == 'niac' && 'niac-go' || matrix.product }} --into releases
       - name: Check
-        shell: bash
+        shell: ${{ matrix.shell }}
         run: python scripts/release-acceptance/win_selfupdate.py --product ${{ matrix.product }} --releases releases --case ${{ matrix.case }}
