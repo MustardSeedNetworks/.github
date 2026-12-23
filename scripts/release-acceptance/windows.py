@@ -224,7 +224,7 @@ foreach ($try in 1..60) {{
         """What Windows recorded about the service: the updater cannot say why it did not start."""
         return self.ps("Get-WinEvent -FilterHashtable @{LogName='Application','System'; Level=1,2,3; StartTime=(Get-Date).AddMinutes(-5)} "
                        f"-ErrorAction SilentlyContinue | Where-Object {{ $_.ProviderName -eq '{product.service}' -or $_.Message -match '{product.title}' }} | "
-                       "Sort-Object TimeCreated | ForEach-Object { \"$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName): $($_.Message)\" }").stdout[-3000:]
+                       "Sort-Object TimeCreated | ForEach-Object { \"$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName): $($_.Message) $($_.Properties.Value -join ' ')\" }").stdout[-3000:]
 
     def update_itself(self, product: Product, releases: Path) -> None:
         """The previous release installs the new one with its own updater."""
