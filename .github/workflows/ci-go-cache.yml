@@ -1,0 +1,149 @@
+# Fleet-shared Go build cache for the container jobs (support plan G-28).
+#
+# ci-backend.yml and ci-race.yml compile inside the fleet's CI image, whose
+# cache paths and toolchain differ from the runner's, so ci-cache-warm.yml's
+# caches never fit them and every run compiled from nothing. This compiles in
+# the same image on main and saves; those workflows restore with `go-cache`.
+#
+# - It saves only for a commit whose CI Complete passed (the merge queue tests
+#   the very commit that lands).
+# - It never restores, so a cache holds one build and does not grow. Restoring
+#   the last cache and saving on top took seed's others to 1.6 GB from 0.4 GB.
+# - The commands compile tests without running them, so no test result is saved.
+# - Older caches of the same kind are deleted after the save.
+#
+# Each repo calls it from a thin wrapper, daily and when go.sum changes:
+#
+#   on:
+#     push:
+#       branches: [main]
+#       paths: ['**/go.sum']
+#     schedule:
+#       - cron: '17 11 * * *'
+#     workflow_dispatch:
+#   concurrency:
+#     group: ${{ github.workflow }}
+#     cancel-in-progress: false
+#   permissions: {}
+#   jobs:
+#     go-cache:
+#       permissions:
+#         contents: read
+#         checks: read      # read main's CI Complete
+#         actions: write    # delete the caches this one replaces
+#       uses: MustardSeedNetworks/.github/.github/workflows/ci-go-cache.yml@<sha> # pin to a release (Renovate bumps it)
+#       with:
+#         race-command: go test -race -run '^$' -exec /bin/true ./...
+#         backend-command: go vet ./... && go test -run '^$' -exec /bin/true ./...
+name: CI Go Cache (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      go-version-file:
+        description: File setup-go reads the toolchain from.
+        type: string
+        required: false
+        default: go.mod
+      race-command:
+        description: Compiles what ci-race.yml's test-command compiles, with the same flags, without running a test.
+        type: string
+        required: true
+      backend-command:
+        description: Compiles what ci-backend.yml's Linux job compiles, with the same flags, without running a test.
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  tested:
+    name: Main passed CI
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      checks: read
+    steps:
+      - name: Require CI Complete on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=CI%20Complete&filter=all" \
+            --jq '[.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success")] | length')
+          if [ "$passed" -eq 0 ]; then
+            echo "::error::CI Complete has not passed on $GITHUB_SHA, so its build is not saved for other runs."
+            exit 1
+          fi
+
+  save:
+    name: Save (${{ matrix.kind }})
+    needs: tested
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: ghcr.io/mustardseednetworks/ci-linux:131ffb79d149a2bceedc6e1412566f9f28dc4ed6@sha256:0d0174fb631025e684e10f90a67b64b4670dd9e7580a5971d62c808f7257779e
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [race, backend]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+          cache: false
+
+      # Kept the same in ci-backend.yml, ci-race.yml and ci-go-cache.yml
+      # (scripts/test-ci-workflows.py compares them). `env` holds the Go version
+      # and every package in the image, so a build never crosses toolchains.
+      - name: Key the Go build cache
+        id: go-cache-key
+        run: |
+          env=$({ go version; go env GOARCH CGO_ENABLED; dpkg-query -W; } | sha256sum | cut -c1-16)
+          {
+            echo "env=$env"
+            echo "build=$(go env GOCACHE)"
+            echo "mod=$(go env GOMODCACHE)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Compile
+        env:
+          COMMAND: ${{ matrix.kind == 'race' && inputs.race-command || inputs.backend-command }}
+        run: sh -euc "$COMMAND"
+
+      - name: Save the Go build cache
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-cache-key.outputs.build }}
+            ${{ steps.go-cache-key.outputs.mod }}
+          key: ci-linux-go-${{ matrix.kind }}-${{ steps.go-cache-key.outputs.env }}-${{ hashFiles('**/go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+  prune:
+    name: Delete replaced caches
+    needs: save
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the newest cache of each kind
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for kind in race backend; do
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?key=ci-linux-go-$kind-&ref=$GITHUB_REF&sort=created_at&direction=desc&per_page=100" \
+              --jq '.actions_caches[].id' | tail -n +2 |
+              while read -r id; do
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"
+              done
+          done

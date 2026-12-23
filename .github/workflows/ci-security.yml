@@ -71,6 +71,9 @@ jobs:
       - name: Run Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          # Its cache saves the 104MB database on every ref, where no other run can
+          # read it, and main's copy is always too old to use: 2GB in seed (G-28).
+          cache: 'false'
           scan-type: fs
           scan-ref: .
           format: sarif
