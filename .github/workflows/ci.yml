@@ -584,6 +584,26 @@ jobs:
           go build -trimpath -ldflags "-H=windowsgui" -o ..\dist\trellis-scanhelper.exe ./cmd/trellis-scanhelper
           if ($LASTEXITCODE -ne 0) { throw "go build trellis-scanhelper failed ($LASTEXITCODE)" }
 
+      - name: Refuse to purge folders that are not the product's own
+        shell: pwsh
+        env:
+          BINARY_NAME: trellisd.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $action = Get-Content -Raw .github/actions/windows-msi/action.yml
+          $check = [regex]::Match($action, '(?s)\$profileDirs = @\(.*?\n        foreach .*?\n        \}').Value
+          if (-not $check) { throw 'the check is not in the action any more' }
+          function Test-Dirs([string]$dirs) {
+            $env:PROFILE_DIRS = $dirs
+            try { & ([scriptblock]::Create($check)) } catch { return $_.Exception.Message }
+          }
+          foreach ($own in '', '.trellisd', "AppData\Roaming\trellisd`nAppData\Local\trellisd") {
+            if ($problem = Test-Dirs $own) { throw "refused '$own': $problem" }
+          }
+          foreach ($other in 'AppData', '..', 'AppData\\trellisd', '.trellis d', '.niac', '.trellisd\..', ".trellisd`nAppData") {
+            if (-not (Test-Dirs $other)) { throw "accepted '$other'" }
+          }
+
       - name: Build the MSI
         uses: ./.github/actions/windows-msi
         with:
@@ -603,6 +623,9 @@ jobs:
           update-task-args: --version
           boot-task-name: Trellis Update after start
           boot-task-args: --version
+          purge-profile-dirs: |
+            .trellisd
+            AppData\Roaming\trellisd
           extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
           run-key-name: TrellisScanHelper
           run-key-target: trellis-scanhelper.exe
@@ -630,6 +653,9 @@ jobs:
           update-task-args: --version
           boot-task-name: Trellis Update after start
           boot-task-args: --version
+          purge-profile-dirs: |
+            .trellisd
+            AppData\Roaming\trellisd
           extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
           run-key-name: TrellisScanHelper
           run-key-target: trellis-scanhelper.exe
@@ -651,6 +677,9 @@ jobs:
           port: '8446'
           update-task-name: Trellis Update
           boot-task-name: Trellis Update after start
+          purge-profile-dirs: |
+            .trellisd
+            AppData\Roaming\trellisd
           extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
           run-key-name: TrellisScanHelper
           run-key-target: trellis-scanhelper.exe
