@@ -1015,14 +1015,27 @@ class Move(windows.Acceptance):
         return {**self.state(), "pid": self.pid(NIAC), "trusted": self.ps(self.TRUSTED).stdout.strip(), "planted": [p.exists() for p in self.PLANTED],
                 "path": "NiAC" in self.ps("[Environment]::GetEnvironmentVariable('Path', 'Machine')").stdout}
 
+    def registered(self) -> bool:
+        import winreg
+        root = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, root) as keys:
+            for n in range(winreg.QueryInfoKey(keys)[0]):
+                try:
+                    with winreg.OpenKey(keys, winreg.EnumKey(keys, n)) as key:
+                        if winreg.QueryValueEx(key, "DisplayName")[0] == "NiAC":
+                            return True
+                except OSError:
+                    continue
+        return False
+
     def two_entries(self, first: str, second: str) -> None:
-        """The installer of the second is cut off after it took the first's program, then run again by hand."""
+        """The installer of the second is cut off once the first is off the record, then run again by hand."""
         self.install(NIAC, TEMP / first, first)
         self.set_up(NIAC)
         cut = subprocess.Popen(["msiexec.exe", "/i", str(TEMP / second), "/qn"])
         until = time.monotonic() + 200
-        while not self.gone() and cut.poll() is None and time.monotonic() < until:
-            time.sleep(0.002)
+        while self.registered() and cut.poll() is None and time.monotonic() < until:
+            time.sleep(0.01)
         subprocess.run(["taskkill.exe", "/F", "/IM", "msiexec.exe"], capture_output=True, check=False)
         time.sleep(20)
         self.check(self.gone(), "it was cut off without a program", str(self.records()))
