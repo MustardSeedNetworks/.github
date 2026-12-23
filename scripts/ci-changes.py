@@ -14,10 +14,11 @@ Filter text is the subset of dorny/paths-filter YAML the fleet writes:
 
 `**` crosses directories, `*` does not, a leading `!` excludes. A filter is
 true when any changed path matches one of its positive globs and none of its
-exclusions. On `merge_group` every declared filter is true: the queue has no
-PR base to diff, and it exists to test the merged result.
+exclusions. On `merge_group` and `schedule`, or with FULL=true, every declared
+filter is true: the queue tests the merged result, and the nightly run is the
+full suite. `full` in the output says so, and the full-suite action marks the commit.
 
-Reads FILTERS and EVENT_NAME from the environment (never from argv — a filter
+Reads FILTERS, EVENT_NAME and FULL from the environment (never from argv — a filter
 blob is data). Changed paths come from stdin, one per line. Prints a JSON
 object of filter name to "true"/"false". When GITHUB_OUTPUT is set, also
 writes `filters` and the fleet's known output names.
@@ -126,8 +127,12 @@ def file_matches(path: str, patterns: list[str]) -> bool:
     return True
 
 
-def classify(filters: dict[str, list[str]], files: list[str], event: str) -> dict[str, str]:
-    if event == "merge_group":
+def is_full(event: str, requested: str) -> bool:
+    return event in ("merge_group", "schedule") or requested == "true"
+
+
+def classify(filters: dict[str, list[str]], files: list[str], full: bool) -> dict[str, str]:
+    if full:
         return {name: "true" for name in filters}
     return {
         name: "true" if any(file_matches(path, patterns) for path in files) else "false"
@@ -135,23 +140,24 @@ def classify(filters: dict[str, list[str]], files: list[str], event: str) -> dic
     }
 
 
-def write_github_output(result: dict[str, str]) -> None:
+def write_github_output(result: dict[str, str], full: bool) -> None:
     path = os.environ.get("GITHUB_OUTPUT")
     if not path:
         return
     with open(path, "a", encoding="utf-8") as fh:
         blob = json.dumps(result, sort_keys=True)
         fh.write(f"filters<<EOF\n{blob}\nEOF\n")
+        fh.write(f"full={str(full).lower()}\n")
         for name in KNOWN_OUTPUTS:
             fh.write(f"{name}={result.get(name, '')}\n")
 
 
 def main() -> int:
     filters = parse_filters(os.environ.get("FILTERS", ""))
-    event = os.environ.get("EVENT_NAME", "")
+    full = is_full(os.environ.get("EVENT_NAME", ""), os.environ.get("FULL", ""))
     files = [line.strip() for line in sys.stdin.read().splitlines() if line.strip()]
-    result = classify(filters, files, event)
-    write_github_output(result)
+    result = classify(filters, files, full)
+    write_github_output(result, full)
     json.dump(result, sys.stdout, sort_keys=True)
     sys.stdout.write("\n")
     return 0
