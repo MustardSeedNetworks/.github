@@ -389,10 +389,10 @@ class ReusableWorkflows(unittest.TestCase):
         code, calls, _ = self.run_script(action, {**env, "RESULT": "success"}, {})
         self.assertEqual((code, len(calls)), (0, 3), calls)
 
-    def run_nightly_start(self, now: str, *looks: list[tuple[str, str | None]], title: str = "Nightly full suite"):
+    def run_nightly_start(self, now: str, *looks: list[tuple[str, str | None]], title: str = "Nightly full suite", created: str = "08:30:00"):
         """`looks` is what each look for tonight's run finds, as (status, conclusion)."""
         runs = [{"workflow_runs": [
-            {"display_title": title, "status": s, "conclusion": c, "html_url": "https://run"} for s, c in look]} for look in looks]
+            {"display_title": title, "status": s, "conclusion": c, "html_url": "https://run", "created_at": f"2026-12-23T{created}Z"} for s, c in look]} for look in looks]
         # Fixes the clock, and answers `-d @N` as GNU date does.
         clock = (
             f"#!{sys.executable}\nimport sys, datetime as d\nn = d.datetime.fromisoformat('{now}+00:00')\na = sys.argv\n"
@@ -428,14 +428,22 @@ class ReusableWorkflows(unittest.TestCase):
         # Another bot's dispatch of ci.yml on main is not the nightly run.
         self.assertTrue(self.run_nightly_start("2026-12-23T09:00:00", [("in_progress", None)], title="CI")[2])
 
-    def test_a_night_without_a_result_is_missing_from_14_00(self) -> None:
-        for now, look, missing in (
-            ("2026-12-23T13:59:59", [("in_progress", None)], False), ("2026-12-23T14:00:00", [("in_progress", None)], True),
-            ("2026-12-23T14:00:00", [("completed", "success")], False), ("2026-12-23T14:00:00", [("completed", "failure")], False),
-            ("2026-12-23T14:00:00", [("completed", "cancelled")], True), ("2026-12-24T07:00:00", [("completed", "timed_out")], True),
+    def test_a_night_is_missing_without_a_run_or_with_one_that_never_ends(self) -> None:
+        running, queued = [("in_progress", None)], [("queued", None)]
+        for name, now, look, created, missing in (
+            ("no run yet, before 14:00", "23T13:59:59", [], "", False),
+            ("no run by 14:00", "23T14:00:00", [], "", True),
+            ("only a cancelled run", "23T14:00:00", [("completed", "cancelled")], "08:30:00", True),
+            ("only a timed-out run, next morning", "24T07:00:00", [("completed", "timed_out")], "08:30:00", True),
+            ("passed", "23T20:00:00", [("completed", "success")], "08:30:00", False),
+            ("failed", "23T20:00:00", [("completed", "failure")], "08:30:00", False),
+            ("started late and healthy", "23T14:10:00", running, "13:50:00", False),
+            ("running just under six hours", "23T19:49:59", running, "13:50:00", False),
+            ("running for six hours", "23T19:50:00", running, "13:50:00", True),
+            ("queued for six hours", "23T19:50:00", queued, "13:50:00", True),
         ):
-            with self.subTest(now=now, look=look):
-                self.assertEqual(self.run_nightly_start(now, look, [("queued", None)])[3], missing)
+            with self.subTest(name):
+                self.assertEqual(self.run_nightly_start(f"2026-12-{now}", look, queued, created=created)[3], missing)
 
     TESTED, FAILED, NEWER = "a" * 40, "b" * 40, "c" * 40
 

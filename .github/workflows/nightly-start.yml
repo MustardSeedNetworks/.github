@@ -11,9 +11,10 @@
 # or failed. One that was cancelled, skipped, timed out or never started does
 # not count, so the next merge starts another.
 #
-# `missing` says that no run had passed or failed by 14:00 UTC. The wrapper then
-# opens the same issue a failed run opens. It is known at the first merge or
-# scheduled start after 14:00: nothing in GitHub runs at a set time.
+# `missing` says that the night has no such run by 14:00 UTC, or that it is still
+# going six hours after it was created. The wrapper then opens the same issue a
+# failed run opens. It is known at the first merge or scheduled start after
+# that: nothing in GitHub runs at a set time.
 #
 # Each repo calls it from a thin wrapper:
 #
@@ -52,7 +53,7 @@ on:
   workflow_call:
     outputs:
       missing:
-        description: '"true" when it is past 14:00 UTC and no nightly run has passed or failed since 08:00 UTC.'
+        description: '"true" when the night has no run by 14:00 UTC, or its run is still going after six hours.'
         value: ${{ jobs.start.outputs.missing }}
 
 permissions: {}
@@ -78,16 +79,19 @@ jobs:
           now=$(date -u +%s)
           began=$(((now - 28800) / 86400 * 86400 + 28800))
           since=$(date -u -d "@$began" +%Y-%m-%dT%H:%M:%SZ)
-          # State and address of each of tonight's runs that counts.
+          # State, creation time and address of tonight's runs that count, newest first.
           tonight() {
             gh api -X GET "repos/$GH_REPO/actions/workflows/ci.yml/runs" -f event=workflow_dispatch -f branch=main \
               -f 'actor=github-actions[bot]' -f "created=>=$since" -f per_page=100 --jq '.workflow_runs[]
                 | select(.display_title == "Nightly full suite")
-                | "\(if .status == "completed" then .conclusion else "running" end) \(.html_url)"' \
+                | "\(if .status == "completed" then .conclusion else "running" end) \(.created_at) \(.html_url)"' \
               | { grep -E '^(running|success|failure) ' || true; }
           }
           runs=$(tonight)
-          if [ "$now" -ge $((began + 21600)) ] && ! grep -qE '^(success|failure) ' <<< "$runs"; then
+          read -r state created _ <<< "$runs"
+          six_hours_ago=$(date -u -d "@$((now - 21600))" +%Y-%m-%dT%H:%M:%SZ)
+          if { [ -z "$state" ] && [ "$now" -ge $((began + 21600)) ]; } ||
+            { [ "$state" = running ] && [[ ! "$created" > "$six_hours_ago" ]]; }; then
             echo "missing=true" >> "$GITHUB_OUTPUT"
           fi
           if [ -n "$runs" ]; then

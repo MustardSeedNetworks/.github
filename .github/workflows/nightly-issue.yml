@@ -3,7 +3,8 @@
 #
 # A run that did not pass opens it, or adds its commit to the open one. A pass
 # closes it only when every commit that failed is the tested one or an ancestor
-# of it: an older run must not undo a newer failure.
+# of it: an older run must not undo a newer failure. If that comparison fails,
+# for example with a 404, this job is red and the issue has to be closed by hand.
 #
 # Only the nightly run itself is believed: ci.yml dispatched on main by
 # github-actions[bot] with `nightly`. A person can set that input too, and
@@ -29,7 +30,7 @@ on:
   workflow_call:
     inputs:
       result:
-        description: CI Complete's result, or `missing` when no nightly run passed or failed by 14:00 UTC.
+        description: CI Complete's result, or `missing` when the night has no run, or one that never ends.
         type: string
         required: true
       full:
@@ -88,7 +89,7 @@ jobs:
           if [ "$RESULT" = missing ]; then
             [ -z "$open" ] || exit 0
             gh issue create --title "$TITLE" \
-              --body "No full run last night: none had passed or failed by 14:00 UTC. Seen by $URL. No release until one passes (msn-plans DELIVERY.md)."
+              --body "No full run last night: none started by 14:00 UTC, or it is still going after six hours. Seen by $URL. No release until one passes (msn-plans DELIVERY.md)."
           elif [ "$RESULT $FULL" != "success true" ]; then
             commit=$(printf 'Result: %s, %s\n\nFailed commit: %s' "$RESULT" "$URL" "$SHA")
             if [ -n "$open" ]; then
