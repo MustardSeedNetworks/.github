@@ -12,7 +12,7 @@
     DataDirName, ServiceName, ServiceDisplayName, ServiceDescription, Port,
     Npcap (yes|no), NpcapScript (path, used when Npcap=yes), NpcapVersion,
     UpdateTaskName (empty: none), UpdateTaskArgs, BootTaskName (empty: none),
-    BootTaskArgs.
+    BootTaskArgs, ProfileDirs (quoted and comma-separated; empty: none).
 
   The action's optional helper binaries, sign-in Run value and runtime
   directories come from extras.ps1, which writes the Extras component group
@@ -193,6 +193,16 @@
     <CustomAction Id="PurgeUpdater" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
+<?if $(var.ProfileDirs) != "" ?>
+    <!-- An earlier release's service may have kept data in the system account's
+         profile, where only administrators write. Delete removes a link in there
+         without following it. -->
+    <SetProperty Id="PurgeProfile" Sequence="execute" Before="PurgeProfile"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;foreach ($name in @($(var.ProfileDirs))) { $dir = '[System64Folder]config\systemprofile\' + $name; if (-not (Test-Path -LiteralPath $dir)) { continue }; try { (Get-Item -LiteralPath $dir -Force).Delete($true); Write-Output ('Removed ' + $dir) } catch { Write-Output ('Not removed: ' + $dir + ': ' + $_) } }&quot;" />
+    <CustomAction Id="PurgeProfile" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
+<?endif?>
+
     <!-- StopServices ends the service; a copy started another way (the
          Start-menu shortcut, a console) still holds the executable and the data
          directory open, so replacing or purging them would wait for a restart.
@@ -270,6 +280,10 @@
       <Custom Action="StopProduct" After="StopServices" />
       <Custom Action="PurgeUpdater" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND PURGE = &quot;1&quot; AND PURGEDIR" />
+<?if $(var.ProfileDirs) != "" ?>
+      <Custom Action="PurgeProfile" Before="RemoveFiles"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND PURGE = &quot;1&quot;" />
+<?endif?>
       <!-- After every Stop action, the helpers' included. -->
       <Custom Action="WaitForFiles" Before="DeleteServices" />
       <Custom Action="SetupReset" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot;" />

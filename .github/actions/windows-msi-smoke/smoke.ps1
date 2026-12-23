@@ -15,6 +15,7 @@ function Get-Lines([string]$value) {
     @($value -split "`r?`n" | ForEach-Object Trim | Where-Object { $_ })
 }
 $helpers = @(Get-Lines $env:EXTRA_BINARIES | ForEach-Object { $_.Substring($_.IndexOf('=') + 1).Trim() })
+$profileDirs = @(Get-Lines $env:PROFILE_DIRS | ForEach-Object { Join-Path $env:SystemRoot "System32\config\systemprofile\$_" })
 $runtimeDirs = [ordered]@{}
 foreach ($line in Get-Lines $env:EXTRA_DIRS) {
     $at = $line.IndexOf('=')
@@ -442,11 +443,15 @@ Start-Copies
 New-ReplacedBinaries
 $updaterCopy = Join-Path $programData ".$updaterName-rollback"
 New-UpdaterFolder $updaterCopy
+foreach ($dir in $profileDirs) { New-Item -ItemType File -Path (Join-Path $dir 'old\file.txt') -Force | Out-Null }
 Invoke-Msi @('/x', "`"$msi`"") (Join-Path $logs 'uninstall.log')
 Compare-HostState $before (Get-HostState) 'After uninstall'
 Assert-Removed 'After uninstall'
 if (-not (Test-Path -LiteralPath $dataDir)) { throw "uninstall removed $dataDir without PURGE=1" }
 if (-not (Test-Path -LiteralPath $updaterCopy)) { throw "uninstall removed $updaterCopy without PURGE=1" }
+foreach ($dir in $profileDirs) {
+    if (-not (Test-Path -LiteralPath (Join-Path $dir 'old\file.txt'))) { throw "uninstall removed $dir without PURGE=1" }
+}
 Write-Host "Data kept in $dataDir."
 
 Set-StaleRuntimeDirs
@@ -490,10 +495,13 @@ New-UpdaterFolder $shared
 $acl = Get-Acl -LiteralPath $shared
 $acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)')
 Set-Acl -LiteralPath $shared -AclObject $acl
+foreach ($dir in $profileDirs) { New-Item -ItemType Junction -Path (Join-Path $dir 'link') -Target $notOurs | Out-Null }
 Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log')
 Compare-HostState $before (Get-HostState) 'After a purge'
 Assert-Removed 'After a purge'
-if (Test-Path -LiteralPath $dataDir) { throw "PURGE=1 left $dataDir behind" }
+foreach ($dir in @($dataDir) + $profileDirs) {
+    if (Test-Path -LiteralPath $dir) { throw "PURGE=1 left $dir behind" }
+}
 if (Test-Path -LiteralPath $serviceKey) { throw "the uninstall left $serviceKey behind" }
 $left = @(Get-ChildItem -LiteralPath $programData -Force -Filter ".$updaterName-*" | ForEach-Object Name)
 if (($left -join ' ') -ne ".$updaterName-notes .$updaterName-update-link .$updaterName-update-shared") { throw "PURGE=1 left the updater's copies of the data, or took too much: '$($left -join ' ')'" }

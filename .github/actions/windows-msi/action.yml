@@ -82,6 +82,13 @@ inputs:
     description: 'Arguments the boot task passes the binary, e.g. "update --settle". Required with boot-task-name.'
     required: false
     default: ''
+  purge-profile-dirs:
+    description: >-
+      Folders in the system account's profile that an earlier release's service
+      kept data in, one per line, e.g. `.niac` or `AppData\Roaming\niac`. An
+      uninstall with PURGE=1 deletes them. Empty: none.
+    required: false
+    default: ''
   extra-binaries:
     description: >-
       Helper executables installed beside the binary, one `path=name` per line,
@@ -188,6 +195,7 @@ runs:
         UPDATE_ARGS: ${{ inputs.update-task-args }}
         BOOT_TASK: ${{ inputs.boot-task-name }}
         BOOT_ARGS: ${{ inputs.boot-task-args }}
+        PROFILE_DIRS: ${{ inputs.purge-profile-dirs }}
         EXTRA_BINARIES: ${{ inputs.extra-binaries }}
         RUN_KEY_NAME: ${{ inputs.run-key-name }}
         RUN_KEY_TARGET: ${{ inputs.run-key-target }}
@@ -212,6 +220,13 @@ runs:
         foreach ($name in 'BINARY_NAME', 'INSTALL_DIR', 'DATA_DIR', 'SERVICE') {
           $value = [Environment]::GetEnvironmentVariable($name)
           if ($value -notmatch '^[A-Za-z0-9][A-Za-z0-9 ._-]*$') { throw "$name '$value' is not a plain name" }
+        }
+        $profileDirs = @($env:PROFILE_DIRS -split "`r?`n" | ForEach-Object Trim | Where-Object { $_ })
+        foreach ($dir in $profileDirs) {
+          # Each part starts or goes on with a letter or digit: never `..`.
+          if ($dir -notmatch '^\.?[A-Za-z0-9][A-Za-z0-9_-]*(\\\.?[A-Za-z0-9][A-Za-z0-9_-]*)*$') {
+            throw "purge-profile-dirs '$dir' is not a folder below the profile"
+          }
         }
         if (-not (Test-Path -LiteralPath $env:BINARY -PathType Leaf)) { throw "binary '$env:BINARY' not found" }
 
@@ -243,6 +258,7 @@ runs:
           '-d', "UpdateTaskArgs=$env:UPDATE_ARGS",
           '-d', "BootTaskName=$env:BOOT_TASK",
           '-d', "BootTaskArgs=$env:BOOT_ARGS",
+          '-d', "ProfileDirs=$(($profileDirs | ForEach-Object { "'$_'" }) -join ',')",
           '-o', $env:OUTPUT
         )
         & wix @arguments
