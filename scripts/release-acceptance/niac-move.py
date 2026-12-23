@@ -985,9 +985,9 @@ class Move(windows.Acceptance):
         until = time.monotonic() + 200
         while not self.gone() and cut.poll() is None and time.monotonic() < until:
             time.sleep(0.002)
-        time.sleep(1)
-        self.ps("Stop-Process -Name msiexec -Force")
+        subprocess.run(["taskkill.exe", "/F", "/IM", "msiexec.exe"], capture_output=True, check=False)
         time.sleep(20)
+        self.check(self.gone(), "it was cut off without a program", str(self.records()))
         self.install(NIAC, TEMP / "new.msi", "0.162.0 by hand")
         print("      on record:", self.records(), flush=True)
         self.install(NIAC, TEMP / "next.msi", "0.163.0 over them")
@@ -1122,7 +1122,7 @@ if __name__ == "__main__":
         release.mkdir(parents=True)
         shutil.copy(TEMP / built, release / package)
         for name in (f"{package}.cosign.bundle", "checksums.txt", "checksums.txt.cosign.bundle",
-                     "niac-provenance.intoto.jsonl" if sys.argv[1] == "forward" else "niac-slsa-provenance.intoto.jsonl"):
+                     "niac-provenance.intoto.jsonl" if sys.argv[1] in ("forward", "repaired") else "niac-slsa-provenance.intoto.jsonl"):
             (release / name).touch()
     packages = (TEMP / "niac-0.161.0-windows-amd64.msi", TEMP / "niac-0.162.0-windows-amd64.msi")
     move = Move({"niac": packages}, prepare_browser(TEMP / "browser"))
