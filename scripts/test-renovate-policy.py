@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 WEEKLY = ["* 0-5 * * 1"]
-OFF_HOURS = ["* 0-7 * * 1-5", "* 18-23 * * 1-5", "* * * * 0,6"]
+NIGHTLY = ["* 1-4 * * *"]
 
 
 class RenovatePolicy(unittest.TestCase):
@@ -45,6 +45,10 @@ class RenovatePolicy(unittest.TestCase):
         self.assertEqual(self.config["lockFileMaintenance"]["schedule"], WEEKLY)
         self.assertNotIn("at any time", self.config["schedule"])
         self.assertNotIn("at any time", self.config["lockFileMaintenance"]["schedule"])
+
+    def test_open_branches_change_only_in_their_window(self) -> None:
+        self.assertIs(self.config["updateNotScheduled"], False)
+        self.assertFalse([r for r in self.config["packageRules"] if "updateNotScheduled" in r])
 
     def test_vulnerability_updates_are_not_on_the_weekly_schedule(self) -> None:
         self.assertEqual(self.config["vulnerabilityAlerts"]["schedule"], ["at any time"])
@@ -77,8 +81,9 @@ class RenovatePolicy(unittest.TestCase):
         self.assertEqual(rule["groupName"], "shared workflows")
         self.assertEqual(rule["matchManagers"], ["github-actions"])
         self.assertIn("MustardSeedNetworks/.github/**", rule["matchPackageNames"])
-        # Fleet policy should not wait a week: the pins keep off-hours.
-        self.assertEqual(rule["schedule"], OFF_HOURS)
+        # Fleet policy should not wait a week, nor re-run CI on every release.
+        self.assertEqual(rule["schedule"], NIGHTLY)
+        self.assertEqual(rule["prConcurrentLimit"], 0)
         # Later than the general "github actions" group, so this name wins.
         names = [r.get("groupName") for r in self.config["packageRules"]]
         self.assertLess(names.index("github actions"), names.index("shared workflows"))
