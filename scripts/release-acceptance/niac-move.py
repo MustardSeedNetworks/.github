@@ -999,6 +999,172 @@ class Move(windows.Acceptance):
         self.check(len(self.records()) == 1, "one version is on record", str(self.records()))
         self.cleared()
 
+    TRUSTED = "(Get-ChildItem Cert:\\LocalMachine\\Root | Where-Object Subject -Match 'NiAC|NIAC|Mustard').Count"
+    PLANTED = (windows.DATA / ".niac-rollback/planted.txt", PROFILE / ".niac/planted.txt")
+
+    def plant_purged(self) -> None:
+        """What only a purge removes, made the way the updater and an earlier release make it."""
+        for path in self.PLANTED:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("planted")
+        self.ps("$a = New-Object Security.AccessControl.DirectorySecurity; "
+                "$a.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)'); "
+                f"Set-Acl -LiteralPath '{self.PLANTED[0].parent}' -AclObject $a")
+
+    def everything(self) -> dict[str, object]:
+        return {**self.state(), "pid": self.pid(NIAC), "trusted": self.ps(self.TRUSTED).stdout.strip(), "planted": [p.exists() for p in self.PLANTED],
+                "path": "NiAC" in self.ps("[Environment]::GetEnvironmentVariable('Path', 'Machine')").stdout}
+
+    def two_entries(self, first: str, second: str) -> None:
+        """The installer of the second is cut off after it took the first's program, then run again by hand."""
+        self.install(NIAC, TEMP / first, first)
+        self.set_up(NIAC)
+        cut = subprocess.Popen(["msiexec.exe", "/i", str(TEMP / second), "/qn"])
+        until = time.monotonic() + 200
+        while not self.gone() and cut.poll() is None and time.monotonic() < until:
+            time.sleep(0.002)
+        subprocess.run(["taskkill.exe", "/F", "/IM", "msiexec.exe"], capture_output=True, check=False)
+        time.sleep(20)
+        self.check(self.gone(), "it was cut off without a program", str(self.records()))
+        self.install(NIAC, TEMP / second, f"{second} by hand")
+        self.check(len(self.records()) == 2, "two versions are on record", str(self.records()))
+        self.save("mine")
+        self.plant_purged()
+
+    def drop(self, version: str, *properties: str) -> list[str]:
+        """Removes one entry, as Settings does; returns the actions that ran."""
+        code = next(r.split()[0] for r in self.records() if r.endswith(" " + version))
+        begun = time.monotonic()
+        ok, detail = self.msi("/x", Path(code), *properties)
+        self.check(ok, f"the entry of {version} can be removed" + (" with " + " ".join(properties) if properties else ""), detail)
+        print(f"      it took {time.monotonic() - begun:.0f} s", flush=True)
+        return self.ran(self.logs / f"{code}-x.log")
+
+    def ran(self, log: Path) -> list[str]:
+        text = log.read_text(encoding="utf-16", errors="replace")
+        for line in text.splitlines():
+            if re.search(r"Component: Binary;|another client|another product", line):
+                print("       ", line[:260], flush=True)
+        ran = re.findall(r"Executing op: CustomActionSchedule\(Action=(\w+)", text)
+        print("      ran:", *ran, flush=True)
+        return ran
+
+    def same(self, before: dict[str, object], what: str) -> None:
+        after = self.everything()
+        differs = {k: (before[k], after[k]) for k in before if k != "records" and before[k] != after[k]}
+        self.check(not differs and len(after["records"]) == 1, what, f"{differs} {after['records']}")
+
+    def all_gone(self, purged: bool) -> None:
+        now = self.everything()
+        windows_left = [line for line in now["windows"][:4] if line.strip() not in ("", "0")]
+        self.check(now["program"] == "none" and not now["answers"] and not now["records"] and not windows_left and now["trusted"] == "0" and not now["path"],
+                   "program, service, rule, tasks, trust and PATH are gone", str(now))
+        self.check(NEW.exists() != purged and now["planted"] == [not purged] * 2, "the data is gone too" if purged else "the data is kept", str(now))
+        shutil.rmtree(NEW, ignore_errors=True)
+        for path in self.PLANTED:
+            shutil.rmtree(path.parent, ignore_errors=True)
+
+    STEPS = ("CheckUpdate", "StopProduct", "PurgeUpdater", "PurgeProfile", "UntrustCert", "RemoveUpdateTask", "RemoveBootTask")
+
+    def entries(self) -> None:
+        for properties in ((), ("PURGE=1",)):
+            self.say("two versions on record, both with the fix; the older one goes first " + " ".join(properties))
+            self.two_entries("new.msi", "next.msi")
+            before = self.everything()
+            print("      before:", before, flush=True)
+            ran = self.drop("0.162.0", *properties)
+            self.check(not set(ran) & set(self.STEPS), "none of the steps ran", str(ran))
+            self.same(before, "everything is as it was, the service's process too")
+            if not properties:
+                self.two_entries_run()
+            self.drop("0.163.0", *properties)
+            self.all_gone(bool(properties))
+
+        self.say("two versions on record, both with the fix; the newer one goes first")
+        self.two_entries("new.msi", "next.msi")
+        before = self.everything()
+        self.drop("0.163.0")
+        self.same(before, "everything is as it was, the service's process too")
+        self.drop("0.162.0", "PURGE=1")
+        self.all_gone(True)
+
+        self.say("the ordinary ways, with a package from before the fix and one with it")
+        ran: dict[str, list[list[str]]] = {}
+        for package, version in (("old.msi", "0.161.0"), ("new.msi", "0.162.0")):
+            ran[version] = []
+            for properties in ((), ("PURGE=1",)):
+                self.install(NIAC, TEMP / package, version)
+                ran[version].append(self.ran(self.logs / f"{Path(package).stem}-i.log"))
+                self.set_up(NIAC)
+                self.plant_purged()
+                ran[version].append(self.drop(version, *properties))
+                self.all_gone(bool(properties))
+        self.check(ran["0.161.0"] == ran["0.162.0"], "the same actions ran, in the same order", str(ran))
+        over = []
+        for first, second in (("old.msi", "new.msi"), ("new.msi", "next.msi")):
+            self.install(NIAC, TEMP / first, first)
+            self.set_up(NIAC)
+            self.save("mine")
+            before = self.everything()
+            self.install(NIAC, TEMP / second, f"{second} over it")
+            over.append(self.ran(self.logs / f"{Path(second).stem}-i.log"))
+            after = self.everything()
+            self.check(all(before[k] == after[k] for k in ("windows", "saved", "trusted", "path")) and len(after["records"]) == 1,
+                       "the update keeps service, rule, tasks, trust and data", f"{before}\n        {after}")
+            self.cleared()
+        self.check(over[0] == over[1], "both updates ran the same actions", str(over))
+
+    def two_entries_run(self) -> None:
+        said = self.task("NiAC Update")
+        self.check(said == "Ready 0" and self.version(NIAC) == "0.163.0", "the nightly run still works", said)
+
+    def entries_old(self) -> None:
+        self.say("the older entry is from before the fix")
+        self.two_entries("old.msi", "new.msi")
+        before = self.everything()
+        print("      before:", before, flush=True)
+        self.drop("0.161.0")
+        after = self.everything()
+        print("      after:", after, flush=True)
+        self.check(after["answers"] == "0.162.0" and after["saved"] == "mine", "0.162.0 answers, with its data", str(after))
+
+        self.say("without its tasks: Install in Settings")
+        looked = subprocess.run([str(windows.PROGRAMS / NIAC.binary), "update", "--mode", "check", "--source", str(TEMP / "releases")],
+                                capture_output=True, text=True, check=False)
+        print("     ", (looked.stdout + looked.stderr)[-400:], flush=True)
+        shots = TEMP / "proof-logs"
+        shots.mkdir(exist_ok=True)
+        pressed = self.browser(NIAC, "update", screenshot=str(shots / "settings.png"))
+        print("      pressed:", json.dumps(pressed), flush=True)
+        time.sleep(60)
+        print("      a minute later:", self.version(NIAC), (NEW / "update-request.json").exists(), self.status(), flush=True)
+        for log in (NEW / "logs").glob("*"):
+            print(*[line[:400] for line in log.read_text(encoding="utf-8", errors="replace").splitlines() if "trigger" in line], sep="\n        ", flush=True)
+
+        self.say("the same .msi by hand brings them back")
+        self.install(NIAC, TEMP / "new.msi", "0.162.0 again")
+        again = self.everything()
+        self.check(again["windows"] == before["windows"] and again["trusted"] == before["trusted"], "tasks and trust are back", f"{before}\n        {again}")
+        self.cleared()
+
+        for first in ("old.msi", "new.msi"):
+            if first == "new.msi":
+                self.say("two versions on record, removed with PURGE=1, the older from before the fix")
+                self.two_entries("old.msi", "new.msi")
+                self.drop("0.161.0", "PURGE=1")
+                print("      after:", self.everything(), flush=True)
+                self.cleared()
+                continue
+            self.say("two versions on record, and an update in place")
+            self.two_entries("old.msi", "new.msi")
+            run = subprocess.run([str(windows.PROGRAMS / NIAC.binary), "update", "--source", str(TEMP / "releases")],
+                                 capture_output=True, text=True, check=False, timeout=900)
+            self.wait_up(NIAC)
+            now = self.everything()
+            self.check(run.returncode == 0 and now["answers"] == "0.163.0" and [r.split()[1] for r in now["records"]] == ["0.163.0"] and now["saved"] == "mine",
+                       "0.163.0 answers, with the data, and is the only one on record", f"{run.returncode} {(run.stdout + run.stderr)[-600:]} {now}")
+            self.cleared()
+
     def wait_idle(self) -> None:
         """Until no installation holds Windows Installer."""
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -1121,13 +1287,13 @@ NIAC = next(p for p in windows.PRODUCTS if p.name == "niac")
 if __name__ == "__main__":
     # The updater also wants the running release's own package, to go back to.
     for version, built in (("0.161.0", "old.msi"), ("0.162.0", "new.msi"), ("0.163.0", "next.msi")):
-        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward", "repair", "repaired", "guide"):
+        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward", "repair", "repaired", "guide", "entries", "entries_old"):
             continue  # the others are about 0.162.0
         release, package = TEMP / f"releases/v{version}", f"niac-{version}-windows-amd64.msi"
         release.mkdir(parents=True)
         shutil.copy(TEMP / built, release / package)
         for name in (f"{package}.cosign.bundle", "checksums.txt", "checksums.txt.cosign.bundle",
-                     "niac-provenance.intoto.jsonl" if sys.argv[1] in ("forward", "repaired") else "niac-slsa-provenance.intoto.jsonl"):
+                     "niac-provenance.intoto.jsonl" if sys.argv[1] in ("forward", "repaired", "entries", "entries_old") else "niac-slsa-provenance.intoto.jsonl"):
             (release / name).touch()
     packages = (TEMP / "niac-0.161.0-windows-amd64.msi", TEMP / "niac-0.162.0-windows-amd64.msi")
     move = Move({"niac": packages}, prepare_browser(TEMP / "browser"))

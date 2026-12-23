@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [repaired]
+        part: [entries, entries_old]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,8 +32,13 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: ${{ matrix.part == 'repaired' && '94ed15edd60598e8d4c108fff24f9ddd1d70967b' || 'b77ca3b4a0cf80cc16b8d54fd4bbe6fa22ba5e22' }}
+          ref: d8946fdc3e3568abb7b6d4f83e8285e1ff498bd5
           path: roots-new
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 0c2ab2edaff66575293b04c46168edea120c0428
+          path: fixed
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: new/go.mod
@@ -66,11 +71,14 @@ jobs:
           boot-task-args: update --settle
           shortcut-args: open
           icon: new/deploy/windows/niac.ico
+          purge-profile-dirs: |
+            .niac
+            AppData\Roaming\niac
           version: 0.161.0
           binary: ${{ runner.temp }}/old/niac.exe
           output: ${{ runner.temp }}/old.msi
       - name: Build the new MSI
-        uses: ./.github/actions/windows-msi
+        uses: ./fixed/.github/actions/windows-msi
         with:
           product-name: NiAC
           upgrade-code: EFE13CD1-D0A3-4C3F-8472-45E4B792E7BE
@@ -95,7 +103,7 @@ jobs:
           binary: ${{ runner.temp }}/new/niac.exe
           output: ${{ runner.temp }}/new.msi
       - name: Build the next MSI
-        uses: ./.github/actions/windows-msi
+        uses: ./fixed/.github/actions/windows-msi
         with:
           product-name: NiAC
           upgrade-code: EFE13CD1-D0A3-4C3F-8472-45E4B792E7BE
