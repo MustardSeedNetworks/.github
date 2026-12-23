@@ -337,7 +337,7 @@ class ReusableWorkflows(unittest.TestCase):
         self.assertNotIn("cache/restore", save)
         self.assertNotIn("restore-keys", text)
 
-    def run_full_suite(self, result: str, event: str, open_issue: str = "", api: str = "true", nightly: str = "false") -> list[str]:
+    def run_full_suite(self, result: str, event: str, open_issue: str = "", api: str = "true", nightly: str = "false", ref: str = "refs/heads/main") -> list[str]:
         """The action's own script against a fake gh. Returns the gh calls it made."""
         text = (ROOT / ".github" / "actions" / "full-suite" / "action.yml").read_text()
         script = textwrap.dedent(text[text.index("      run: |\n") + len("      run: |\n"):])
@@ -348,7 +348,7 @@ class ReusableWorkflows(unittest.TestCase):
             gh.chmod(0o755)
             env = {
                 **os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "RESULT": result, "TITLE": "T", "NIGHTLY": nightly,
-                "GITHUB_EVENT_NAME": event, "GITHUB_SERVER_URL": "https://x", "GITHUB_REPOSITORY": "o/r",
+                "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_SERVER_URL": "https://x", "GITHUB_REPOSITORY": "o/r",
                 "GITHUB_RUN_ID": "1", "GITHUB_SHA": "abc",
             }
             subprocess.run(["bash", "-c", script], env=env, check=True, capture_output=True)
@@ -372,6 +372,8 @@ class ReusableWorkflows(unittest.TestCase):
     def test_only_a_nightly_dispatch_opens_the_issue(self) -> None:
         self.assertIn("issue create", self.run_full_suite("failure", "workflow_dispatch", nightly="true")[-1])
         self.assertEqual(len(self.run_full_suite("failure", "workflow_dispatch")), 1)
+        for result in ("success", "failure"):
+            self.assertEqual(len(self.run_full_suite(result, "workflow_dispatch", "7", nightly="true", ref="refs/heads/x")), 1)
 
     def run_nightly_start(self, now: str, listed: list[str]) -> tuple[int, list[str]]:
         """The workflow's own script. `listed` is what each look for tonight's run finds, the last one repeating."""

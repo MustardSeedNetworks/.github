@@ -8,7 +8,7 @@
 #
 # The night's run is recognised by who started it: ci.yml dispatched on main by
 # github-actions[bot], which only this workflow does. A run a person starts does
-# not count.
+# not count, nor does a cancelled one: the next merge starts another.
 #
 # Each repo calls it from a thin wrapper, and its ci.yml has the boolean
 # workflow_dispatch inputs `full` and `nightly` instead of a schedule:
@@ -53,7 +53,7 @@ jobs:
           since=$(date -u -d "@$(((now - 28800) / 86400 * 86400 + 28800))" +%Y-%m-%dT%H:%M:%SZ)
           tonight() {
             gh api -X GET "repos/$GH_REPO/actions/workflows/ci.yml/runs" -f event=workflow_dispatch -f branch=main \
-              -f 'actor=github-actions[bot]' -f "created=>=$since" --jq '.workflow_runs[0].html_url // empty'
+              -f 'actor=github-actions[bot]' -f "created=>=$since" --jq '[.workflow_runs[] | select(.conclusion != "cancelled") | .html_url][0] // empty'
           }
           run=$(tonight)
           if [ -n "$run" ]; then
