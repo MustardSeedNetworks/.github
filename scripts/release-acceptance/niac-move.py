@@ -67,7 +67,7 @@ class Move(windows.Acceptance):
 
     def arrived(self, when: str, runs: list[str], before: dict[str, str]) -> None:
         kept = NEW / "library/networks/kept.yaml"
-        want = SCENARIO.replace(str(OLD).replace("\\", "\\\\"), NEW.as_posix())
+        want = SCENARIO.replace(f"{OLD}\\library".replace("\\", "\\\\"), f"{NEW.as_posix()}/library")
         got = kept.read_text(encoding="utf-8") if kept.exists() else "not there"
         self.check(got == want, f"{when}: the scenario is there, with the new path", got)
         self.check((NEW / "ssh-host-keys/kept.key").exists() and (NEW / "ssh-host-keys/kept.key").read_bytes() == KEY,

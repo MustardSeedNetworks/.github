@@ -33,7 +33,7 @@ import (
 )
 
 func main() {
-	s, err := storage.Open(os.Args[1])
+	s, err := storage.Open(os.Args[1], storage.DefaultRunRetention)
 	if err == nil && len(os.Args) > 2 {
 		err = s.AddRun(storage.RunRecord{StartedAt: time.Now(), ConfigName: os.Args[2]})
 	}
