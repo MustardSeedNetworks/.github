@@ -75,6 +75,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y systemd systemd-sysv dbus curl ca-certificates \\
     xdg-utils libglib2.0-bin desktop-file-utils libcap2-bin python3 iproute2 procps
 """,
+        "mounts": [],
         "install": "apt-get update -qq && apt-get install -y",
         "older": "--allow-downgrades",
         "remove": "apt-get remove -y",
@@ -87,6 +88,8 @@ FROM registry.fedoraproject.org/fedora:44
 RUN dnf install -y systemd dbus-daemon curl ca-certificates xdg-utils glib2 \\
     desktop-file-utils libcap python3 iproute procps-ng util-linux-script
 """,
+        # A volume is on the disk's own file system. The other distribution's data is on the container's overlay.
+        "mounts": ["-v", "/var/lib"],
         "install": "dnf install -y",
         "older": "--allow-downgrade",
         "remove": "dnf remove -y",
@@ -117,8 +120,9 @@ getent passwd seed stem niac trellis | cut -d: -f1 | sed 's/^/user /'
 class Acceptance(Report):
     """One distribution's run: a container, and the checks made in it."""
 
-    def __init__(self, distro: str, products: list[Product], packages: Path, versions: dict[str, tuple[str, str]], work: Path):
-        super().__init__(distro)
+    def __init__(self, distro: str, products: list[Product], packages: Path, versions: dict[str, tuple[str, str]], work: Path,
+                 others: set[str]):
+        super().__init__(distro, others)
         self.distro = distro
         self.spec = DISTROS[distro]
         self.products = products
@@ -140,11 +144,11 @@ class Acceptance(Report):
                        input=self.spec["containerfile"] + DESKTOP_USER)
         self.stop()
         subprocess.run(["podman", "run", "-d", "--name", self.name, "--systemd=always", "--privileged",
-                        "-v", f"{self.packages}:/packages:ro,Z", image], check=True, stdout=subprocess.DEVNULL)
+                        "-v", f"{self.packages}:/packages:ro,Z", *self.spec["mounts"], image], check=True, stdout=subprocess.DEVNULL)
         self.wait_booted()
 
     def stop(self) -> None:
-        subprocess.run(["podman", "rm", "-f", "-i", "-t", "5", self.name], check=False, capture_output=True)
+        subprocess.run(["podman", "rm", "-f", "-v", "-i", "-t", "5", self.name], check=False, capture_output=True)
 
     def wait_booted(self) -> None:
         for _ in range(60):
@@ -233,11 +237,13 @@ class Acceptance(Report):
         self.sh(f"systemctl stop accept-squatter {product.service}; systemctl start {product.service}")
         self.wait_up(product)
 
-    def switcher(self, product: Product, siblings: list[Product]) -> None:
+    def listed(self, product: Product) -> set[str]:
+        """The products its app switcher lists."""
         got = self.browser(mode="switcher", username=self.usernames[product.name], origin=f"https://localhost:{product.port}")
-        want = {f"https://localhost:{p.port}" for p in siblings}
-        have = {str(link).rstrip("/") for link in got.get("detail", [])} if got["ok"] else set()
-        self.check(have == want, f"{product.name}: the app switcher lists {', '.join(p.name for p in siblings) or 'nothing'}", json.dumps(got))
+        links = got.get("detail", [])
+        self.check(bool(got["ok"]), f"{product.name}: the app switcher opens", json.dumps(got))
+        names = {f"https://localhost:{p.port}": p.name for p in PRODUCTS}
+        return {names.get(str(link).rstrip("/"), str(link)) for link in links} if got["ok"] and isinstance(links, list) else set()
 
     def sign_in(self, product: Product, when: str) -> None:
         got = self.browser(mode="signin", username=self.usernames[product.name], origin=f"https://localhost:{product.port}")
@@ -273,7 +279,7 @@ class Acceptance(Report):
         self.check(self.sh(f"grep -lE '^Exec=(/usr/bin/)?{gone.binary} open' /usr/share/applications/*.desktop").returncode != 0,
                    f"{gone.name}: its menu entry is gone")
         time.sleep(SIBLINGS_TTL)
-        self.switcher(kept[0], kept[1:])
+        self.switchers({p.name: self.listed(p) for p in kept})
         return kept
 
     def clean_install(self) -> None:
@@ -299,8 +305,7 @@ class Acceptance(Report):
                        interactive.stdout + interactive.stderr)
         self.port_fallback(self.products[min(1, len(self.products) - 1)])
         time.sleep(SIBLINGS_TTL)
-        for product in self.products:
-            self.switcher(product, [p for p in self.products if p != product])
+        self.switchers({p.name: self.listed(p) for p in self.products})
 
         subprocess.run(["podman", "restart", "-t", "20", self.name], check=True, capture_output=True)
         self.wait_booted()
@@ -350,6 +355,8 @@ class Acceptance(Report):
     def update_itself(self, releases: str) -> None:
         """The previous release installs the new one with its own updater, and undoes it when it does not start."""
         self.start()
+        # An updater swaps directories in one step where the file system can, and moves them one by one where it cannot.
+        print(f"{self.distro}: the data is on {self.sh('stat -f -c %T /var/lib').stdout.strip()}", flush=True)
         for product in self.products:
             old, new = (tag.lstrip("v") for tag in self.versions[product.name])
             self.first_run(product, self.install([product], 0))
@@ -364,13 +371,54 @@ systemctl daemon-reload""")
             run = self.sh(update, timeout=1200)
             self.wait_up(product)
             self.check(run.returncode != 0 and old in self.sh(running).stdout,
-                       f"{product.name}: an update to {new} that does not start is undone, and {old} runs again", run.stdout[-1500:])
+                       f"{product.name}: an update to {new} that does not start is undone, and {old} runs again", run.stdout[-1500:],
+                       previous=True)
             self.sign_in(product, "after an update that was undone")
-            self.sh(f"rm {broken} && systemctl daemon-reload")
+            self.cut_off(product, update, broken)
             run = self.sh(update, timeout=1200)
             self.wait_up(product)
             self.check(run.returncode == 0 and new in self.sh(running).stdout, f"{product.name}: {old} updates itself to {new}", run.stdout[-1500:])
             self.sign_in(product, "after it updated itself")
+            self.roll_back(product, "an update")
+
+    def cut_off(self, product: Product, update: str, broken: str) -> None:
+        """The power fails while an update waits for the new release; it settles after the boot, and is then rolled back."""
+        old, new = (tag.lstrip("v") for tag in self.versions[product.name])
+        # broken keeps the new release from starting, so the updater is still waiting for it.
+        waiting = self.sh(f"""setsid sh -c '{update}' >/dev/null &
+for _ in $(seq 600); do
+  /usr/bin/{product.binary} version 2>/dev/null | grep -qF "{new}" && ! pgrep -x 'dpkg|rpm|dnf|dnf5|apt-get' >/dev/null && exit 0
+  sleep 0.2
+done
+exit 1""")
+        subprocess.run(["podman", "kill", "-s", "KILL", self.name], check=True, capture_output=True)
+        self.check(waiting.returncode == 0, f"{product.name}: the power fails while {new} is being started")
+        subprocess.run(["podman", "start", self.name], check=True, capture_output=True)
+        self.wait_booted()
+        self.sh(f"rm {broken} && systemctl daemon-reload")
+        # What its timer starts two minutes after a boot.
+        settled = self.sh(f"systemctl start {product.service}-update-boot.service; journalctl --no-pager -n 20 -u {product.service}-update-boot", timeout=1200)
+        up = self.wait_up(product)
+        now = self.sh(f"curl -sk https://localhost:{product.port}/__version").stdout
+        self.check(up and (old in now or new in now), f"{product.name}: an update that was cut off is settled after the boot", settled.stdout[-1500:])
+        self.sign_in(product, "after an update that was cut off")
+        if new in now:
+            self.roll_back(product, "an update that was cut off")
+
+    def roll_back(self, product: Product, after: str) -> None:
+        """What pressing Roll back in Settings starts."""
+        old = self.versions[product.name][0].lstrip("v")
+        run = self.sh(f"""f=$(sed -n 's/^PathChanged=//p' /usr/lib/systemd/system/{product.service}-update.path | while read -r f; do
+  [ -d "$(dirname "$f")" ] && echo "$f"; done | tail -1)
+systemctl stop {product.service}-update.path
+printf '{{"action":"rollback","trigger":"request","requestedAt":"%s","by":"admin"}}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$f"
+chown --reference="$(dirname "$f")" "$f"; chmod 600 "$f"
+{product.binary} update --scheduled 2>&1; code=$?
+systemctl start {product.service}-update.path; exit $code""", timeout=1200)
+        self.wait_up(product)
+        now = self.sh(f"curl -sk https://localhost:{product.port}/__version").stdout
+        self.check(run.returncode == 0 and old in now, f"{product.name}: {after} is rolled back to {old}", run.stdout[-1500:])
+        self.sign_in(product, f"after {after} was rolled back")
 
 
 def package_patterns(product: Product, distro: str) -> list[str]:
@@ -444,7 +492,7 @@ def main() -> int:
 
     failed = 0
     for distro in args.distro:
-        run = Acceptance(distro, products, packages, versions, browser)
+        run = Acceptance(distro, products, packages, versions, browser, {p.name for p in products} - builds.keys() if builds else set())
         try:
             run.clean_install()
             run.upgrade()

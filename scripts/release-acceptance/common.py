@@ -7,6 +7,8 @@ import re
 import secrets
 import shutil
 import subprocess
+import threading
+from collections.abc import Callable
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -20,26 +22,84 @@ SETUP_LINK = r"https://localhost:{port}/setup#code=[A-Za-z0-9-]+"
 class Report:
     """The checks made on one system. Nothing it prints holds a setup code."""
 
-    def __init__(self, system: str):
+    def __init__(self, system: str, others: set[str] | None = None):
+        """others: products installed beside the ones under test, whose own faults don't count."""
         self.system = system
-        self.results: list[tuple[bool, str]] = []
+        self.others = others or set()
+        self.passed = 0
+        # What failed, and what failed through another product or the previous release.
+        self.failed: list[str] = []
+        self.elsewhere: list[str] = []
         # One throwaway password for every product; it is never printed.
         self.password = f"{secrets.token_urlsafe(18)}-Aa1"
 
-    def check(self, ok: bool, what: str, detail: str = "") -> bool:
+    def check(self, ok: bool, what: str, detail: str = "", *, previous: bool = False) -> bool:
+        """what starts with the name of the product it is about, if it is about one.
+
+        previous: only the previous release's program did the work, so a fault
+        here is one the release under test cannot repair.
+        """
+        elsewhere = previous or what.partition(":")[0] in self.others
         detail = CODE.sub(r"\1REDACTED", detail.strip())
-        self.results.append((ok, what))
-        print(f"{'PASS' if ok else 'FAIL'}  {self.system}: {what}" + (f"\n      {detail}" if detail and not ok else ""), flush=True)
+        if ok:
+            self.passed += 1
+        else:
+            (self.elsewhere if elsewhere else self.failed).append(what)
+        word = "PASS" if ok else "NOTE" if elsewhere else "FAIL"
+        print(f"{word}  {self.system}: {what}" + (f"\n      {detail}" if detail and not ok else ""), flush=True)
         return ok
+
+    def switchers(self, lists: dict[str, set[str]]) -> None:
+        """Checks what each product's app switcher lists, by product name.
+
+        A missing entry is the fault of the product nobody lists, or of the one
+        that lists nobody. Otherwise it is both products'.
+        """
+        for viewer, listed in lists.items():
+            for name in lists.keys() - {viewer}:
+                unseen = not any(name in seen for other, seen in lists.items() if other != name)
+                blamed = [name] if unseen and listed else [viewer] if not listed and not unseen else [viewer, name]
+                ok = name in listed
+                for owner in [viewer] if ok else blamed:
+                    self.check(ok, f"{owner}: the app switcher of {viewer} lists {name}")
+            self.check(listed <= lists.keys(), f"{viewer}: its app switcher lists nothing else", ", ".join(sorted(listed - lists.keys())))
 
     def compare(self, before: set[str], after: set[str], when: str) -> None:
         diff = [f"left behind: {x}" for x in sorted(after - before)] + [f"missing: {x}" for x in sorted(before - after)]
         self.check(not diff, f"{when}, the system is as it was before the install", "\n      ".join(diff[:30]))
 
     def finish(self) -> int:
-        failed = sum(not ok for ok, _ in self.results)
-        print(f"\n{self.system}: {len(self.results) - failed} passed, {failed} failed\n")
-        return failed
+        print(f"\n{self.system}: {self.passed} passed, {len(self.failed)} failed")
+        if self.elsewhere:
+            print("Not a fault of the release under test:", *self.elsewhere, sep="\n  ")
+        print(flush=True)
+        return len(self.failed)
+
+
+class Crasher:
+    """Kills a product's service whenever its program is not the one installed now, as if the new release crashed."""
+
+    def __init__(self, program: Path, kill: Callable[[], None]):
+        self.program, self.kill = program, kill
+        self.size = program.stat().st_size
+        self.over = threading.Event()
+        self.thread = threading.Thread(target=self.watch, daemon=True)
+
+    def watch(self) -> None:
+        while not self.over.wait(0.2):
+            try:
+                replaced = self.program.stat().st_size != self.size
+            except OSError:  # it is being replaced
+                continue
+            if replaced:
+                self.kill()
+
+    def __enter__(self) -> None:
+        self.thread.start()
+
+    def __exit__(self, *_: object) -> None:
+        self.over.set()
+        self.thread.join()
 
 
 def browser_result(run: subprocess.CompletedProcess[str]) -> dict[str, object]:

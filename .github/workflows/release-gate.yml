@@ -14,6 +14,8 @@ name: Release Gate
 #       product: stem
 #       tag: ${{ github.ref_name }}
 #
+# The step that publishes compares the draft's files with the output `assets`.
+#
 # One job holds that token and only downloads. The jobs that install and run the
 # packages get the files from it, with a token that reads.
 #
@@ -31,6 +33,10 @@ on:
         description: The release to test
         type: string
         required: true
+    outputs:
+      assets:
+        description: The SHA-256 of the list of files that was tested (scripts/release-acceptance/fetch.py)
+        value: ${{ jobs.files.outputs.assets }}
   workflow_dispatch:
     inputs:
       product:
@@ -60,6 +66,8 @@ jobs:
     permissions:
       contents: write
       id-token: write
+    outputs:
+      assets: ${{ steps.fetch.outputs.assets }}
     steps:
       # As in ci-conformance.yml: only the OIDC token names the commit of a
       # called workflow, and the scripts must be the ones of that commit.
@@ -88,6 +96,7 @@ jobs:
           sparse-checkout: scripts/release-acceptance
           persist-credentials: false
       - name: Download the release and the one before it
+        id: fetch
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}

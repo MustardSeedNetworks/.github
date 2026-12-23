@@ -28,6 +28,7 @@ from pathlib import Path
 from common import (
     SETUP_LINK,
     SIBLINGS_TTL,
+    Crasher,
     Report,
     browser_result,
     fetched_packages,
@@ -78,8 +79,8 @@ pgrep -lf '/(seed|stem|niac|trellisd)( |$)' | sed 's/^[0-9]* /running /'
 
 
 class Acceptance(Report):
-    def __init__(self, packages: dict[str, tuple[Path, Path]], browser: Path):
-        super().__init__("macOS")
+    def __init__(self, packages: dict[str, tuple[Path, Path]], browser: Path, others: set[str] | None = None):
+        super().__init__("macOS", others)
         self.packages = packages
         self.browser_dir = browser
         self.usernames: dict[str, str] = {}
@@ -182,12 +183,13 @@ class Acceptance(Report):
         self.check(up and self.pid(product) != old, f"{product.name}: it is back after a restart")
         self.sign_in(product, "after a restart")
 
-    def switcher(self, product: Product, siblings: list[Product]) -> None:
+    def listed(self, product: Product) -> set[str]:
+        """The products its app switcher lists."""
         got = self.browser(product, "switcher")
-        want = {f"https://localhost:{p.port}" for p in siblings}
         links = got.get("detail", [])
-        have = {str(link).rstrip("/") for link in links} if got["ok"] and isinstance(links, list) else set()
-        self.check(have == want, f"{product.name}: the app switcher lists {', '.join(p.name for p in siblings) or 'nothing'}", json.dumps(got))
+        self.check(bool(got["ok"]), f"{product.name}: the app switcher opens", json.dumps(got))
+        names = {f"https://localhost:{p.port}": p.name for p in PRODUCTS}
+        return {names.get(str(link).rstrip("/"), str(link)) for link in links} if got["ok"] and isinstance(links, list) else set()
 
     def uninstall(self, product: Product, purge: bool) -> None:
         flag = " --purge" if purge and product.service else ""
@@ -212,15 +214,27 @@ class Acceptance(Report):
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and an uninstall")
 
     def update_itself(self, product: Product, releases: Path) -> None:
-        """The previous release installs the new one with its own updater."""
+        """The previous release installs the new one with its own updater, and first undoes it when it does not start."""
+        before = self.snapshot()
         self.install(product, self.packages[product.name][0], "previous release")
         was = self.version(product)
         self.set_up(product)
-        run = self.sh(f"sudo '{product.binary}' update --source '{releases}' 2>&1", timeout=1200)
+        update = f"sudo '{product.binary}' update --source '{releases}' 2>&1"
+        # The updater and the version it asks for are the same program as the service.
+        kill = (f"ps -axo pid=,command= | grep -F ' {product.binary}' | grep -vE ' (update|version)|sudo|grep' | "
+                "awk '{print $1}' | xargs sudo kill -9 2>/dev/null")
+        with Crasher(Path(product.binary), lambda: self.sh(kill)):
+            run = self.sh(update, timeout=1200)
+        undone = run.returncode != 0 and self.wait_up(product) and self.version(product) == was
+        self.check(undone, f"{product.name}: an update that does not start is undone, and {was} runs again", run.stdout[-1500:], previous=True)
+        if undone:
+            self.sign_in(product, "after an update that was undone")
+        run = self.sh(update, timeout=1200)
         self.check(run.returncode == 0 and self.wait_up(product) and self.version(product) not in ("", was),
                    f"{product.name}: {was} updates itself to {self.version(product)}", run.stdout[-1500:])
         self.sign_in(product, "after it updated itself")
         self.uninstall(product, purge=True)
+        self.compare(before, self.snapshot(), f"{product.name}: after an update and an uninstall")
 
     def clean_install(self, products: list[Product]) -> None:
         before = self.snapshot()
@@ -230,15 +244,14 @@ class Acceptance(Report):
             self.trusted(product)
             self.menu(product)
         time.sleep(SIBLINGS_TTL)
-        for product in products:
-            self.switcher(product, [p for p in products if p != product])
+        self.switchers({p.name: self.listed(p) for p in products})
         for product in products:
             self.restart(product)
         if len(products) > 1:
             gone, kept = products[-1], products[:-1]
             self.uninstall(gone, purge=False)
             time.sleep(SIBLINGS_TTL)
-            self.switcher(kept[0], kept[1:])
+            self.switchers({p.name: self.listed(p) for p in kept})
         else:
             kept = products
         for product in kept:
@@ -274,7 +287,8 @@ def main() -> int:
     chosen, builds = pairs(args.version), pairs(args.build)
     packages = {p.name: fetched_packages(p.name, args.releases, "*-darwin-arm64.pkg") for p in products} if args.releases else {p.name: packages_under_test(p.name, p.repo, last_two_releases(p.repo, chosen.get(p.name)), builds.get(p.name),
                                             "*-darwin-arm64.pkg", "macos-pkg-dryrun-*", args.work) for p in products}
-    run = Acceptance(packages, prepare_browser(args.work))
+    others = {p.name for p in products} - builds.keys() if builds else set()
+    run = Acceptance(packages, prepare_browser(args.work), others)
     run.trust_a_stand_in()
     run.upgrade(products)
     if args.releases and products[0].service:
