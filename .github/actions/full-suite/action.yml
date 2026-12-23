@@ -23,6 +23,7 @@
 #         uses: MustardSeedNetworks/.github/.github/actions/full-suite@<sha> # pin to a release (Renovate bumps it)
 #         with:
 #           result: ${{ job.status }}
+#           nightly: ${{ inputs.nightly == true }}
 name: Full Suite
 description: Post the full suite's result on the commit, and an issue when a nightly run fails
 
@@ -30,6 +31,10 @@ inputs:
   result:
     description: The CI Complete job's status so far. Only `success` marks the commit as passed.
     required: true
+  nightly:
+    description: '"true" for the nightly run that nightly-start.yml dispatched. A scheduled run always counts as one.'
+    required: false
+    default: 'false'
   github-token:
     description: Token with statuses and issues write access.
     required: false
@@ -43,6 +48,7 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.github-token }}
         RESULT: ${{ inputs.result }}
+        NIGHTLY: ${{ inputs.nightly }}
         TITLE: Nightly full suite failed on main
       run: |
         set -euo pipefail
@@ -61,7 +67,7 @@ runs:
         done
         "$posted" || echo "::warning::Could not post the Full Suite status on $GITHUB_SHA. A release from it will be refused."
 
-        [ "$GITHUB_EVENT_NAME" = schedule ] || exit 0
+        [ "$GITHUB_EVENT_NAME" = schedule ] || [ "$NIGHTLY" = true ] || exit 0
         export GH_REPO="$GITHUB_REPOSITORY"
         # Only this workflow's own issue: anyone can open one with that title.
         open=$(gh issue list --state open --author app/github-actions --search "\"$TITLE\" in:title" --json number,title \

@@ -1,0 +1,71 @@
+# Starts the nightly full suite on main, once a night (msn-plans DELIVERY.md).
+#
+# GitHub started our scheduled runs 4 to 21 hours late from 2026-12-09 to
+# 2026-12-22, so a `schedule` on ci.yml put the nightly run in the working day.
+# A push starts its runs at once: the first merge after 08:00 UTC dispatches the
+# full suite, and later merges find that run and stop. The schedule in the
+# wrapper is the backup for a night without a merge.
+#
+# The night's run is recognised by who started it: ci.yml dispatched on main by
+# github-actions[bot], which only this workflow does. A run a person starts does
+# not count.
+#
+# Each repo calls it from a thin wrapper, and its ci.yml has the boolean
+# workflow_dispatch inputs `full` and `nightly` instead of a schedule:
+#
+#   on:
+#     push:
+#       branches: [main]
+#     schedule:
+#       - cron: '13 8 * * *'
+#   concurrency:
+#     group: ${{ github.workflow }}
+#     cancel-in-progress: false
+#   permissions: {}
+#   jobs:
+#     start:
+#       permissions:
+#         actions: write    # dispatch ci.yml
+#       uses: MustardSeedNetworks/.github/.github/workflows/nightly-start.yml@<sha> # pin to a release (Renovate bumps it)
+name: Nightly Start (reusable)
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  start:
+    name: Start the nightly full suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch ci.yml unless tonight's run exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # The night that began at the last 08:00 UTC.
+          now=$(date -u +%s)
+          since=$(date -u -d "@$(((now - 28800) / 86400 * 86400 + 28800))" +%Y-%m-%dT%H:%M:%SZ)
+          tonight() {
+            gh api -X GET "repos/$GH_REPO/actions/workflows/ci.yml/runs" -f event=workflow_dispatch -f branch=main \
+              -f 'actor=github-actions[bot]' -f "created=>=$since" --jq '.workflow_runs[0].html_url // empty'
+          }
+          run=$(tonight)
+          if [ -n "$run" ]; then
+            echo "The run since $since exists: $run"
+            exit 0
+          fi
+          gh workflow run ci.yml --ref main -f full=true -f nightly=true
+          # Stay until the run is listed, so the next merge finds it.
+          for _ in $(seq 1 24); do
+            sleep 5
+            run=$(tonight)
+            [ -z "$run" ] || { echo "Started $run"; exit 0; }
+          done
+          echo "::error::Dispatched ci.yml, but no run by github-actions[bot] is listed since $since."
+          exit 1

@@ -337,7 +337,7 @@ class ReusableWorkflows(unittest.TestCase):
         self.assertNotIn("cache/restore", save)
         self.assertNotIn("restore-keys", text)
 
-    def run_full_suite(self, result: str, event: str, open_issue: str = "", api: str = "true") -> list[str]:
+    def run_full_suite(self, result: str, event: str, open_issue: str = "", api: str = "true", nightly: str = "false") -> list[str]:
         """The action's own script against a fake gh. Returns the gh calls it made."""
         text = (ROOT / ".github" / "actions" / "full-suite" / "action.yml").read_text()
         script = textwrap.dedent(text[text.index("      run: |\n") + len("      run: |\n"):])
@@ -347,7 +347,7 @@ class ReusableWorkflows(unittest.TestCase):
             (Path(tmp) / "sleep").symlink_to("/usr/bin/true")
             gh.chmod(0o755)
             env = {
-                **os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "RESULT": result, "TITLE": "T",
+                **os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "RESULT": result, "TITLE": "T", "NIGHTLY": nightly,
                 "GITHUB_EVENT_NAME": event, "GITHUB_SERVER_URL": "https://x", "GITHUB_REPOSITORY": "o/r",
                 "GITHUB_RUN_ID": "1", "GITHUB_SHA": "abc",
             }
@@ -368,6 +368,45 @@ class ReusableWorkflows(unittest.TestCase):
             with self.subTest(result=result, issue=issue):
                 self.assertIn(want, self.run_full_suite(result, "schedule", issue)[-1])
         self.assertIn("issue list --state open --author app/github-actions", self.run_full_suite("success", "schedule")[-1])
+
+    def test_only_a_nightly_dispatch_opens_the_issue(self) -> None:
+        self.assertIn("issue create", self.run_full_suite("failure", "workflow_dispatch", nightly="true")[-1])
+        self.assertEqual(len(self.run_full_suite("failure", "workflow_dispatch")), 1)
+
+    def run_nightly_start(self, now: str, listed: list[str]) -> tuple[int, list[str]]:
+        """The workflow's own script. `listed` is what each look for tonight's run finds, the last one repeating."""
+        text = (WORKFLOWS / "nightly-start.yml").read_text()
+        script = textwrap.dedent(text[text.index("        run: |\n") + len("        run: |\n"):])
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_, log = Path(tmp), Path(tmp) / "log"
+            looks = "".join(f'[ "$n" != {i} ] || {{ echo "{url}"; exit; }}\n' for i, url in enumerate(listed, 1))
+            (bin_ / "gh").write_text(
+                f'#!/bin/sh\necho "$*" >> {log}\n[ "$1" = api ] || exit 0\nn=$(grep -c "^api" {log})\n{looks}echo "{listed[-1]}"\n')
+            # Fixes the clock, and answers `-d @N` as GNU date does.
+            (bin_ / "date").write_text(
+                "#!/usr/bin/env python3\nimport sys, datetime as d\n"
+                f"n = d.datetime.fromisoformat('{now}+00:00')\n"
+                "a = sys.argv\nt = d.datetime.fromtimestamp(int(a[a.index('-d') + 1][1:]), d.timezone.utc) if '-d' in a else n\n"
+                "print(int(t.timestamp()) if a[-1] == '+%s' else t.strftime(a[-1][1:]))\n")
+            for name in ("gh", "date"):
+                (bin_ / name).chmod(0o755)
+            (bin_ / "sleep").symlink_to("/usr/bin/true")
+            env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "GH_REPO": "o/r"}
+            code = subprocess.run(["bash", "-c", script], env=env, capture_output=True).returncode
+            return code, log.read_text().splitlines()
+
+    def test_the_nightly_run_starts_once_a_night(self) -> None:
+        for now, since in (("2026-12-23T08:00:01", "2026-12-23"), ("2026-12-24T07:59:59", "2026-12-23"), ("2026-12-24T18:00:00", "2026-12-24")):
+            with self.subTest(now=now):
+                code, calls = self.run_nightly_start(now, ["https://run"])
+                self.assertEqual((code, len(calls)), (0, 1), calls)
+                self.assertIn(f"created=>={since}T08:00:00Z", calls[0])
+                self.assertIn("actor=github-actions[bot]", calls[0])
+        code, calls = self.run_nightly_start("2026-12-23T09:00:00", ["", "", "https://run"])
+        self.assertEqual(code, 0)
+        self.assertEqual([c for c in calls if c.startswith("workflow")], ["workflow run ci.yml --ref main -f full=true -f nightly=true"])
+        # Dispatched but never listed: red, or every merge would start another.
+        self.assertEqual(self.run_nightly_start("2026-12-23T09:00:00", [""])[0], 1)
 
     def test_a_failed_status_post_neither_fails_the_queue_nor_hides_the_issue(self) -> None:
         self.assertEqual(len(self.run_full_suite("success", "merge_group", api="exit 1")), 3)
