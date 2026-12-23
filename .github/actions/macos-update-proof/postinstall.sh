@@ -11,14 +11,23 @@ PLIST=/Library/LaunchDaemons/com.$NAME.update-boot.plist
 # NIAC's package holds the file; the scripts of Seed's and Stem's write it.
 WRITER=script
 [ "$NAME" = niac ] && WRITER=package
-restore() { install -m 644 -o root -g wheel /tmp/boot.plist "$PLIST"; }
+restore() {
+  install -m 644 -o root -g wheel /tmp/boot.plist "$PLIST"
+  # What the cut left half written, listed by cut-postinstall.py.
+  while read -r file; do rm -f "$file"; done </tmp/partial-files
+}
+: >/tmp/partial-files
 # As the first release's package left it: an earlier case may have put another there.
 restore
 trap restore EXIT
 # shellcheck source-path=SCRIPTDIR
 . "$HERE/start.sh"
 
-# Fails unless the kill hit a file that was half written.
+if [ "$WRITER" = package ]; then
+  echo "== Apple's installer is cut off while it unpacks the settle job's file"
+else
+  echo "== the package's script is cut off while it writes the settle job's file"
+fi
 python3 -I "$HERE/cut-postinstall.py" cut "$WRITER" "$PLIST" /tmp/large-boot.plist || fail "the package was not cut off while it wrote the settle job's file"
 cut_off
 
@@ -38,7 +47,6 @@ echo "it settled on $(installed)"
 
 echo "== the package, run again, finishes and puts the new file there in one step"
 restore
-installer -pkg "/tmp/pkgs/v$TO/$NAME-$TO-darwin-arm64.pkg" -target / >/tmp/installer.log 2>&1 &
-python3 -I "$HERE/cut-postinstall.py" watch "$WRITER" "$PLIST" /tmp/large-boot.plist || { cat /tmp/installer.log; fail "the settle job's file was not replaced in one step"; }
-wait $! || { cat /tmp/installer.log; fail "$TO does not install"; }
+python3 -I "$HERE/cut-postinstall.py" watch "$WRITER" "$PLIST" /tmp/large-boot.plist "/tmp/pkgs/v$TO/$NAME-$TO-darwin-arm64.pkg" ||
+  fail "the package did not install, or the settle job's file was not whole all the time"
 echo "passed"
