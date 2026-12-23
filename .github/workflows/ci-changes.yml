@@ -249,6 +249,8 @@ jobs:
         env:
           FILTERS: ${{ inputs.filters }}
           EVENT_NAME: ${{ github.event_name }}
-          FULL: ${{ inputs.full }}
+          # A nightly run is always full, whatever the caller passes, so a light run
+          # can never close the issue that holds releases.
+          FULL: ${{ inputs.full || github.event.inputs.nightly == 'true' }}
           QUEUE_FILTERS: ${{ inputs.queue-filters }}
         run: python3 .ci-changes/scripts/ci-changes.py < "$RUNNER_TEMP/changed-files.txt"
