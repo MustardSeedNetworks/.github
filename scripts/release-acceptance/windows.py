@@ -253,14 +253,16 @@ foreach ($try in 1..60) {{
         run = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
         if shell == "Settings":
             pressed = self.browser(product, "update")
-            self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", json.dumps(pressed))
+            self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", json.dumps(pressed), previous=True)
             for _ in range(300):
                 if not pressed["ok"] or self.version(product) not in ("", was):
                     break
                 time.sleep(1)
         updated = run.returncode == 0 and self.wait_up(product) and self.version(product) not in ("", was)
         self.check(updated, f"{product.name}: {was} updates itself to {self.version(product)} from {shell}",
-                   "" if updated else (run.stdout + run.stderr)[-1500:] + self.service_errors(product))
+                   "" if updated else (run.stdout + run.stderr)[-1500:] + self.service_errors(product),
+                   # The button, and what it starts, belong to the release that runs.
+                   previous=shell == "Settings")
         self.sign_in(product, "after it updated itself")
         # An updater that replaces the files alone leaves the previous .msi registered.
         code, registered = self.ps(r"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
