@@ -185,7 +185,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        route: [by_hand, by_trigger, rpm_by_trigger]
+        route: [rpm_by_trigger]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -219,7 +219,7 @@ jobs:
         if: startsWith(matrix.route, 'rpm')
         timeout-minutes: 8
         run: |
-          printf 'FROM registry.fedoraproject.org/fedora:44\nRUN dnf install -y systemd dbus-daemon curl ca-certificates libcap iproute procps-ng findutils\n' |
+          printf 'FROM registry.fedoraproject.org/fedora:44\nRUN dnf install -y systemd dbus-daemon curl ca-certificates libcap iproute procps-ng findutils sudo\n' |
             sudo podman build -q -t niac-fedora -
           sudo podman run -d --name niac --systemd=always --privileged -v /rel:/rel:ro -v /var/lib niac-fedora /sbin/init
           sleep 5

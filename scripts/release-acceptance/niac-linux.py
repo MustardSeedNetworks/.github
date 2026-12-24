@@ -66,10 +66,12 @@ code, out = sh("rpm -i /rel/v0.162.0/*.rpm" if RPM else "DEBIAN_FRONTEND=noninte
 check(code == 0 and up("0.162.0"), "main's package installs, and answers", out)
 # As DEPLOYMENT.md says: the service stopped, and as its own account. The password is not kept.
 sh("systemctl stop niac")
-code, out = sh(f"runuser -u niac -- env HOME=/var/lib/niac niac setup --data-dir {DATA} --generate-password --updates off | grep -v ^Password")
+code, out = sh(f"sudo -H -u niac niac setup --data-dir {DATA} --generate-password --updates off | grep -v ^Password")
 sh("systemctl start niac")
 check("created" in out and up("0.162.0"), "it is set up", out)
 check(not setup_pending(), "main has its administrator", out)
+if failed:
+    sys.exit(1)  # without an administrator NIAC rightly refuses to update
 sh(f"mkdir -p $(dirname {KEPT}); echo mine > {KEPT}; chown -R niac:niac {DATA}/library")
 
 if sys.argv[1] == "by_hand":
