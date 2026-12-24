@@ -1,19 +1,22 @@
 """NIAC's main updates itself to the next release under systemd, and that release stays."""
 
 import json
+import secrets
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 DATA = "/var/lib/niac/.niac"
 KEPT = f"{DATA}/library/networks/kept.yaml"
 RPM = sys.argv[1] == "rpm_by_trigger"  # in a Fedora container called niac
-INTO = ["podman", "exec", "niac"] if RPM else []
+INTO = ["podman", "exec", "-i", "niac"] if RPM else []
+PASSWORD = f"{secrets.token_urlsafe(18)}-Aa1"  # never printed
 failed: list[str] = []
 
 
-def sh(script: str, timeout: int = 600) -> tuple[int, str]:
-    run = subprocess.run(["sudo", *INTO, "bash", "-c", script], capture_output=True, text=True, timeout=timeout, check=False)
+def sh(script: str, timeout: int = 600, stdin: str = "") -> tuple[int, str]:
+    run = subprocess.run(["sudo", *INTO, "bash", "-c", script], input=stdin, capture_output=True, text=True, timeout=timeout, check=False)
     return run.returncode, (run.stdout + run.stderr).strip()
 
 
@@ -64,9 +67,9 @@ if RPM:
     print("      container:", sh("systemctl is-system-running --wait; . /etc/os-release; echo $PRETTY_NAME")[1], flush=True)
 code, out = sh("rpm -i /rel/v0.162.0/*.rpm" if RPM else "DEBIAN_FRONTEND=noninteractive dpkg -i /rel/v0.162.0/niac_0.162.0_amd64.deb")
 check(code == 0 and up("0.162.0"), "main's package installs, and answers", out)
-# As DEPLOYMENT.md says: the service stopped, and as its own account. The password is not kept.
+# As DEPLOYMENT.md says: the service stopped, and as its own account. The password is of this run only.
 sh("systemctl stop niac")
-code, out = sh(f"sudo -H -u niac niac setup --data-dir {DATA} --generate-password --updates off | grep -v ^Password")
+code, out = sh(f"sudo -H -u niac niac setup --data-dir {DATA} --password-stdin --updates off", stdin=f"{PASSWORD}\n")
 sh("systemctl start niac")
 check("created" in out and up("0.162.0"), "it is set up", out)
 check(not setup_pending(), "main has its administrator", out)
@@ -81,8 +84,15 @@ if sys.argv[1] == "by_hand":
 else:
     code, out = sh("niac update --mode check --source /rel")
     check(code == 0, "the source is saved", out)
-    ask = json.dumps({"action": "install", "trigger": "request", "requestedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "by": "admin"})
-    sh(f"umask 077; echo '{ask}' > {DATA}/.ask; chown niac:niac {DATA}/.ask; mv {DATA}/.ask {DATA}/update-request.json")
+    if RPM:  # no browser reaches into the container
+        ask = json.dumps({"action": "install", "trigger": "request", "requestedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "by": "admin"})
+        sh(f"umask 077; echo '{ask}' > {DATA}/.ask; chown niac:niac {DATA}/.ask; mv {DATA}/.ask {DATA}/update-request.json")
+    else:
+        body = {"mode": "update", "product": "niac", "origin": "https://localhost:8445", "username": "admin",
+                "password": PASSWORD, "ignoreCertificate": True}
+        run = subprocess.run(["node", "browser.ts"], cwd=Path(__file__).parent, input=json.dumps(body),
+                             capture_output=True, text=True, timeout=400, check=False)
+        check(run.returncode == 0, "Install is pressed in Settings, confirmed with the password, and accepted", run.stdout + run.stderr)
     until = time.monotonic() + 240
     while time.monotonic() < until and '"installed"' not in status():
         time.sleep(2)

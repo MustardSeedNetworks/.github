@@ -185,7 +185,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        route: [rpm_by_trigger]
+        route: [by_trigger]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -223,6 +223,11 @@ jobs:
             sudo podman build -q -t niac-fedora -
           sudo podman run -d --name niac --systemd=always --privileged -v /rel:/rel:ro -v /var/lib niac-fedora /sbin/init
           sleep 5
+      - name: Install the browser
+        if: matrix.route == 'by_trigger'
+        timeout-minutes: 8
+        working-directory: scripts/release-acceptance
+        run: npm ci && npx playwright install --with-deps chromium
       - name: Update, and see that it stays
         timeout-minutes: 15
         run: python3 -u scripts/release-acceptance/niac-linux.py ${{ matrix.route }} 2>&1 | tee proof.txt; exit "${PIPESTATUS[0]}"

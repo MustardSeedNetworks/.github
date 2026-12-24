@@ -745,19 +745,20 @@ class Move(windows.Acceptance):
         self.sign_in(NIAC, "after the update")
 
     def stays_system(self) -> None:
-        """The way of the Install button: the request, and NIAC's own task, which runs as SYSTEM."""
-        self.say("main, and an administrator's request to install the next release")
+        """The Install button, pressed in the browser: the page, the service, and NIAC's own task, which runs as SYSTEM."""
+        self.say("main, and an administrator who presses Install for the next release")
         self.newer()
         exe, account = str(windows.PROGRAMS / NIAC.binary), self.ps("(Get-ScheduledTask -TaskName 'NiAC Update').Principal.UserId").stdout.strip()
         self.check(account in ("SYSTEM", "S-1-5-18"), "NIAC's task runs as SYSTEM", account)
         mode = subprocess.run([exe, "update", "--mode", "check", "--source", str(TEMP / "releases")], capture_output=True, text=True, check=False)
         self.check(mode.returncode == 0, "the source is saved", mode.stdout + mode.stderr)
         self.save("mine")
-        (NEW / "update-request.json").write_text(json.dumps(
-            {"action": "install", "trigger": "request", "requestedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "by": "admin"}))
-        said = self.task("NiAC Update")
-        self.wait_up(NIAC)
-        self.check(self.version(NIAC) == "0.163.0", "main updates itself as SYSTEM, and the next release answers", f"{said}\n{self.status()}\n{self.service_errors(NIAC)}")
+        got = self.browser(NIAC, "update", screenshot=str(TEMP / "update.png"))
+        self.check(bool(got["ok"]), "Install is pressed in Settings, confirmed with the password, and accepted", json.dumps(got))
+        until = time.monotonic() + 300
+        while time.monotonic() < until and (self.version(NIAC) != "0.163.0" or '"installed"' not in self.status() or self.updating(NIAC)):
+            time.sleep(2)
+        self.check(self.version(NIAC) == "0.163.0", "the task updates main as SYSTEM, and the next release answers", f"{self.status()}\n{self.service_errors(NIAC)}")
         self.next_stays()
         self.purge("after it")
 
