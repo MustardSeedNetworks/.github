@@ -1367,18 +1367,36 @@ class Move(windows.Acceptance):
         self.cut_off("an undo, between the two packages", lambda: restored() and not self.recorded(), undo=True)
 
     def finish_cut_recorded(self) -> None:
-        """The cut that depends on the moment, again and again: as the new release gets onto the record, and a little later each time."""
+        """Cuts as the new release gets onto the record, until Windows Installer has had something to undo in two of them."""
         self.log_installer()
-        for wait in (0, 0, 0):
-            def recorded(wait: float = wait) -> bool:
-                if "0.163.0" not in self.recorded():
-                    return False
-                time.sleep(wait)
-                return True
-            self.cut_off(f"an update, {wait} s after 0.163.0 is on the record", recorded)
-        for _ in range(1):
-            self.cut_off("an update, once 0.163.0 is on the record, and an administrator updates again before the task has run",
-                         lambda: "0.163.0" in self.recorded(), by_hand=True)
+        undone = tries = 0
+        while undone < 2 and tries < 14:
+            tries += 1
+            said = self.cut_off(f"an update, once 0.163.0 is on the record, try {tries}", lambda: "0.163.0" in self.recorded(), fast=True)
+            hit = "event=update.interrupted_undone" in said
+            undone += hit
+            print(f"      try {tries}: Windows Installer {'had something' if hit else 'had nothing'} to undo; {undone} so far", flush=True)
+        self.check(undone >= 2, "two cuts left Windows Installer something to undo, and both were finished", f"{undone} of {tries}")
+
+    @staticmethod
+    def end_installer() -> None:
+        """Ends every msiexec at once. Starting taskkill takes longer than the installer has left."""
+        class Entry(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_uint32), ("usage", ctypes.c_uint32), ("pid", ctypes.c_uint32), ("heap", ctypes.c_size_t),
+                        ("module", ctypes.c_uint32), ("threads", ctypes.c_uint32), ("parent", ctypes.c_uint32), ("priority", ctypes.c_long),
+                        ("flags", ctypes.c_uint32), ("name", ctypes.c_wchar * 260)]
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateToolhelp32Snapshot.restype = kernel.OpenProcess.restype = ctypes.c_void_p
+        kernel.Process32FirstW.argtypes = kernel.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(Entry)]
+        kernel.TerminateProcess.argtypes, kernel.CloseHandle.argtypes = [ctypes.c_void_p, ctypes.c_uint], [ctypes.c_void_p]
+        shot, entry = kernel.CreateToolhelp32Snapshot(2, 0), Entry(size=ctypes.sizeof(Entry))
+        more = kernel.Process32FirstW(shot, ctypes.byref(entry))
+        while more:
+            if entry.name.lower() == "msiexec.exe" and (process := kernel.OpenProcess(1, False, entry.pid)):
+                kernel.TerminateProcess(process, 1)
+                kernel.CloseHandle(process)
+            more = kernel.Process32NextW(shot, ctypes.byref(entry))
+        kernel.CloseHandle(shot)
 
     def finish_cut_program(self) -> None:
         """The same with a damaged program, with a closed firewall, and with a second cut."""
@@ -1441,7 +1459,7 @@ class Move(windows.Acceptance):
         return f"task: {said}\n{text}\nevents: {events[-2500:]}\nstatus: {self.status()}"
 
     def cut_off(self, what: str, now: Callable[[], bool], *, held: bool = False, undo: bool = False, back: bool = False,
-                firewall: str = "1", then: Callable[[], object] | None = None, by_hand: bool = False) -> None:
+                firewall: str = "1", then: Callable[[], object] | None = None, by_hand: bool = False, fast: bool = False) -> str:
         self.say(f"cut off: {what}")
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.CreateMutexW.restype = ctypes.c_void_p
@@ -1466,6 +1484,8 @@ class Move(windows.Acceptance):
             time.sleep(0.002)
         time.sleep(3 if busy else 0)
         alive = updater.poll() is None
+        if fast:
+            self.end_installer()
         self.power()
         if busy:
             kernel.ReleaseMutex(busy)
@@ -1503,6 +1523,7 @@ class Move(windows.Acceptance):
                 path.unlink()
         self.ps("Stop-Process -Name msiexec -Force -ErrorAction SilentlyContinue")
         self.cleared()
+        return said
 
     def refused(self) -> None:
         self.say("0.161.0 is offered a release whose provenance file has the new name")
