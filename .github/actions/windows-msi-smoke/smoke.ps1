@@ -560,7 +560,8 @@ Write-Host "PURGE=1 removed everything during an unfinished update."
 # record. The older entry shares every file with the newer one, so removing it,
 # even with PURGE=1, may touch nothing that the newer version runs on.
 function Get-Entries {
-    @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+    # An entry may go while they are read.
+    @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
         Where-Object { $_.DisplayName -eq $env:PRODUCT } | ForEach-Object DisplayVersion | Sort-Object)
 }
 function Get-Running {
