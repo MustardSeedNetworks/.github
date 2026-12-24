@@ -1366,6 +1366,17 @@ class Move(windows.Acceptance):
         self.cut_off("an undo, before 0.163.0 is removed", lambda: restored() and self.gone(), undo=True)
         self.cut_off("an undo, between the two packages", lambda: restored() and not self.recorded(), undo=True)
 
+    def finish_cut_recorded(self) -> None:
+        """The cut that depends on the moment, again and again: as the new release gets onto the record, and a little later each time."""
+        self.log_installer()
+        for wait in (0, 0, 0, 0.05, 0.2, 0.5, 1):
+            def recorded(wait: float = wait) -> bool:
+                if "0.163.0" not in self.recorded():
+                    return False
+                time.sleep(wait)
+                return True
+            self.cut_off(f"an update, {wait} s after 0.163.0 is on the record", recorded)
+
     def finish_cut_program(self) -> None:
         """The same with a damaged program, with a closed firewall, and with a second cut."""
         self.log_installer()
@@ -1471,8 +1482,6 @@ class Move(windows.Acceptance):
         after = self.state()
         print("      after:", json.dumps(after), flush=True)
         records = [r.split()[-1] for r in after["records"]]
-        if len(records) == 2:
-            print("       it is listed twice, which the next update clears", flush=True)
         whole = self.program() in records and self.version(NIAC) == self.program() and self.saved() == "before" and not self.found()
         self.check(whole, f"after a start NIAC answers, {self.program()} is on record, and the data is there", f"{self.found()} {said}")
         self.check(self.firewall_open() == (firewall == "1"), "the firewall is as it was before")
@@ -1481,6 +1490,13 @@ class Move(windows.Acceptance):
         self.check(not left, "nothing is left beside the program", str(left))
         if not whole:
             self.installer_logs(what)
+        if len(records) != 1:
+            print("       listed twice:", records, flush=True)
+            run = self.update()
+            self.wait_up(NIAC)
+            after = self.state()
+            self.check(run.returncode == 0 and [r.split()[-1] for r in after["records"]] == ["0.163.0"] and self.program() == self.version(NIAC) == "0.163.0"
+                       and self.saved() == "before", "the next update runs, and NIAC is listed once again", f"{after}\n{(run.stdout + run.stderr)[-1500:]}")
         for path in Path("C:/Windows/Temp").glob("MSI*.LOG"):
             with contextlib.suppress(OSError):
                 path.unlink()
@@ -1508,13 +1524,13 @@ NIAC = next(p for p in windows.PRODUCTS if p.name == "niac")
 if __name__ == "__main__":
     # The updater also wants the running release's own package, to go back to.
     for version, built in (("0.161.0", "old.msi"), ("0.162.0", "new.msi"), ("0.163.0", "next.msi")):
-        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward", "repair", "repaired", "guide", "entries", "entries_old", "stays", "stays_system", "finish_cut", "finish_cut_program", "finish_cut_rollback"):
+        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward", "repair", "repaired", "guide", "entries", "entries_old", "stays", "stays_system", "finish_cut", "finish_cut_recorded", "finish_cut_program", "finish_cut_rollback"):
             continue  # the others are about 0.162.0
         release, package = TEMP / f"releases/v{version}", f"niac-{version}-windows-amd64.msi"
         release.mkdir(parents=True)
         shutil.copy(TEMP / built, release / package)
         for name in (f"{package}.cosign.bundle", "checksums.txt", "checksums.txt.cosign.bundle",
-                     "niac-provenance.intoto.jsonl" if sys.argv[1] in ("forward", "repaired", "entries", "entries_old", "stays", "stays_system", "finish_cut", "finish_cut_program", "finish_cut_rollback") else "niac-slsa-provenance.intoto.jsonl"):
+                     "niac-provenance.intoto.jsonl" if sys.argv[1] in ("forward", "repaired", "entries", "entries_old", "stays", "stays_system", "finish_cut", "finish_cut_recorded", "finish_cut_program", "finish_cut_rollback") else "niac-slsa-provenance.intoto.jsonl"):
             (release / name).touch()
     packages = (TEMP / "niac-0.161.0-windows-amd64.msi", TEMP / "niac-0.162.0-windows-amd64.msi")
     move = Move({"niac": packages}, prepare_browser(TEMP / "browser"))

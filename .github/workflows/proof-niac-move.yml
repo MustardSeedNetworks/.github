@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [finish_cut, finish_cut_program, finish_cut_rollback]
+        part: [finish_cut, finish_cut_recorded, finish_cut_program, finish_cut_rollback]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,7 +33,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: 9c17c6de61e8ce463451a7d59cb35ac172217a9e
+          ref: 98b0e5460e4b4f0c352c2b318349e753ea047e7c
           path: roots-new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
