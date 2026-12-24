@@ -710,6 +710,11 @@ jobs:
           if (-not (Get-Service Trellis -ErrorAction SilentlyContinue)) { throw 'the service is gone' }
           if ((Get-Listed) -ne $old) { throw "Windows lists '$(Get-Listed)', want '$old'" }
           icacls "$env:ProgramData\Trellis\data" /remove '*S-1-5-32-545'
+          Start-Service Trellis
+          for ($try = 1; ; $try++) {
+            try { $null = Invoke-WebRequest https://localhost:8446/__version -SkipCertificateCheck -TimeoutSec 5; break }
+            catch { if ($try -eq 30) { throw "the old version does not run: $_" }; Start-Sleep 2 }
+          }
           if ((Install '/i' 'dist\trellis-selftest-newer.msi') -ne 0) { throw 'the upgrade does not install once the folder is right' }
           if ((Get-Service Trellis).Status -ne 'Running') { throw 'the new version does not run' }
 
