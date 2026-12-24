@@ -1,103 +1,61 @@
 name: Release Acceptance
-
-# Installs the products' published packages on a clean machine and checks what an
-# operator meets: first-run setup, the app-menu entry, opening it again, the
-# certificate, the app switcher, a restart, an upgrade and an uninstall. The
-# scripts are in scripts/release-acceptance/.
-#
-# Start it by hand once a release is out. It also runs on a pull request that
-# changes the scripts, against the latest releases; it is not a merge gate.
-
+# Proof only: Trellis packages over each other on macOS.
 on:
-  workflow_dispatch:
-    inputs:
-      products:
-        description: "macOS and Windows: only these products, separated by spaces (default: all four)"
-        type: string
-        default: ""
-      versions:
-        description: "Releases to test instead of the latest, such as: seed=v0.305.0 stem=v0.54.0"
-        type: string
-        default: ""
-      builds:
-        description: "Release dry runs to test instead, such as: seed=51130928324"
-        type: string
-        default: ""
-  pull_request:
-    paths:
-      - "scripts/release-acceptance/**"
-      - ".github/workflows/release-acceptance.yml"
-
+  push:
+    branches: [proof/trellis-macos]
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
-env:
-  GH_TOKEN: ${{ github.token }}
-  PRODUCTS: ${{ inputs.products }}
-  VERSIONS: ${{ inputs.versions }}
-  BUILDS: ${{ inputs.builds }}
-
 jobs:
-  linux:
-    name: Linux (${{ matrix.distro }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        distro: [ubuntu, fedora]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install, use, upgrade and remove the packages
-        env:
-          DISTRO: ${{ matrix.distro }}
-        run: |
-          args=(--distro "$DISTRO")
-          for version in $VERSIONS; do args+=(--version "$version"); done
-          for build in $BUILDS; do args+=(--build "$build"); done
-          python3 scripts/release-acceptance/linux.py "${args[@]}"
-
-  macos:
-    name: macOS
+  trellis:
     runs-on: macos-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
+    env:
+      REF: 3638525a3224a4f6e6c1d173cf3e23ab9d459902
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26.14.0"
-      - name: Install, use, upgrade and remove the packages
-        run: |
-          args=()
-          for product in $PRODUCTS; do args+=(--product "$product"); done
-          for version in $VERSIONS; do args+=(--version "$version"); done
-          for build in $BUILDS; do args+=(--build "$build"); done
-          python3 scripts/release-acceptance/macos.py ${args[@]+"${args[@]}"}
-
-  windows:
-    name: Windows
-    runs-on: windows-latest
-    timeout-minutes: 90
-    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: MustardSeedNetworks/trellis
+          ref: ${{ env.REF }}
+          path: product
           persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: product/go.mod
+          cache: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.14.0"
-      - name: Install, use, upgrade and remove the packages
-        shell: bash
+      - name: Build the packages
+        working-directory: product
+        env:
+          TRELLIS_SIGN_IDENTITY: "-"
         run: |
-          args=()
-          for product in $PRODUCTS; do args+=(--product "$product"); done
-          for version in $VERSIONS; do args+=(--version "$version"); done
-          for build in $BUILDS; do args+=(--build "$build"); done
-          python scripts/release-acceptance/windows.py "${args[@]}"
+          npm ci --prefix ui && npm run build --prefix ui
+          hash=$(scripts/ui-build-hash.sh internal/api/ui)
+          pkg=github.com/MustardSeedNetworks/trellis/internal/version
+          build() {
+            CGO_ENABLED=1 go build -trimpath -ldflags "-X $pkg.Version=$1 -X $pkg.UIBuildHash=$hash" -o "/tmp/trellisd-$1" ./cmd/trellisd
+            deploy/macos/build-pkg.sh "/tmp/trellisd-$1" "$1" /tmp/built >"/tmp/build-$1.log" 2>&1 || { tail -20 "/tmp/build-$1.log"; exit 1; }
+          }
+          build 0.30.99; build 0.99.0; build 0.99.1
+          printf '%s\n' '-- +goose Up' "ALTER TABLE surveys ADD COLUMN site TEXT NOT NULL DEFAULT '';" '-- +goose Down' 'ALTER TABLE surveys DROP COLUMN site;' > core/survey/migrations/00008_site.sql
+          build 0.99.2
+          printf '%s\n' '-- +goose Up' 'ALTER TABLE surveys RENAME COLUMN description TO notes;' '-- +goose Down' 'ALTER TABLE surveys RENAME COLUMN notes TO description;' > core/survey/migrations/00009_notes.sql
+          sed -i '' 's/description/notes/g' core/survey/store.go
+          build 0.99.3
+          ls /tmp/built
+      - name: Install them over 0.31.0 and each other, and go back
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/released /tmp/shots
+          gh release download v0.31.0 -R MustardSeedNetworks/trellis -p 'trellisd-0.31.0-darwin-arm64.pkg' -D /tmp/released
+          python3 scripts/release-acceptance/trellis_mac.py /tmp/released/trellisd-0.31.0-darwin-arm64.pkg /tmp/built "$PWD/product/ui/e2e/fixtures/no-noise-floor.svd"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: shots
+          path: /tmp/shots
