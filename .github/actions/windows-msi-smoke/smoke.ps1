@@ -411,14 +411,21 @@ function Assert-Installed($before) {
             throw "scheduled task '$env:BOOT_TASK' does not run two minutes after a start: $($trigger | Out-String)"
         }
         # With nothing to finish it has to succeed, and quietly.
-        Start-ScheduledTask -TaskName $env:BOOT_TASK
-        $end = (Get-Date).AddSeconds(60)
-        do {
-            Start-Sleep -Seconds 1
-            $state = (Get-ScheduledTask -TaskName $env:BOOT_TASK).State
-        } while ($state -eq 'Running' -and (Get-Date) -lt $end)
-        $result = (Get-ScheduledTaskInfo -TaskName $env:BOOT_TASK).LastTaskResult
-        if ($state -eq 'Running' -or $result -ne 0) { throw "scheduled task '$env:BOOT_TASK' is $state and returned $result" }
+        $result = Invoke-BootTask
+        if ($result -ne 0) { throw "scheduled task '$env:BOOT_TASK' returned $result" }
+        # While an update is unfinished the task starts the program that was moved
+        # aside. The stand-in for it always fails.
+        Copy-Item "$env:SystemRoot\System32\whoami.exe" "$binary.old"
+        $result = Invoke-BootTask
+        if ($result -ne 0) { throw "scheduled task '$env:BOOT_TASK' returned $result with a replaced program left behind" }
+        Copy-Item "$env:SystemRoot\System32\whoami.exe" "$binary.old" # the product clears it away
+        New-Item "$binary.old.json" | Out-Null
+        $result = Invoke-BootTask
+        if ($result -eq 0) { throw "scheduled task '$env:BOOT_TASK' did not start the program that an update moved aside" }
+        Remove-Item "$binary.old"
+        $result = Invoke-BootTask
+        if ($result -ne 0) { throw "scheduled task '$env:BOOT_TASK' returned $result with a record and no program beside it" }
+        Remove-Item "$binary.old.json" -ErrorAction SilentlyContinue
     }
 
     $added = @(Get-ChildItem Cert:\LocalMachine\Root | Where-Object { $before.root -notcontains $_.Thumbprint })
@@ -435,6 +442,17 @@ function Assert-Installed($before) {
     $https = Invoke-WebRequest -Uri "https://localhost:$env:PORT/__version" -UseBasicParsing
     if ($https.StatusCode -ne 200) { throw "/__version answered $($https.StatusCode) over a trusted TLS connection" }
     Write-Host "Service running, rule Domain+Private on $env:PORT, data directory private, certificate trusted (TLS verified), setup link printed."
+}
+
+function Invoke-BootTask {
+    Start-ScheduledTask -TaskName $env:BOOT_TASK
+    $end = (Get-Date).AddSeconds(60)
+    do {
+        Start-Sleep -Seconds 1
+        $state = (Get-ScheduledTask -TaskName $env:BOOT_TASK).State
+    } while ($state -eq 'Running' -and (Get-Date) -lt $end)
+    if ($state -eq 'Running') { throw "scheduled task '$env:BOOT_TASK' is still running" }
+    (Get-ScheduledTaskInfo -TaskName $env:BOOT_TASK).LastTaskResult
 }
 
 function New-ProfileDirs {
