@@ -579,8 +579,11 @@ Assert-Removed 'After a purge during an unfinished update'
 if (Test-Path -LiteralPath $dataDir) { throw "PURGE=1 during an unfinished update left $dataDir behind" }
 Write-Host "PURGE=1 removed everything during an unfinished update."
 
-# An upgrade that is cut off, then installed by hand, leaves both versions on
-# record. The older entry shares every file with the newer one, so removing it,
+# An upgrade that is cut off is put right by the same installer.
+#
+# The packages released until 2026-12 took the old version off the record before
+# they installed the new one, and a cut-off upgrade of theirs could leave both
+# there. The older entry shares every file with the newer one, so removing it,
 # even with PURGE=1, may touch nothing that the newer version runs on.
 function Get-Entries {
     # An entry may go while they are read.
@@ -602,7 +605,26 @@ if ($env:NEWER_MSI) {
     if (Get-Entries) { throw "the upgrade was not cut off between the two versions: '$((Get-Entries) -join ', ')' on record" }
     Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'by-hand.log')
     $entries = Get-Entries
-    if ($entries.Count -ne 2) { throw "expected two versions on record after a cut-off upgrade, found '$($entries -join ', ')'" }
+    if ($entries.Count -ne 1) { throw "expected one version on record after a cut-off upgrade, found '$($entries -join ', ')'" }
+    Assert-Installed $before
+    Write-Host "The same installer put a cut-off upgrade right."
+    Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'cut-off-purge.log')
+    Compare-HostState $before (Get-HostState) 'After removing what a cut-off upgrade left'
+
+    # The newer package, except that it looks for no other version.
+    $besides = Join-Path $env:RUNNER_TEMP 'besides.msi'
+    Copy-Item -LiteralPath $msi -Destination $besides
+    $installer = New-Object -ComObject WindowsInstaller.Installer
+    $database = $installer.OpenDatabase($besides, 1)
+    $view = $database.OpenView('DELETE FROM `Upgrade`')
+    $null = $view.Execute()
+    $null = $view.Close()
+    $null = $database.Commit()
+    foreach ($object in $view, $database, $installer) { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
+    Invoke-Msi @('/i', "`"$firstMsi`"") (Join-Path $logs 'older-of-two.log')
+    Invoke-Msi @('/i', "`"$besides`"") (Join-Path $logs 'besides.log')
+    $entries = Get-Entries
+    if ($entries.Count -ne 2) { throw "expected two versions on record, found '$($entries -join ', ')'" }
 
     Start-Copies
     New-UpdaterFolder $updaterCopy
