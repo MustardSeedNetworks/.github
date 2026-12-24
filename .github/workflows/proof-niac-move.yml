@@ -178,14 +178,14 @@ jobs:
           go test -count=1 ./cmd/niac -run '^(TestPrepareServiceDirs.*|TestTheWindowsService.*|TestResolveCommandDataDir|TestResolveServiceDirs.*)$'
 
   linux:
-    if: contains(github.event.head_commit.message, 'on Fedora')
+    if: contains(github.event.head_commit.message, 'on Linux')
     name: Linux, ${{ matrix.route }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        route: [rpm_by_trigger]
+        route: [by_hand, by_trigger, rpm_by_trigger]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -213,9 +213,10 @@ jobs:
       - name: Build two packages from main
         timeout-minutes: 20
         env:
-          KIND: rpm
+          KIND: ${{ startsWith(matrix.route, 'rpm') && 'rpm' || 'deb' }}
         run: bash scripts/release-acceptance/niac-linux-build.sh
       - name: Start Fedora with systemd
+        if: startsWith(matrix.route, 'rpm')
         timeout-minutes: 8
         run: |
           printf 'FROM registry.fedoraproject.org/fedora:44\nRUN dnf install -y systemd dbus-daemon curl ca-certificates libcap iproute procps-ng findutils\n' |
@@ -228,4 +229,4 @@ jobs:
       - name: What the updater and the service logged
         if: always()
         timeout-minutes: 2
-        run: sudo podman exec niac journalctl --no-pager -o short-iso -u 'niac*' | tail -n 200
+        run: sudo ${{ startsWith(matrix.route, 'rpm') && 'podman exec niac' || '' }} journalctl --no-pager -o short-iso -u 'niac*' | tail -n 200

@@ -49,7 +49,13 @@ def unfinished() -> str:
     return sh("find /var/lib -maxdepth 4 -path '*-update-*' -name attempt.json")[1]
 
 
+def setup_pending() -> bool:
+    """Whether the running service still asks for its first account."""
+    return "Setup pending" in sh(f"journalctl _PID={pid()} --no-pager -o cat")[1]
+
+
 def holds(when: str) -> None:
+    check(not setup_pending(), f"{when}: the administrator is still there")
     got = (on(), sh(f"cat {KEPT}")[1], unfinished())
     check(got == ("0.163.0 ii", "mine", ""), f"{when}: 0.163.0 is on with the data, and nothing is unfinished", got)
 
@@ -58,8 +64,12 @@ if RPM:
     print("      container:", sh("systemctl is-system-running --wait; . /etc/os-release; echo $PRETTY_NAME")[1], flush=True)
 code, out = sh("rpm -i /rel/v0.162.0/*.rpm" if RPM else "DEBIAN_FRONTEND=noninteractive dpkg -i /rel/v0.162.0/niac_0.162.0_amd64.deb")
 check(code == 0 and up("0.162.0"), "main's package installs, and answers", out)
-# The password goes nowhere.
-check(sh("niac setup --generate-password --updates off >/dev/null 2>&1")[0] == 0 and up("0.162.0"), "it is set up")
+# As DEPLOYMENT.md says: the service stopped, and as its own account. The password is not kept.
+sh("systemctl stop niac")
+code, out = sh(f"runuser -u niac -- env HOME=/var/lib/niac niac setup --data-dir {DATA} --generate-password --updates off | grep -v ^Password")
+sh("systemctl start niac")
+check("created" in out and up("0.162.0"), "it is set up", out)
+check(not setup_pending(), "main has its administrator", out)
 sh(f"mkdir -p $(dirname {KEPT}); echo mine > {KEPT}; chown -R niac:niac {DATA}/library")
 
 if sys.argv[1] == "by_hand":
