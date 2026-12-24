@@ -8,6 +8,14 @@ set -u
 NAME=$1 TO=0.99.0
 HERE=${BASH_SOURCE%/*}
 
+# macOS asks for a password when the last trusted certificate goes, and nobody can
+# answer here. With another one there, a removal goes through as it does once
+# somebody has given the password; certificate.sh has the case without an answer.
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout /dev/null -out /tmp/another.pem -subj "/CN=another" 2>/dev/null &&
+  perl -e 'alarm shift; exec @ARGV or exit 127' 120 security add-trusted-cert -d -r trustRoot \
+    -k /Library/Keychains/System.keychain /tmp/another.pem ||
+  { echo "::error::cannot trust another certificate"; exit 1; }
+
 runs() { launchctl print "system/com.$NAME" | awk '$1 == "runs" { print $3 }'; }
 # uninstall <wanted status>: 0 for removed, 1 for refused.
 uninstall() {
