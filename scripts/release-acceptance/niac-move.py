@@ -1458,7 +1458,7 @@ class Move(windows.Acceptance):
 
         both = ["0.162.0", "0.163.0"]
 
-        def cut(when: Callable[[], bool], then: Callable[[], object], hits: list[str]) -> Callable[[], None]:
+        def cut(when: Callable[[], bool], then: Callable[[], object], hits: list[str], power: Callable[[], None]) -> Callable[[], None]:
             def wait() -> None:
                 until = time.monotonic() + 280
                 while time.monotonic() < until and not noted.exists():
@@ -1466,7 +1466,7 @@ class Move(windows.Acceptance):
                 while time.monotonic() < until and not when():
                     time.sleep(0.002)
                 on_record, running = self.recorded(), self.installers()
-                self.power()
+                power()
                 hits.append(f"on record {on_record}, noted: {noted.exists()}, running: {running}")
                 time.sleep(3)
                 then()
@@ -1485,6 +1485,10 @@ class Move(windows.Acceptance):
                 return when()
             return now
 
+        def only_installer() -> None:
+            subprocess.run(["taskkill", "/F", "/IM", "msiexec.exe"], capture_output=True, check=False)
+
+        both_there = lambda: bool(self.installers()) and not time.sleep(0.25)
         removing = lambda: bool(self.installers()) and not time.sleep(0.5)
 
         def repair() -> Callable[[], bool]:
@@ -1497,13 +1501,15 @@ class Move(windows.Acceptance):
             return now
         begins, runs_on = repair(), repair()
         for what, when, then, stays, says in (
-                ("the removal has begun", removing, lambda: None, False, ""),
+                ("only its installer ends as the removal begins", both_there, lambda: None, False, "update.interrupted_undone"),
+                ("only its installer ends in the middle of the removal", removing, lambda: None, False, "update.interrupted_undone"),
+                ("the removal has begun", removing, lambda: None, False, "update.interrupted_undone"),
                 ("only the installed release is on record", lambda: self.recorded() == ["0.162.0"], lambda: None, False, ""),
                 ("the repair begins", losing(begins), lambda: None, False, "update.other_entry_removed"),
                 ("the repair has run for a second", losing(lambda: runs_on() and not time.sleep(1)), lambda: None, False, "update.other_entry_removed"),
                 ("the removal has begun, and the package to repair with goes too", removing, without_package, True, "update.other_entry_kept")):
             hits: list[str] = []
-            watcher = threading.Thread(target=cut(when, then, hits), daemon=True)
+            watcher = threading.Thread(target=cut(when, then, hits, only_installer if "only its installer" in what else self.power), daemon=True)
             said = self.cut_off(f"an undo, between the two packages, and again when {what}", between, undo=True, then=watcher.start, again=watcher, both=both if stays else None)
             print("      cut again:", hits, flush=True)
             self.check(bool(hits), "it was cut off again there", str(hits))
@@ -1628,6 +1634,7 @@ class Move(windows.Acceptance):
         if not both:
             kept = [x.name for x in (windows.DATA / ".niac-updating").glob("*")]
             self.check(kept in ([], ["lock"]), "the updater keeps nothing for a repair any more", str(kept))
+            print("      a rule as Windows keeps it:", self.ps("(Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\FirewallRules').PSObject.Properties.Value | Where-Object { $_ -like '*NiAC web*' }").stdout.strip(), flush=True)
             print("      firewall rule and trust, before and after:", rules, self.rules(), trusted, self.trusted(), flush=True)
         if not whole:
             self.installer_logs(what)
