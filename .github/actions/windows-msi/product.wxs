@@ -36,7 +36,7 @@
     <!-- The old version goes inside the new one's transaction, so an upgrade that
          fails, over a service that does not start for one, puts it back. By
          default it would be gone before the new one is tried. -->
-    <MajorUpgrade Schedule="afterInstallInitialize"
+    <MajorUpgrade Schedule="afterInstallExecute"
                   DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
@@ -60,14 +60,6 @@
     <Property Id="PURGEDIR">
       <RegistrySearch Id="DataDirSearch" Root="HKLM" Key="Software\$(var.Manufacturer)\$(var.ProductName)"
                       Name="DataDir" Type="raw" Bitness="always64" />
-    </Property>
-
-    <!-- The settings an operator gave the service. Replacing an older version
-         removes its service and so its settings, before this one is installed;
-         AppSearch reads them first. -->
-    <Property Id="SERVICEENVIRONMENT">
-      <RegistrySearch Id="ServiceEnvironmentSearch" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\$(var.ServiceName)"
-                      Name="Environment" Type="raw" Bitness="always64" />
     </Property>
 
     <StandardDirectory Id="ProgramFiles64Folder">
@@ -114,11 +106,6 @@
         <util:RemoveFolderEx Property="PURGEDIR" On="uninstall" Condition="PURGE = &quot;1&quot; AND NOT UPGRADINGPRODUCTCODE" />
       </Component>
 
-      <Component Id="ServiceEnvironment" Directory="INSTALLFOLDER" Condition="SERVICEENVIRONMENT">
-        <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\$(var.ServiceName)" Name="Environment"
-                       Value="[SERVICEENVIRONMENT]" Type="multiString" KeyPath="yes" />
-      </Component>
-
       <Component Id="Firewall" Directory="INSTALLFOLDER" Condition="FIREWALL = &quot;1&quot;">
         <RegistryValue Root="HKLM" Key="Software\$(var.Manufacturer)\$(var.ProductName)" Name="Firewall"
                        Value="1" Type="integer" KeyPath="yes" />
@@ -154,14 +141,32 @@
     <CustomAction Id="SetupReset" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
-    <!-- A REG_MULTI_SZ read by a search and written back gains an empty string
-         at each end, and Windows stops reading a service's environment at the
-         first one. An install that cannot put this right must fail: the
-         service would start without its settings. -->
-    <SetProperty Id="TrimServiceEnvironment" Sequence="execute" Before="TrimServiceEnvironment"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\$(var.ServiceName)'; $kept = @((Get-ItemProperty -LiteralPath $key).Environment | Where-Object { $_ }); Set-ItemProperty -LiteralPath $key -Name Environment -Type MultiString -Value $kept&quot;" />
-    <CustomAction Id="TrimServiceEnvironment" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+    <!-- Replacing an older version removes its service, and with it what an operator
+         set on that: environment, recovery and delayed start. So the first steps of
+         all, before the older version goes, note these where only administrators
+         read, and stop the service. No value passes through a property or a
+         command line, which a log would show.
+         If the upgrade fails, Windows makes the older service again without them.
+         It does not start it, because the older version's own steps found it
+         stopped: UndoService runs last, writes them back, and then starts it.
+         Settings that an install that was cut off left noted are still the right
+         ones, except for an environment that was set since. -->
+    <SetProperty Id="UndoService" Sequence="execute" Before="UndoService"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$service = 'HKLM:\SYSTEM\CurrentControlSet\Services\$(var.ServiceName)'; $kept = 'HKLM:\SOFTWARE\$(var.Manufacturer)\$(var.ProductName)\ServiceKept'; $was = (Get-ItemProperty -LiteralPath $kept -ErrorAction SilentlyContinue).Was; if ($was -and (Test-Path -LiteralPath $service)) { $from = Get-Item -LiteralPath $kept; foreach ($name in $from.GetValueNames()) { if ($name -notin 'Was', 'Back') { $null = New-ItemProperty -LiteralPath $service -Name $name -PropertyType $from.GetValueKind($name) -Value $from.GetValue($name, $null, 'DoNotExpandEnvironmentNames') -Force } }; Write-Output 'The service has its settings again'; $from.Close(); Remove-Item -LiteralPath $kept -Recurse; if ($was -eq 'Running') { sc.exe start '$(var.ServiceName)' | Out-Null } }&quot;" />
+    <CustomAction Id="UndoService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback"
+                  Impersonate="no" Return="ignore" />
+    <SetProperty Id="KeepService" Sequence="execute" Before="KeepService"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $service = 'HKLM:\SYSTEM\CurrentControlSet\Services\$(var.ServiceName)'; $kept = 'HKLM:\SOFTWARE\$(var.Manufacturer)\$(var.ProductName)\ServiceKept'; $old = Get-ItemProperty -LiteralPath $kept -ErrorAction SilentlyContinue; $again = $old.Was -and -not $old.Back; if (-not $again) { if (Test-Path -LiteralPath $kept) { Remove-Item -LiteralPath $kept -Recurse }; $null = New-Item -Path $kept -Force; $acl = New-Object System.Security.AccessControl.RegistrySecurity; $acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)'); Set-Acl -LiteralPath $kept -AclObject $acl }; $running = Get-Service -Name '$(var.ServiceName)' -ErrorAction SilentlyContinue; if (-not $running) { exit 0 }; $names = 'Environment', 'FailureActions', 'FailureActionsOnNonCrashFailures', 'FailureCommand', 'RebootMessage', 'DelayedAutostart'; if ($again) { $names = @('Environment') }; $from = Get-Item -LiteralPath $service; foreach ($name in $from.GetValueNames()) { if ($name -in $names) { $null = New-ItemProperty -LiteralPath $kept -Name $name -PropertyType $from.GetValueKind($name) -Value $from.GetValue($name, $null, 'DoNotExpandEnvironmentNames') -Force } }; $was = 'Running'; if ($running.Status -eq 'Stopped') { $was = 'Stopped' }; $null = New-ItemProperty -LiteralPath $kept -Name Was -Value $was -Force; try { $running | Stop-Service -Force -NoWait; $running.WaitForStatus('Stopped', '00:01:00') } catch { Write-Output ('The service has not stopped yet: ' + $_) }&quot;" />
+    <CustomAction Id="KeepService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="check" />
+    <SetProperty Id="PutServiceBack" Sequence="execute" Before="PutServiceBack"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $service = 'HKLM:\SYSTEM\CurrentControlSet\Services\$(var.ServiceName)'; $kept = 'HKLM:\SOFTWARE\$(var.Manufacturer)\$(var.ProductName)\ServiceKept'; if (-not (Get-ItemProperty -LiteralPath $kept).Was) { exit 0 }; $from = Get-Item -LiteralPath $kept; foreach ($name in $from.GetValueNames()) { if ($name -notin 'Was', 'Back') { $null = New-ItemProperty -LiteralPath $service -Name $name -PropertyType $from.GetValueKind($name) -Value $from.GetValue($name, $null, 'DoNotExpandEnvironmentNames') -Force } }; $null = New-ItemProperty -LiteralPath $kept -Name Back -Value 1 -Force; Write-Output 'The service has its settings again'&quot;" />
+    <CustomAction Id="PutServiceBack" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="check" />
+    <SetProperty Id="ForgetService" Sequence="execute" Before="ForgetService"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$service = 'HKLM:\SYSTEM\CurrentControlSet\Services\$(var.ServiceName)'; $kept = 'HKLM:\SOFTWARE\$(var.Manufacturer)\$(var.ProductName)\ServiceKept'; if (Test-Path -LiteralPath $kept) { Remove-Item -LiteralPath $kept -Recurse }&quot;" />
+    <CustomAction Id="ForgetService" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="commit"
+                  Impersonate="no" Return="ignore" />
 
     <SetProperty Id="TrustCert" Value="&quot;[#ProductExe]&quot; install-ca --wait 60s" Before="TrustCert" Sequence="execute" />
     <CustomAction Id="TrustCert" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
@@ -288,6 +293,10 @@
          removing the older entry removes no file, and none of the steps below may
          touch what the newer version runs on: $Binary=2 is "the program goes". -->
     <InstallExecuteSequence>
+      <Custom Action="UndoService" After="InstallInitialize" Condition="NOT Installed" />
+      <Custom Action="KeepService" After="UndoService" Condition="NOT Installed" />
+      <Custom Action="ForgetService" After="KeepService" Condition="NOT Installed OR (REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE)" />
+      <InstallExecute After="ForgetService" Condition="NOT Installed" />
       <Custom Action="CheckUpdate" Before="StopServices"
               Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE AND PURGE &lt;&gt; &quot;1&quot;" />
       <Custom Action="EnableTasks" After="CheckUpdate"
@@ -304,8 +313,8 @@
       <Custom Action="WaitForFiles" Before="DeleteServices"
               Condition="NOT REMOVE~=&quot;ALL&quot; OR $Binary=2 OR UPGRADINGPRODUCTCODE" />
       <Custom Action="SetupReset" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot;" />
-      <Custom Action="TrimServiceEnvironment" After="InstallServices"
-              Condition="SERVICEENVIRONMENT AND NOT REMOVE~=&quot;ALL&quot;" />
+      <!-- After the package's own recovery options have been set. -->
+      <Custom Action="PutServiceBack" Before="StartServices" Condition="NOT Installed" />
       <Custom Action="UntrustCert" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="TrustCert" After="StartServices"
