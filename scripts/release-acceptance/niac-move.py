@@ -1369,7 +1369,7 @@ class Move(windows.Acceptance):
     def finish_cut_recorded(self) -> None:
         """The cut that depends on the moment, again and again: as the new release gets onto the record, and a little later each time."""
         self.log_installer()
-        for wait in (0, 0, 0, 0.05, 0.2, 0.5, 1):
+        for wait in (0, 0, 0, 0.01, 0.02, 0.05, 0.05):
             def recorded(wait: float = wait) -> bool:
                 if "0.163.0" not in self.recorded():
                     return False
@@ -1490,21 +1490,14 @@ class Move(windows.Acceptance):
         after = self.state()
         print("      after:", json.dumps(after), flush=True)
         records = [r.split()[-1] for r in after["records"]]
-        whole = self.program() in records and self.version(NIAC) == self.program() and self.saved() == "before" and not self.found()
-        self.check(whole, f"after a start NIAC answers, {self.program()} is on record, and the data is there", f"{self.found()} {said}")
+        whole = records == [self.program()] and self.version(NIAC) == self.program() and self.saved() == "before" and not self.found()
+        self.check(whole, f"after a start NIAC answers, {self.program()} is the one on record, and the data is there", f"{self.found()} {said}")
         self.check(self.firewall_open() == (firewall == "1"), "the firewall is as it was before")
         self.after_start()  # the next run clears away what the last one still ran from
         left = [p.name for p in (windows.PROGRAMS / "NiAC").glob("niac.exe.*")]
         self.check(not left, "nothing is left beside the program", str(left))
         if not whole:
             self.installer_logs(what)
-        if len(records) != 1:
-            print("       listed twice:", records, flush=True)
-            run = self.update()
-            self.wait_up(NIAC)
-            after = self.state()
-            self.check(run.returncode == 0 and [r.split()[-1] for r in after["records"]] == ["0.163.0"] and self.program() == self.version(NIAC) == "0.163.0"
-                       and self.saved() == "before", "the next update runs, and NIAC is listed once again", f"{after}\n{(run.stdout + run.stderr)[-1500:]}")
         for path in Path("C:/Windows/Temp").glob("MSI*.LOG"):
             with contextlib.suppress(OSError):
                 path.unlink()

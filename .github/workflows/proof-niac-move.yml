@@ -33,7 +33,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: 3f29889e5d5da8b3b844a6c292ea98f6f82b6ba6
+          ref: a8820e334aaa3f14a690563ab2b560563819ecbb
           path: roots-new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
