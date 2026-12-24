@@ -41,9 +41,12 @@ jobs:
           repository: MustardSeedNetworks/roots
           ref: v0.77.0
           path: roots-api
-      # NIAC's main is on the accounts API of 0.77.0; only the updater is new here.
+      # NIAC's main is on 0.77.0; only the updater is new here.
       - shell: bash
-        run: rm -rf roots-new/pkg/{credstore,totp} && cp -R roots-api/pkg/{credstore,totp} roots-new/pkg/
+        run: |
+          rm -rf roots-api/pkg/{update,instance,release}
+          cp -R roots-new/pkg/{update,instance,release} roots-api/pkg/
+          rm -rf roots-new && mv roots-api roots-new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
