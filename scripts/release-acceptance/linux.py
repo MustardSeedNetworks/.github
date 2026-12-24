@@ -34,6 +34,7 @@ from common import (
     SIBLINGS_TTL,
     Report,
     browser_result,
+    by_hand,
     download,
     is_version,
     last_releases,
@@ -41,6 +42,7 @@ from common import (
     plain,
     releases_in,
     the_package,
+    turned_down,
 )
 
 BROWSER_IMAGE = "accept-browser"
@@ -385,12 +387,22 @@ class Acceptance(Report):
                        f"{product.name}: the upgrade from {old} keeps the choice about updates", f"was {chosen or 'none'}, is {now or 'none'}")
             self.sign_in(product, f"after the upgrade from {old}")
 
-    def update_itself(self, releases: str) -> None:
+    def update_itself(self, releases: str, manual: bool) -> None:
         """The previous release installs the new one with its own updater, and undoes it when it does not start."""
         for product in self.products:
             old, new = map(plain, self.versions[product.name][:2])
             update = f"{product.binary} update --source {releases} 2>&1"
             self.start()
+            if manual:
+                self.first_run(product, self.install([product], 0))
+                marked, pid = self.mark(product), f"systemctl show -p MainPID --value {product.service}"
+                before, run = self.sh(pid).stdout.strip(), self.sh(update, timeout=1200)
+                self.turned_down(product.name, (run.returncode, run.stdout), (before, self.sh(pid).stdout.strip()), self.version(product),
+                                 self.sh("find /var/lib -maxdepth 4 -name '.*-update-*'").stdout.strip(),
+                                 self.sh(f"find {product.data} -name update-status.json -exec cat {{}} +").stdout)
+                self.check(self.sh(marked).returncode == 0, f"{product.name}: a refused update keeps its data, settings and logs")
+                self.sign_in(product, "after a refused update")
+                continue
             # An updater swaps directories in one step where the file system can, and moves them one by one where it cannot.
             print(f"{self.distro}: the data is on {self.sh('stat -f -c %T /var/lib').stdout.strip()}", flush=True)
             self.first_run(product, self.install([product], 0))
@@ -484,7 +496,7 @@ systemctl start {product.service}-update.path; exit $code""", timeout=1200)
         self.sign_in(product, f"after {after} was rolled back")
 
 
-def required(distro: str, products: list[Product], versions: dict[str, tuple[str, ...]], gate: bool) -> list[str]:
+def required(distro: str, products: list[Product], versions: dict[str, tuple[str, ...]], gate: bool, manual: bool = False) -> list[str]:
     """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
     names = []
     for product in products:
@@ -514,7 +526,9 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
                        f"the upgrade from {start} offers no new setup link", f"the upgrade from {start} keeps its data, settings and logs",
                        f"the upgrade from {start} keeps the choice about updates",
                        f"sign-in works after the upgrade from {start}"]
-        if gate:
+        if manual:
+            checks += [*first_run, turned_down(old, new), "a refused update keeps its data, settings and logs", "sign-in works after a refused update"]
+        elif gate:
             old, new = plain(old), plain(new)
             checks += [*first_run, f"{old} updates itself to {new}", "sign-in works after it updated itself",
                        f"an update is rolled back to {old}", "sign-in works after an update was rolled back",
@@ -524,7 +538,7 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
                        *first_run, f"the update gets as far as starting {new}",
                        f"an update to {new} that does not start is undone, and {old} runs again", "sign-in works after an update that was undone"]
         names += [f"{product.name}: {check}" for check in checks]
-        names += [f"install {product.name} new release"] * 4 + [f"install {product.name} older release"] + [f"install {product.name} previous release"] * (3 if gate else 1)
+        names += [f"install {product.name} new release"] * 4 + [f"install {product.name} older release"] + [f"install {product.name} previous release"] * (2 if manual else 3 if gate else 1)
     names.append(f"After {'a purge' if distro == 'ubuntu' else 'an uninstall and deleting the data'}, the system is as it was before the install")
     return names + ["purge"] * (distro == "ubuntu")
 
@@ -600,6 +614,7 @@ def main() -> int:
         (browser / name).write_bytes((HERE / name).read_bytes())
     subprocess.run(["podman", "run", "--rm", "-v", f"{browser}:/work:Z", "-w", "/work", BROWSER_IMAGE, "npm", "ci", "--silent"], check=True)
 
+    manual = bool(args.releases) and by_hand(args.releases)
     failed = 0
     for distro in args.distro:
         run = Acceptance(distro, products, packages, versions, browser, {p.name for p in products} - builds.keys() if builds else set())
@@ -609,11 +624,11 @@ def main() -> int:
             # An administrator may skip a release, so the new one opens data that is two older.
             run.upgrade(start=2)
             if args.releases:
-                run.update_itself("/packages/releases")
+                run.update_itself("/packages/releases", manual)
         finally:
             if not args.keep:
                 run.stop()
-        failed += run.finish(required(distro, products, versions, bool(args.releases)))
+        failed += run.finish(required(distro, products, versions, bool(args.releases), manual))
     return 1 if failed else 0
 
 

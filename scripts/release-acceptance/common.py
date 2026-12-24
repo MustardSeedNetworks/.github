@@ -20,6 +20,7 @@ CODE = re.compile(r"(code=)[A-Za-z0-9-]+")
 SIBLINGS_TTL = 31
 SETUP_LINK = r"https://localhost:{port}/setup#code=[A-Za-z0-9-]+"
 DRY_RUN = "0.0.0-dryrun-"
+OLD_PROVENANCE, NEW_PROVENANCE = "-slsa-provenance.intoto.jsonl", "-provenance.intoto.jsonl"
 
 
 class Known(NamedTuple):
@@ -109,6 +110,23 @@ class Report:
         word = "PASS" if ok else "NOTE" if elsewhere else "FAIL"
         print(f"{word}  {self.system}: {what}" + (f"\n      {detail}" if detail and not ok else ""), flush=True)
         return ok
+
+    def turned_down(self, name: str, run: tuple[int, str], pids: tuple[str, str], running: str, left: str, status: str) -> None:
+        """The previous release looks for the provenance under its old name, so it must refuse the new one before it changes anything."""
+        old, new = self.versions[name][:2]
+        code, output = run
+        try:
+            outcome = json.loads(status)["outcome"]
+        except (ValueError, KeyError, TypeError):
+            outcome = "none"
+        wrong = [what for ok, what in (
+            (code != 0, "the update exited 0"),
+            (OLD_PROVENANCE in output, "it does not say that the provenance is missing"),
+            (is_version(running, old), f"{running or 'nothing'} runs"),
+            (bool(pids[0]) and pids[0] == pids[1], f"the service's process was {pids[0] or 'none'} and is {pids[1] or 'none'}"),
+            (not left, f"left behind: {left}"),
+            (outcome == "failed", f"the update status says {outcome}")) if not ok]
+        self.check(not wrong, f"{name}: {turned_down(old, new)}", "\n".join([*wrong, output[-1500:]]))
 
     def switchers(self, lists: dict[str, set[str]]) -> None:
         """Checks what each product's app switcher lists, by product name.
@@ -213,6 +231,20 @@ def version_in(package: Path) -> str:
 def releases_in(folder: Path, before: int = 1) -> tuple[str, ...]:
     """The same, from a folder that fetch.py filled."""
     return tuple((folder / name).read_text(encoding="utf-8").strip() for name in ("previous", "latest", "older")[:before + 1])
+
+
+def by_hand(folder: Path) -> bool:
+    """Whether the updater of the previous release cannot find the provenance of the one under test, from a folder that fetch.py filled.
+
+    Releases built on roots 0.77 name that file anew. The release that starts
+    with it has to be installed by hand, so refusing it is right.
+    """
+    old, new = ({path.name for path in (folder / tag).glob("*.intoto.jsonl")} for tag in releases_in(folder))
+    return bool(old) and all(name.endswith(OLD_PROVENANCE) for name in old) and new == {name.replace(OLD_PROVENANCE, NEW_PROVENANCE) for name in old}
+
+
+def turned_down(old: str, new: str) -> str:
+    return f"{plain(old)} refuses {plain(new)}, whose provenance has a new name, and is left as it was"
 
 
 def the_package(folder: Path, pattern: str) -> Path:

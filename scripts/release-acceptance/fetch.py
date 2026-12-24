@@ -21,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from common import download, last_releases
+from common import NEW_PROVENANCE, OLD_PROVENANCE, download, last_releases
 
 # The installers a gate runs, with everything the products check them by. It does
 # not install the release's other files: the packages for arm64 on Linux and
@@ -29,7 +29,7 @@ from common import download, last_releases
 LINUX = ["*_amd64.deb*", "*_all.deb*", "*.x86_64.rpm*", "*.noarch.rpm*", "checksums.txt*"]
 PATTERNS = [*LINUX, "*-darwin-arm64.pkg*", "*-windows-amd64.msi*",
             "*-windows-amd64.zip*",  # what an updater without .msi support installs
-            "*-slsa-provenance*"]
+            "*-provenance.intoto.jsonl*"]  # the old name, <product>-slsa-provenance, and the new one
 
 
 def assets(repo: str, tag: str) -> str:
@@ -41,6 +41,20 @@ def assets(repo: str, tag: str) -> str:
     return listed
 
 
+def misnamed(repo: str, go_mod: str, files: set[str]) -> str:
+    """What is wrong with the name of the release's provenance: the updater built into it looks for one name, and so does the release after it."""
+    roots = re.search(r"MustardSeedNetworks/roots v(\d+)\.(\d+)", go_mod)
+    if not roots:
+        return "its go.mod names no version of roots"
+    product = {"niac-go": "niac", "trellis": "trellisd"}.get(repo, repo)
+    names = [product + OLD_PROVENANCE, product + NEW_PROVENANCE]
+    if (int(roots[1]), int(roots[2])) >= (0, 77):
+        names.reverse()
+    wanted, other = names
+    found = sorted(name for name in files if name.endswith(".intoto.jsonl"))
+    return "" if found == [wanted] else f"with roots {roots[1]}.{roots[2]} its provenance must be {wanted}, and not {other}; it has {', '.join(found) or 'none'}"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo", required=True)
@@ -49,6 +63,11 @@ def main() -> int:
     args = parser.parse_args()
     previous, new, older = last_releases(args.repo, args.tag, before=2)
     listed = {tag: assets(args.repo, tag) for tag in (previous, older, new)}
+    go_mod = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw", f"repos/MustardSeedNetworks/{args.repo}/contents/go.mod?ref={new}"],
+                            check=True, capture_output=True, text=True).stdout
+    if wrong := misnamed(args.repo, go_mod, {line.split(" ")[0] for line in listed[new].splitlines()}):
+        print(f"::error::{args.repo} {new}: {wrong}")
+        return 1
     # Only the Linux run starts from the older one.
     for tag, patterns in ((previous, PATTERNS), (older, LINUX), (new, PATTERNS)):
         download(args.repo, tag, patterns, args.into / tag)

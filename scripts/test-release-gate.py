@@ -5,6 +5,7 @@ lists, and that a check that did not run is a failure. No product is installed."
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -22,12 +23,14 @@ from xml.etree import ElementTree
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts" / "release-acceptance"))
 
+import fetch
 import linux
 import macos
 import windows
 from common import (
     Crasher,
     Report,
+    by_hand,
     is_version,
     last_releases,
     releases_in,
@@ -223,6 +226,81 @@ class UpdateFromSettings(unittest.TestCase):
         ):
             with self.subTest(why):
                 self.assertEqual([passed], self.update(windows.PRODUCTS[0], updating, after)[0])
+
+
+class RenamedProvenance(unittest.TestCase):
+    """The updaters of releases before roots 0.77 look for the provenance under its old name."""
+
+    OLD, NEW = "stem-slsa-provenance.intoto.jsonl", "stem-provenance.intoto.jsonl"
+
+    def test_only_the_first_release_with_the_new_name_is_installed_by_hand(self) -> None:
+        for old, new, manual in (([self.OLD], [self.OLD], False), ([self.OLD], [self.NEW], True), ([self.NEW], [self.NEW], False),
+                                 ([self.NEW], [self.OLD], False), ([self.OLD], [self.OLD, self.NEW], False), ([self.OLD], [], False),
+                                 ([], [self.NEW], False), ([self.OLD], ["seed-provenance.intoto.jsonl"], False)):
+            with self.subTest(old=old, new=new), tempfile.TemporaryDirectory() as folder:
+                for name, tag, files in (("previous", "v0.55.0", old), ("latest", "v0.56.0", new)):
+                    (Path(folder) / name).write_text(tag + "\n", encoding="utf-8")
+                    (Path(folder) / tag).mkdir()
+                    for file in files:
+                        (Path(folder) / tag / file).touch()
+                self.assertEqual(manual, by_hand(Path(folder)))
+
+    def test_a_release_has_the_name_its_updater_looks_for(self) -> None:
+        for repo, roots, files, right in (
+            ("stem", "v0.76.1", {self.OLD}, True), ("stem", "v0.76.1", {self.NEW}, False), ("stem", "v0.77.0", {self.NEW, "a.deb"}, True),
+            ("stem", "v0.77.0", {self.OLD}, False), ("stem", "v1.0.0", {self.OLD, self.NEW}, False), ("stem", "v0.100.0", {self.NEW}, True),
+            ("stem", "v0.77.0", set(), False), ("niac-go", "v0.77.0", {"niac-provenance.intoto.jsonl"}, True),
+            ("trellis", "v0.77.0", {"trellisd-provenance.intoto.jsonl"}, True), ("trellis", "v0.77.0", {"trellis-provenance.intoto.jsonl"}, False),
+        ):
+            with self.subTest(repo=repo, roots=roots, files=files):
+                self.assertEqual(right, not fetch.misnamed(repo, f"\tgithub.com/MustardSeedNetworks/roots {roots}\n", files))
+        self.assertTrue(fetch.misnamed("stem", "", {self.NEW}))
+
+    def fetched(self, old: str, new: str, roots: str) -> bool | None:
+        """Whether the gate then expects a refusal, or None if it stops at the names."""
+        names, empty = {"v0.55.0": old, "v0.56.0": new, "v0.54.0": old}, hashlib.sha256().hexdigest()
+
+        def download(_: str, tag: str, __: list[str], into: Path) -> None:
+            into.mkdir()
+            (into / names[tag]).touch()
+
+        go_mod = subprocess.CompletedProcess([], 0, f"github.com/MustardSeedNetworks/roots {roots}\n", "")
+        with (tempfile.TemporaryDirectory() as work, mock.patch("fetch.last_releases", return_value=("v0.55.0", "v0.56.0", "v0.54.0")),
+              mock.patch("fetch.subprocess.run", return_value=go_mod), mock.patch("fetch.download", download),
+              mock.patch("fetch.assets", lambda _, tag: f"{names[tag]} sha256:{empty}"), mock.patch.dict(os.environ, {"GITHUB_ACTIONS": ""}),
+              mock.patch("sys.argv", ["fetch.py", "--repo", "stem", "--into", work]), contextlib.redirect_stdout(io.StringIO())):
+            return None if fetch.main() else by_hand(Path(work))
+
+    def test_a_forgotten_rename_never_passes_as_a_refusal(self) -> None:
+        for old, new, roots, expected in (
+            (self.OLD, self.OLD, "v0.76.1", False), (self.OLD, self.NEW, "v0.77.0", True), (self.NEW, self.NEW, "v0.77.0", False),
+            (self.OLD, self.OLD, "v0.77.0", None), (self.NEW, self.OLD, "v0.77.0", None),  # forgotten
+            (self.OLD, self.NEW, "v0.76.1", None), (self.NEW, self.NEW, "v0.76.1", None),  # too early
+        ):
+            with self.subTest(old=old, new=new, roots=roots):
+                self.assertIs(expected, self.fetched(old, new, roots))
+
+    def test_a_refusal_must_leave_everything_as_it_was(self) -> None:
+        said, failed = f"open {self.OLD}: no such file", '{"outcome":"failed"}'
+        right = ((1, said), ("7", "7"), "0.54.0", "", failed)
+        for why, place, value in (
+            ("", 0, right[0]), ("it succeeded", 0, (0, said)), ("another reason", 0, (1, "no space left")), ("another process", 1, ("7", "8")),
+            ("no process", 1, ("", "")), ("the new release runs", 2, "0.55.0"), ("nothing runs", 2, ""), ("a folder is left", 3, "/var/lib/.stem-update-A"),
+            ("no status", 4, ""), ("another status", 4, '{"outcome":"updated"}'),
+        ):
+            with self.subTest(why), contextlib.redirect_stdout(io.StringIO()):
+                run = report()
+                run.turned_down("stem", *right[:place], value, *right[place + 1:])
+                self.assertEqual(result(run, [])[0], int(bool(why)))
+
+    def test_the_refusal_is_required_instead_of_the_updates(self) -> None:
+        tags, versions = {"stem": ("v0.54.0", "v0.55.0", "v0.53.0")}, {"stem": ("0.54.0", "0.55.0")}
+        stem = {module: [p for p in module.PRODUCTS if p.name == "stem"] for module in (linux, macos, windows)}
+        for names in (linux.required("ubuntu", stem[linux], tags, True, True), macos.required(stem[macos], versions, True, True),
+                      windows.required(stem[windows], versions, set(), True, True)):
+            self.assertEqual(1, names.count("stem: 0.54.0 refuses 0.55.0, whose provenance has a new name, and is left as it was"))
+            self.assertIn("stem: sign-in works after a refused update", names)
+            self.assertFalse([name for name in names if "updates itself" in name or "undone" in name])
 
 
 class Blocked(unittest.TestCase):
