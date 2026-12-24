@@ -115,4 +115,41 @@ foreach ($after in 'the old service is gone', 'the new service is there') {
   Write-Host "  service: $((Get-Service Trellis -ErrorAction SilentlyContinue).Status)"
   $null = Install 'gone6' '/x' 'trellis-selftest-newer.msi'
 }
+# 6: the uninstall after a cut removes the noted settings; so does a first install that fails
+$note = 'HKLM:\SOFTWARE\Mustard Seed Networks\Trellis\ServiceKept'
+$null = Install 'fresh7' '/i' 'trellis-selftest.msi'
+$null = New-Item $note; $null = New-ItemProperty $note -Name Was -Value Running
+$null = Install 'gone7' '/x' 'trellis-selftest.msi'
+# 7: the settings cannot be noted
+$null = Install 'fresh8' '/i' 'trellis-selftest.msi'
+Set-Operator
+$was = Get-Settings; $process = (Get-CimInstance Win32_Service -Filter "Name='Trellis'").ProcessId
+$parent = Split-Path $note
+$before = Get-Acl $parent; $acl = Get-Acl $parent
+$system = New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'
+$acl.AddAccessRule((New-Object Security.AccessControl.RegistryAccessRule $system, 'CreateSubKey', 'Deny'))
+Set-Acl $parent $acl
+$null = Install 'cannot-note' '/i' 'trellis-selftest-newer.msi'
+Set-Acl $parent $before
+$acl = Get-Acl $parent; $acl.PurgeAccessRules($system); $acl.AddAccessRule((New-Object Security.AccessControl.RegistryAccessRule $system, 'FullControl', 'ContainerInherit', 'None', 'Allow')); Set-Acl $parent $acl
+Show-Difference 'cannot be noted' $was (Get-Settings)
+Write-Host "  service: $((Get-Service Trellis).Status), the same process: $($process -eq (Get-CimInstance Win32_Service -Filter "Name='Trellis'").ProcessId)"
+# 8: they cannot be written back
+$deny = Start-ThreadJob -ArgumentList $note {
+  param($note)
+  while (-not (Get-ItemProperty $note -ErrorAction SilentlyContinue).Was) { Start-Sleep -Milliseconds 20 }
+  $acl = Get-Acl $note
+  $acl.AddAccessRule((New-Object Security.AccessControl.RegistryAccessRule (New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'), 'ReadKey', 'Deny'))
+  Set-Acl $note $acl
+  'denied'
+}
+$from = Get-Date
+$null = Install 'cannot-write' '/i' 'trellis-selftest-newer.msi'
+Write-Host "  RESULT cannot be written back: $(Receive-Job $deny); service $((Get-Service Trellis).Status), $((Get-Service Trellis).StartType)"
+Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $from; Level = 2 } -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  RESULT event: $($_.Message)" }
+Stop-Job $deny
+$acl = Get-Acl $note; $acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)'); Set-Acl $note $acl
+$null = Install 'then-again' '/i' 'trellis-selftest-newer.msi'
+Show-Difference 'then again' $was (Get-Settings)
+Write-Host "  service: $((Get-Service Trellis).Status)"
 Get-ChildItem $logs | ForEach-Object { Write-Host $_.Name }
