@@ -1376,6 +1376,9 @@ class Move(windows.Acceptance):
                 time.sleep(wait)
                 return True
             self.cut_off(f"an update, {wait} s after 0.163.0 is on the record", recorded)
+        for _ in range(2):
+            self.cut_off("an update, once 0.163.0 is on the record, and an administrator updates again before the task has run",
+                         lambda: "0.163.0" in self.recorded(), by_hand=True)
 
     def finish_cut_program(self) -> None:
         """The same with a damaged program, with a closed firewall, and with a second cut."""
@@ -1438,7 +1441,7 @@ class Move(windows.Acceptance):
         return f"task: {said}\n{text}\nevents: {events[-2500:]}\nstatus: {self.status()}"
 
     def cut_off(self, what: str, now: Callable[[], bool], *, held: bool = False, undo: bool = False, back: bool = False,
-                firewall: str = "1", then: Callable[[], object] | None = None) -> None:
+                firewall: str = "1", then: Callable[[], object] | None = None, by_hand: bool = False) -> None:
         self.say(f"cut off: {what}")
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.CreateMutexW.restype = ctypes.c_void_p
@@ -1476,7 +1479,12 @@ class Move(windows.Acceptance):
         if undo:
             self.mute()  # 0.162.0 answers; 0.163.0 would as well by now
         self.restart()
-        said = self.after_start()
+        if by_hand:
+            run = self.update()
+            said = f"exited {run.returncode}\n{(run.stdout + run.stderr)[-6000:]}"
+            self.check(run.returncode == 0 and self.program() == "0.163.0", "the ordinary update succeeds, and 0.163.0 is installed", said)
+        else:
+            said = self.after_start()
         print("      ", said.replace("\n", "\n       "), flush=True)
         self.wait_up(NIAC)
         after = self.state()
