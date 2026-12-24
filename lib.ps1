@@ -59,3 +59,4 @@ function Test-FailedUpgrade([string]$case) {
   Write-Host "  service: $((Get-Service Trellis -ErrorAction SilentlyContinue).Status)"
   sc.exe qfailure Trellis | Select-String 'RESET|RESTART' | ForEach-Object { Write-Host "  $_" }
 }
+$note = 'HKLM:\SOFTWARE\Mustard Seed Networks\Trellis\ServiceKept'
