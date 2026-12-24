@@ -1365,6 +1365,7 @@ class Move(windows.Acceptance):
         self.cut_off("an update, once 0.163.0 is on the record", lambda: "0.163.0" in self.recorded())
         self.cut_off("an undo, before 0.163.0 is removed", lambda: restored() and self.gone(), undo=True)
         self.cut_off("an undo, between the two packages", lambda: restored() and not self.recorded(), undo=True)
+        self.check(self.cleaned > 0, "an entry that Windows had put back was removed at least once")
 
     def finish_cut_recorded(self) -> None:
         """The cut that depends on the moment, again and again: as the new release gets onto the record, and a little later each time."""
@@ -1388,6 +1389,7 @@ class Move(windows.Acceptance):
         self.cut_off("an update, and niac.exe is empty", self.gone, then=lambda: program.write_bytes(b""))
         self.cut_off("an update, and a third of niac.exe is there", self.gone, then=lambda: program.write_bytes(built[: len(built) // 3]))
         self.cut_off("an undo between the two packages, with the firewall closed", lambda: restored() and not self.recorded(), undo=True, firewall="0")
+        self.check(self.cleaned > 0, "an entry that Windows had put back was removed at least once")
 
         def again() -> None:
             self.ps("Start-ScheduledTask -TaskName 'NiAC Update after start'")
@@ -1423,6 +1425,11 @@ class Move(windows.Acceptance):
         self.check(not list(folder.glob("niac.exe.old*")), "nothing of the record is left", str(list(folder.glob("*"))))
         self.cleared()
 
+    cleaned = 0
+
+    def trusted(self) -> str:
+        return self.ps("(Get-ChildItem Cert:\\LocalMachine\\Root | Where-Object Subject -Match 'niac' | Sort-Object Thumbprint | ForEach-Object Thumbprint) -join ','").stdout.strip()
+
     def firewall_open(self) -> bool:
         return self.ps("@(Get-NetFirewallRule -DisplayName 'NiAC web interface' -ErrorAction SilentlyContinue).Count").stdout.strip() != "0"
 
@@ -1452,6 +1459,7 @@ class Move(windows.Acceptance):
         self.set_up(NIAC)
         self.save("before")
         self.check(self.firewall_open() == (firewall == "1"), "the firewall is as it was asked for")
+        trusted = self.trusted()
         if back:
             run = self.update()
             self.wait_up(NIAC)
@@ -1493,6 +1501,11 @@ class Move(windows.Acceptance):
         whole = records == [self.program()] and self.version(NIAC) == self.program() and self.saved() == "before" and not self.found()
         self.check(whole, f"after a start NIAC answers, {self.program()} is the one on record, and the data is there", f"{self.found()} {said}")
         self.check(self.firewall_open() == (firewall == "1"), "the firewall is as it was before")
+        self.check("NiAC Update:Ready,NiAC Update after start:Ready" in str(after["windows"]), "both tasks are there", str(after["windows"]))
+        self.check(bool(trusted) and trusted in self.trusted(), "the certificate from before is still trusted", f"{trusted!r} {self.trusted()!r}")
+        if "update.other_entry_removed" in said:
+            print("      another release's entry was removed", flush=True)
+            self.cleaned += 1
         self.after_start()  # the next run clears away what the last one still ran from
         left = [p.name for p in (windows.PROGRAMS / "NiAC").glob("niac.exe.*")]
         self.check(not left, "nothing is left beside the program", str(left))
