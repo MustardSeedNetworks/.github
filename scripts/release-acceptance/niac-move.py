@@ -1151,7 +1151,7 @@ class Move(windows.Acceptance):
         print("     ", (looked.stdout + looked.stderr)[-400:], flush=True)
         shots = TEMP / "proof-logs"
         shots.mkdir(exist_ok=True)
-        pressed = self.browser(NIAC, "update", screenshot=str(shots / "settings.png"))
+        pressed = self.browser(NIAC, "update", ignoreCertificate=True, screenshot=str(shots / "settings.png"))
         print("      pressed:", json.dumps(pressed), flush=True)
         time.sleep(60)
         print("      a minute later:", self.version(NIAC), (NEW / "update-request.json").exists(), self.status(), flush=True)
