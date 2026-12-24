@@ -1,5 +1,35 @@
 # Changelog
 
+## [1.39.0](https://github.com/MustardSeedNetworks/.github/compare/v1.38.0...v1.39.0) (2026-12-23)
+
+
+### Features
+
+* **ci:** check cut-off updates and the uninstaller on macos ([#585](https://github.com/MustardSeedNetworks/.github/issues/585)) ([6e3ac5f](https://github.com/MustardSeedNetworks/.github/commit/6e3ac5fb3166dfdee6b9d22ac2824e072aa3fb2d))
+* **ci:** start the nightly run at the first merge after 08:00 UTC ([#593](https://github.com/MustardSeedNetworks/.github/issues/593)) ([7418d7a](https://github.com/MustardSeedNetworks/.github/commit/7418d7a08d4acd36fa8486e70d289d0209d4ec75))
+* **ci:** test undone, cut-off and rolled-back updates in the release gate ([#577](https://github.com/MustardSeedNetworks/.github/issues/577)) ([caec4ad](https://github.com/MustardSeedNetworks/.github/commit/caec4adc263b30edc2fb10e05d4800b4442a5050))
+* **windows-msi:** let a purge delete folders in the system profile ([#591](https://github.com/MustardSeedNetworks/.github/issues/591)) ([0689226](https://github.com/MustardSeedNetworks/.github/commit/06892262539ad3e8ebaf48a7f6b806d83a7503ba))
+
+
+### Bug Fixes
+
+* **ci:** name the version in the macOS proof of a rollback ([#595](https://github.com/MustardSeedNetworks/.github/issues/595)) ([02c2c91](https://github.com/MustardSeedNetworks/.github/commit/02c2c91415f462fd4fa7ab041505f740d2a368e2))
+* **ci:** press install in all four products' settings in the release gate ([#589](https://github.com/MustardSeedNetworks/.github/issues/589)) ([5f74537](https://github.com/MustardSeedNetworks/.github/commit/5f7453782e7a007492f29a7c126de8d6d0fdbc72))
+* **windows-msi:** hold an uninstall back in an unfinished update ([#579](https://github.com/MustardSeedNetworks/.github/issues/579)) ([82f123f](https://github.com/MustardSeedNetworks/.github/commit/82f123f95f3bce7e5fdef7e811f795cf19e2c7dc))
+* **windows-msi:** purge the updater's lock folder too ([#582](https://github.com/MustardSeedNetworks/.github/issues/582)) ([facb0de](https://github.com/MustardSeedNetworks/.github/commit/facb0de91aa465fe2baa7582694e27a0cdb30d66))
+* **windows-msi:** refuse an uninstall when the product cannot tell ([#592](https://github.com/MustardSeedNetworks/.github/issues/592)) ([7d566ab](https://github.com/MustardSeedNetworks/.github/commit/7d566abe91bfb79eeebc2de4888ed20c5bb97c72))
+* **windows-msi:** switch the update tasks off before an uninstall asks about an update ([#583](https://github.com/MustardSeedNetworks/.github/issues/583)) ([fe53f5d](https://github.com/MustardSeedNetworks/.github/commit/fe53f5d6ac150b31920fab312cf13424b2641611))
+
+
+### Tests
+
+* **acceptance:** upgrade from the release before last too ([#586](https://github.com/MustardSeedNetworks/.github/issues/586)) ([5fd7956](https://github.com/MustardSeedNetworks/.github/commit/5fd7956c7a25deb7d92e605522360a006ba66342))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.38.0 ([#580](https://github.com/MustardSeedNetworks/.github/issues/580)) ([924ef5d](https://github.com/MustardSeedNetworks/.github/commit/924ef5da702f3a3fba7a0e0cb080386f6244c71a))
+
 ## [1.38.0](https://github.com/MustardSeedNetworks/.github/compare/v1.37.0...v1.38.0) (2026-12-23)
 
 
