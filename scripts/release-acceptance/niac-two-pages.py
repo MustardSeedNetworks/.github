@@ -42,6 +42,8 @@ for name, program in programs:
         print(f"\n== {name}, {kind}: {state}")
         for line in [x for x in text.splitlines() if any(w in x for w in words)][:6]:
             print("  ", line[:300])
+        if kind == "whole":
+            print("   last lines:", *text.splitlines()[-8:], sep="\n     ")
         after = db.read_bytes()
         print("   file afterwards:", len(after), "bytes,", "unchanged" if after == source.read_bytes() else "changed")
         time.sleep(1)
