@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.40.0](https://github.com/MustardSeedNetworks/.github/compare/v1.39.0...v1.40.0) (2026-12-24)
+
+
+### Features
+
+* **ci:** let the picture test run on a pull request ([#607](https://github.com/MustardSeedNetworks/.github/issues/607)) ([4596503](https://github.com/MustardSeedNetworks/.github/commit/4596503b6843ba6d6755dd258f160346f57ca5e7))
+* **ci:** take the new provenance name in the release gate ([#598](https://github.com/MustardSeedNetworks/.github/issues/598)) ([a87d269](https://github.com/MustardSeedNetworks/.github/commit/a87d269337ec1e800881a3853246a657ded6bd24))
+
+
+### Bug Fixes
+
+* **ci:** count an .msi as a release artifact ([#605](https://github.com/MustardSeedNetworks/.github/issues/605)) ([4350087](https://github.com/MustardSeedNetworks/.github/commit/43500870220af9f5132191ee068d9878e3f0ba36))
+* **ci:** keep the new release from starting in the undone update check ([#594](https://github.com/MustardSeedNetworks/.github/issues/594)) ([fb5a4e3](https://github.com/MustardSeedNetworks/.github/commit/fb5a4e3fe510c1c75d30f4a9e4ebbdf38d0bd5c7))
+* **ci:** name the web ui in the packages of the macos update check ([#602](https://github.com/MustardSeedNetworks/.github/issues/602)) ([435516b](https://github.com/MustardSeedNetworks/.github/commit/435516b7a901941958e88a678df64f091ad4ed97))
+* **windows-msi:** go on with an uninstall when the product never answers ([#600](https://github.com/MustardSeedNetworks/.github/issues/600)) ([38afc5c](https://github.com/MustardSeedNetworks/.github/commit/38afc5c1ddd59a6ad1cc8abad7ccb718c710f680))
+* **windows-msi:** keep the old version when an upgrade fails ([#603](https://github.com/MustardSeedNetworks/.github/issues/603)) ([6fb7cb8](https://github.com/MustardSeedNetworks/.github/commit/6fb7cb8be31df7c7a23df1f015104433d018c4bd))
+* **windows-msi:** leave the running version alone when an older entry goes ([#599](https://github.com/MustardSeedNetworks/.github/issues/599)) ([d8f42ce](https://github.com/MustardSeedNetworks/.github/commit/d8f42cef41ba700e9923cf109fc0d86df63874fe))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.39.0 ([#604](https://github.com/MustardSeedNetworks/.github/issues/604)) ([32f7c97](https://github.com/MustardSeedNetworks/.github/commit/32f7c974826220c567eb75588f5f3fdadc472061))
+
 ## [1.39.0](https://github.com/MustardSeedNetworks/.github/compare/v1.38.0...v1.39.0) (2026-12-23)
 
 
