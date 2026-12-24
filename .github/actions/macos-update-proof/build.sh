@@ -49,12 +49,19 @@ package() { # package <version> <binary>
 cgo=1
 [ "$NAME" = stem ] && cgo=0
 
-for version in 0.98.0 0.99.0 0.99.2; do
+build() { # build <version>
+  local binary="/tmp/$NAME-$1" reported
   CGO_ENABLED=$cgo go build -trimpath \
-    -ldflags "-X $version_pkg.Version=$version -X $version_pkg.UIBuildHash=$ui_hash" \
-    -o "/tmp/$NAME-$version" "./cmd/$NAME"
-  reported=$("/tmp/$NAME-$version" version)
-  [[ $reported == *"$version"* ]] || { echo "::error::the build reports $reported, want $version"; exit 1; }
+    -ldflags "-X $version_pkg.Version=$1 -X $version_pkg.UIBuildHash=$ui_hash" -o "$binary" "./cmd/$NAME"
+  reported=$("$binary" version)
+  [[ $reported == *"$1"* ]] || { echo "::error::the build reports $reported, want $1"; exit 1; }
+  # The linker says nothing when a product has no such variable.
+  grep -qF "$ui_hash" "$binary" ||
+    { echo "::error::$NAME $1 has no uiBuildHash, so every update to it would be refused: build.sh of the macOS update check has to set it"; exit 1; }
+}
+
+for version in 0.98.0 0.99.0 0.99.2; do
+  build "$version"
   package "$version" "/tmp/$NAME-$version"
 done
 
@@ -68,8 +75,7 @@ import sys
 with open(sys.argv[1], "a") as file:
     file.write("<!--" + ("x" * 99 + "\n") * 2_000_000 + "-->\n")
 P
-CGO_ENABLED=$cgo go build -trimpath \
-  -ldflags "-X $version_pkg.Version=0.99.3 -X $version_pkg.UIBuildHash=$ui_hash" -o "/tmp/$NAME-0.99.3" "./cmd/$NAME"
+build 0.99.3
 package 0.99.3 "/tmp/$NAME-0.99.3"
 mv "$boot_plist" /tmp/large-boot.plist
 cp /tmp/boot.plist "$boot_plist"
