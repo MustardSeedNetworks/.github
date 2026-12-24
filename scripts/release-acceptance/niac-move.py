@@ -1431,7 +1431,9 @@ class Move(windows.Acceptance):
         """What goes missing while the other entry is removed comes back, and without the installed release's package nothing is touched."""
         self.log_installer()
         between = lambda: bool(list(windows.DATA.glob(".niac-update-*/restored.json"))) and not self.recorded()
-        rule = ["netsh.exe", "advfirewall", "firewall", "delete", "rule", "name=NiAC web interface"]
+        # The tool for the firewall takes seconds, so this one is ready and waits by itself.
+        rule = ["powershell.exe", "-NoProfile", "-Command", "$rules = (New-Object -ComObject HNetCfg.FwPolicy2).Rules; "
+                f"while (-not (Test-Path '{windows.DATA / '.niac-updating/removal.json'}')) {{ Start-Sleep -Milliseconds 2 }}; $rules.Remove('NiAC web interface')"]
         noted = windows.DATA / ".niac-updating/removal.json"
         for what, lose in (("the update task", lambda: ["schtasks.exe", "/Delete", "/F", "/TN", "NiAC Update"]),
                            ("the firewall rule", lambda: rule),
@@ -1441,9 +1443,9 @@ class Move(windows.Acceptance):
             def meanwhile(lose: Callable[[], list[str]] = lose, lost: list[str] = lost) -> None:
                 """The updater notes what is there, removes the other entry, and looks again."""
                 command, until = lose(), time.monotonic() + 280
-                while time.monotonic() < until and not noted.exists():
+                while command is not rule and time.monotonic() < until and not noted.exists():
                     time.sleep(0.002)
-                run = subprocess.run(command, capture_output=True, text=True, check=False)
+                run = subprocess.run(command, capture_output=True, text=True, check=False, timeout=300)
                 lost.append(f"{run.returncode} at {time.strftime('%H:%M:%S')}, on record: {self.recorded()}")
 
             watcher = threading.Thread(target=meanwhile, daemon=True)
