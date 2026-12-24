@@ -33,7 +33,11 @@
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="$(var.ProductName)" Manufacturer="$(var.Manufacturer)" Version="$(var.Version)"
            UpgradeCode="$(var.UpgradeCode)" Scope="perMachine" Compressed="yes" InstallerVersion="500">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <!-- The old version goes inside the new one's transaction, so an upgrade that
+         fails, over a service that does not start for one, puts it back. By
+         default it would be gone before the new one is tried. -->
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <!-- Never restart the machine: under /qn a file left in use otherwise

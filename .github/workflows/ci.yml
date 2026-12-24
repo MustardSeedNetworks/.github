@@ -687,6 +687,32 @@ jobs:
           shortcut-args: open
           icon: 'true'
 
+      # The new service refuses to start over a data folder that Users can change.
+      - name: Keep the old version when an upgrade fails
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $program = "$env:ProgramFiles\Trellis\trellisd.exe"
+          function Install([string]$verb, [string]$msi) {
+            $log = "$env:RUNNER_TEMP\msi-logs\failed-upgrade-$([guid]::NewGuid()).log"
+            (Start-Process msiexec.exe -Wait -PassThru -ArgumentList $verb, "`"$PWD\$msi`"", '/qn', '/norestart', 'OPENSETUP=0', '/l*v', "`"$log`"").ExitCode
+          }
+          function Get-Listed {
+            Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+              Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'Trellis' } | ForEach-Object DisplayVersion
+          }
+          if ((Install '/i' 'dist\trellis-selftest.msi') -ne 0) { throw 'the old version does not install' }
+          $old = Get-Listed
+          icacls "$env:ProgramData\Trellis\data" /grant '*S-1-5-32-545:(OI)(CI)F'
+          $status = Install '/i' 'dist\trellis-selftest-newer.msi'
+          if ($status -ne 1603) { throw "the upgrade ended with $status, want 1603" }
+          if (-not (Test-Path -LiteralPath $program)) { throw 'the program is gone' }
+          if (-not (Get-Service Trellis -ErrorAction SilentlyContinue)) { throw 'the service is gone' }
+          if ((Get-Listed) -ne $old) { throw "Windows lists '$(Get-Listed)', want '$old'" }
+          icacls "$env:ProgramData\Trellis\data" /remove '*S-1-5-32-545'
+          if ((Install '/i' 'dist\trellis-selftest-newer.msi') -ne 0) { throw 'the upgrade does not install once the folder is right' }
+          if ((Get-Service Trellis).Status -ne 'Running') { throw 'the new version does not run' }
+
       - name: Upload the MSI logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
