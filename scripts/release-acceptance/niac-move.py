@@ -1432,18 +1432,17 @@ class Move(windows.Acceptance):
         self.log_installer()
         between = lambda: bool(list(windows.DATA.glob(".niac-update-*/restored.json"))) and not self.recorded()
         rule = ["netsh.exe", "advfirewall", "firewall", "delete", "rule", "name=NiAC web interface"]
+        noted = windows.DATA / ".niac-updating/removal.json"
         for what, lose in (("the update task", lambda: ["schtasks.exe", "/Delete", "/F", "/TN", "NiAC Update"]),
                            ("the firewall rule", lambda: rule),
                            ("the certificate", lambda: ["certutil.exe", "-delstore", "Root", self.trusted().split(",")[0]])):
             lost: list[str] = []
 
             def meanwhile(lose: Callable[[], list[str]] = lose, lost: list[str] = lost) -> None:
-                """The updater looks, stops the service, removes the other entry, and looks again."""
+                """The updater notes what is there, removes the other entry, and looks again."""
                 command, until = lose(), time.monotonic() + 280
-                while time.monotonic() < until and not (windows.DATA / ".niac-updating/repair").exists():
-                    time.sleep(0.005)
-                while time.monotonic() < until and "RUNNING" in subprocess.run(["sc.exe", "query", "NiACSimulator"], capture_output=True, text=True, check=False).stdout:
-                    pass
+                while time.monotonic() < until and not noted.exists():
+                    time.sleep(0.002)
                 run = subprocess.run(command, capture_output=True, text=True, check=False)
                 lost.append(f"{run.returncode} at {time.strftime('%H:%M:%S')}, on record: {self.recorded()}")
 
@@ -1454,14 +1453,79 @@ class Move(windows.Acceptance):
             self.check(bool(lost) and lost[0].startswith("0 ") and lost[0].endswith("['0.162.0', '0.163.0']"), f"{what} was taken away while both were on record", str(lost))
             self.check("update.repairing" in said and "update.other_entry_removed" in said, "the updater saw it and repaired it", said)
 
-        self.say("two releases on record, and no package of the installed one")
-        self.two_entries("new.msi", "next.msi")
-        before, pid = self.state(), self.pid(NIAC)
-        said = self.after_start()
-        print("     ", said.replace("\n", "\n       "), flush=True)
-        self.check(self.state() == before and self.pid(NIAC) == pid and len(self.records()) == 2, "nothing was touched", f"{before}\n{self.state()}")
-        self.check("update.other_entry_kept" in said and "task: Ready 0" in said, "the log says so, and the run succeeds", said)
-        self.cleared()
+        both = ["0.162.0", "0.163.0"]
+
+        def cut(when: Callable[[], bool], then: Callable[[], object], hits: list[str]) -> Callable[[], None]:
+            def wait() -> None:
+                until = time.monotonic() + 280
+                while time.monotonic() < until and not noted.exists():
+                    time.sleep(0.002)
+                while time.monotonic() < until and not when():
+                    time.sleep(0.002)
+                on_record, running = self.recorded(), self.installers()
+                self.power()
+                hits.append(f"on record {on_record}, noted: {noted.exists()}, running: {running}")
+                time.sleep(3)
+                then()
+            return wait
+
+        def without_package() -> None:
+            shutil.rmtree(noted.parent / "repair")
+            noted.unlink()
+
+        def losing(when: Callable[[], bool]) -> Callable[[], bool]:
+            """The task goes as soon as the removal begins, so that the repair has something to do."""
+            gone: list[int] = []
+
+            def now() -> bool:
+                if not gone:
+                    gone.append(subprocess.run(["schtasks.exe", "/Delete", "/F", "/TN", "NiAC Update"], capture_output=True, check=False).returncode)
+                return when()
+            return now
+
+        removing = lambda: bool(self.installers()) and not time.sleep(0.5)
+
+        def repair() -> Callable[[], bool]:
+            """The second run of Windows Installer after the removal was noted."""
+            runs: set[int] = set()
+
+            def now() -> bool:
+                runs.update(self.installers())
+                return len(runs) > 1
+            return now
+        begins, runs_on = repair(), repair()
+        for what, when, then, stays, says in (
+                ("the removal has begun", removing, lambda: None, False, ""),
+                ("only the installed release is on record", lambda: self.recorded() == ["0.162.0"], lambda: None, False, ""),
+                ("the repair begins", losing(begins), lambda: None, False, "update.repairing"),
+                ("the repair has run for a second", losing(lambda: runs_on() and not time.sleep(1)), lambda: None, False, "update.repairing"),
+                ("the removal has begun, and the package to repair with goes too", removing, without_package, True, "update.other_entry_kept")):
+            hits: list[str] = []
+            watcher = threading.Thread(target=cut(when, then, hits), daemon=True)
+            said = self.cut_off(f"an undo, between the two packages, and again when {what}", between, undo=True, then=watcher.start, again=watcher, both=both if stays else None)
+            print("      cut again:", hits, flush=True)
+            self.check(bool(hits), "it was cut off again there", str(hits))
+            self.check(says in said, f"the next run says {says or 'what it does'}", said)
+
+    def installers(self) -> list[int]:
+        """The Windows Installer runs that niac.exe has started and that are still there."""
+        class Entry(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_uint32), ("usage", ctypes.c_uint32), ("pid", ctypes.c_uint32), ("heap", ctypes.c_size_t),
+                        ("module", ctypes.c_uint32), ("threads", ctypes.c_uint32), ("parent", ctypes.c_uint32), ("priority", ctypes.c_int32),
+                        ("flags", ctypes.c_uint32), ("name", ctypes.c_wchar * 260)]
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+        kernel.Process32FirstW.argtypes = kernel.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(Entry)]
+        kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        snapshot, entry, seen = kernel.CreateToolhelp32Snapshot(2, 0), Entry(), []
+        entry.size = ctypes.sizeof(Entry)
+        more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            seen.append((entry.name.lower(), entry.pid, entry.parent))
+            more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+        kernel.CloseHandle(snapshot)
+        ours = {pid for name, pid, _ in seen if name.startswith("niac.exe")}
+        return [pid for name, pid, parent in seen if name == "msiexec.exe" and parent in ours]
 
     def trusted(self) -> str:
         return self.ps("(Get-ChildItem Cert:\\LocalMachine\\Root | Where-Object Subject -Match 'niac' | Sort-Object Thumbprint | ForEach-Object Thumbprint) -join ','").stdout.strip()
@@ -1484,7 +1548,8 @@ class Move(windows.Acceptance):
         return f"task: {said}\n{text}\nevents: {events[-2500:]}\nstatus: {self.status()}"
 
     def cut_off(self, what: str, now: Callable[[], bool], *, held: bool = False, undo: bool = False, back: bool = False,
-                firewall: str = "1", then: Callable[[], object] | None = None, by_hand: bool = False) -> str:
+                firewall: str = "1", then: Callable[[], object] | None = None, by_hand: bool = False,
+                again: threading.Thread | None = None, both: list[str] | None = None) -> str:
         self.say(f"cut off: {what}")
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.CreateMutexW.restype = ctypes.c_void_p
@@ -1529,12 +1594,22 @@ class Move(windows.Acceptance):
             self.check(run.returncode == 0 and self.program() == "0.163.0", "the ordinary update succeeds, and 0.163.0 is installed", said)
         else:
             said = self.after_start()
+            if again:
+                again.join(300)
+                print("      cut again, after:", said.replace("\n", "\n       "), flush=True)
+                print("      left:", json.dumps(self.state()), sorted(x.name for d in windows.DATA.glob(".niac-*") for x in d.glob("*")), flush=True)
+                for run in range(1, 4):
+                    self.restart()
+                    said = self.after_start()
+                    print(f"      run {run} after it: {self.recorded()}", said.replace("\n", "\n       "), flush=True)
+                    if "update.other_entry_kept" not in said or both:
+                        break
         print("      ", said.replace("\n", "\n       "), flush=True)
         self.wait_up(NIAC)
         after = self.state()
         print("      after:", json.dumps(after), flush=True)
         records = [r.split()[-1] for r in after["records"]]
-        whole = records == [self.program()] and self.version(NIAC) == self.program() and self.saved() == "before" and not self.found()
+        whole = (self.recorded() == both if both else records == [self.program()]) and self.version(NIAC) == self.program() and self.saved() == "before" and not self.found()
         self.check(whole, f"after a start NIAC answers, {self.program()} is the one on record, and the data is there", f"{self.found()} {said}")
         self.check(self.firewall_open() == (firewall == "1"), "the firewall is as it was before")
         self.check("NiAC Update:Ready,NiAC Update after start:Ready" in str(after["windows"]), "both tasks are there", str(after["windows"]))
