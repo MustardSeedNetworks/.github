@@ -1,0 +1,68 @@
+name: Proof, NIAC's copy, its own tests
+on:
+  push:
+    branches: [proof/niac-failed-start]
+permissions:
+  contents: read
+jobs:
+  package:
+    if: contains(github.event.head_commit.message, 'package tests')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: new
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/niac-go
+          ref: v0.161.0
+          path: old
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/niac-go
+          ref: 1e10656a907b4b3ae1610593e548e59425e79bd2
+          path: new
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: new/go.mod
+          cache: false
+      - name: The tests, ten times
+        run: go test -count=10 ./internal/profilecopy ./internal/libraryroot
+      - name: The service's own tests
+        if: runner.os == 'Windows'
+        run: go test -count=1 ./cmd/niac -run '^(TestPrepareServiceDirs.*|TestTheWindowsService.*|TestResolveCommandDataDir|TestResolveServiceDirs.*)$'
+      - name: Which panic is caught in a damaged run history
+        run: |
+          sed -i 's/defer func() { _ = recover() }()/defer func() { if r := recover(); r != nil { fmt.Printf("CAUGHT %T %v\\n", r, r) } }()/' internal/profilecopy/profilecopy.go
+          grep -c CAUGHT internal/profilecopy/profilecopy.go
+          go test -count=1 -v -run Damaged ./internal/profilecopy | grep -E 'CAUGHT|=== RUN|FAIL|^ok'
+          git checkout -- .
+      - name: And without SetPanicOnFault
+        run: |
+          sed -i '/debug.SetPanicOnFault/d; /"runtime\/debug"/d' internal/profilecopy/profilecopy.go
+          ! grep -q debug internal/profilecopy/profilecopy.go
+          go test -count=1 -v -run Damaged ./internal/profilecopy 2>&1 | grep -E 'fault|fatal|=== RUN|FAIL|^ok' | head -20 || true
+          git checkout -- .
+      - name: Both releases on a run history cut to its first two pages
+        if: always()
+        timeout-minutes: 10
+        run: |
+          mkdir -p ../old/cmd/history ../bin
+          awk '/^cat >cmd\/history\/main.go/{f=1;next} /^G$/{f=0} f' ../scripts/release-acceptance/niac-build.sh > ../old/cmd/history/main.go
+          (cd ../old && go build -o ../bin/history.exe ./cmd/history && go build -o ../bin/old.exe ./cmd/niac)
+          go build -o ../bin/new.exe ./cmd/niac
+          cd ..
+          python scripts/release-acceptance/niac-two-pages.py bin/history.exe old="$PWD/bin/old.exe" new="$PWD/bin/new.exe"
