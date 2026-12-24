@@ -1373,32 +1373,14 @@ class Move(windows.Acceptance):
         offered.rename(away)
         newest = away / "niac-0.164.0-windows-amd64.msi"
         twice = set()
-        for by_hand in ("0.162.0", "0.163.0"):
+        for older, newer in (("old.msi", "new.msi"), ("new.msi", "next.msi")):
             for route in ("the updater", "the .msi by hand"):
-                self.say(f"an undo is cut off between the packages, {by_hand} goes on by hand, and then 0.164.0 through {route}")
+                self.say(f"an upgrade from {older} is cut off, {newer} goes on by hand, and then 0.164.0 through {route}")
                 self.mute()
-                self.newer()
-                self.mute("0.163.0")
-                updater = self.undoing("--source", str(TEMP / "releases"))
-                until = time.monotonic() + 400
-                while not (list(windows.DATA.glob(".niac-update-*/restored.json")) and not self.recorded()) and updater.poll() is None and time.monotonic() < until:
-                    time.sleep(0.002)
-                alive = updater.poll() is None
-                self.power()
-                time.sleep(3)
-                self.check(alive, "it was cut off there", self.said())
-                self.mute()
-                print("      left:", json.dumps(self.state()), flush=True)
-                package = TEMP / f"releases/v{by_hand}/niac-{by_hand}-windows-amd64.msi"
-                ok, detail = self.msi("/i", package)
-                if not ok:
-                    print(f"      the first try by hand: {detail[:200]}", flush=True)
-                    ok, detail = self.msi("/i", package)
-                self.check(ok and self.wait_up(NIAC), f"{by_hand} by hand answers", detail)
-                print("     ", self.task("NiAC Update after start"), self.status(), flush=True)
-                self.wait_up(NIAC)
+                self.two_entries(older, newer)
                 listed = sorted(r.split()[-1] for r in self.records())
                 print(f"      on record before 0.164.0: {listed}", flush=True)
+                self.check(len(listed) == 2, "two releases are on record before 0.164.0", str(listed))
                 if len(listed) == 2:
                     twice.add(route)
                 text = self.saved()
@@ -1418,7 +1400,7 @@ class Move(windows.Acceptance):
                 self.check(self.firewall_open() and "NiAC Update:Ready,NiAC Update after start:Ready" in str(after["windows"]), "the firewall rule and both tasks are there")
                 self.installer_logs(route) if listed != ["0.164.0"] else None
                 self.cleared()
-        self.check(len(twice) == 2, "each route started with two releases on record at least once", str(twice))
+        self.check(len(twice) == 2, "each route started with two releases on record", str(twice))
 
     def finish_cut_recorded(self) -> None:
         """Cuts as the new release gets onto the record, until Windows Installer has had something to undo in two of them."""
