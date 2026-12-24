@@ -8,9 +8,9 @@ permissions:
 jobs:
   trellis:
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 40
     env:
-      REF: 3638525a3224a4f6e6c1d173cf3e23ab9d459902
+      REF: 64011e10d4cc89e4f144051ca082522ed76a970d
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,11 +41,6 @@ jobs:
             deploy/macos/build-pkg.sh "/tmp/trellisd-$1" "$1" /tmp/built >"/tmp/build-$1.log" 2>&1 || { tail -20 "/tmp/build-$1.log"; exit 1; }
           }
           build 0.30.99; build 0.99.0; build 0.99.1
-          printf '%s\n' '-- +goose Up' "ALTER TABLE surveys ADD COLUMN site TEXT NOT NULL DEFAULT '';" '-- +goose Down' 'ALTER TABLE surveys DROP COLUMN site;' > core/survey/migrations/00008_site.sql
-          build 0.99.2
-          printf '%s\n' '-- +goose Up' 'ALTER TABLE surveys RENAME COLUMN description TO notes;' '-- +goose Down' 'ALTER TABLE surveys RENAME COLUMN notes TO description;' > core/survey/migrations/00009_notes.sql
-          sed -i '' 's/description/notes/g' core/survey/store.go
-          build 0.99.3
           ls /tmp/built
       - name: Install them over 0.31.0 and each other, and go back
         env:

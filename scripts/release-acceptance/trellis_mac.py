@@ -72,36 +72,39 @@ class Proof(Acceptance):
 
 def main() -> int:
     released, built, fixture = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
-    package = {v: built / f"trellisd-{v}-darwin-arm64.pkg" for v in ("0.30.99", "0.99.0", "0.99.1", "0.99.2", "0.99.3")}
+    package = {v: built / f"trellisd-{v}-darwin-arm64.pkg" for v in ("0.30.99", "0.99.0", "0.99.1")}
     work = Path(tempfile.mkdtemp())
     browser = prepare_browser(work)
     (browser / "trellis_mac.ts").write_bytes(Path(__file__).with_name("trellis_mac.ts").read_bytes())
     p = Proof({"trellis": (released, package["0.99.0"])}, browser)
 
-    print("== 0.31.0, then the new package, then a newer one", flush=True)
-    p.install(TRELLIS, released, "0.31.0 package")
+    def cert(when: str) -> str:
+        """The authority Trellis serves with and what the Mac trusts."""
+        served = p.sh(f"openssl crl2pkcs7 -nocrl -certfile '{TRELLIS.data}/certs/'*.crt 2>/dev/null | openssl pkcs7 -print_certs | openssl x509 -noout -fingerprint -sha256").stdout.strip()[-20:]
+        files = p.sh(f"cd '{TRELLIS.data}/certs' && shasum -a 256 * | cut -c1-12,65-").stdout.split("\n")
+        trusted = p.sh("curl -sS -o /dev/null --max-time 5 https://localhost:8446/__version")
+        print(f"SEEN  {when}: served ...{served}, files {files}, this Mac trusts it: {trusted.returncode == 0} {trusted.stderr.strip()}", flush=True)
+        return "".join(files)
+
+    def timed(package_: Path, what: str) -> None:
+        start = time.time()
+        p.install(TRELLIS, package_, what)
+        print(f"SEEN  {what}: {time.time() - start:.0f} seconds", flush=True)
+        print("SEEN  installer log:", p.sh("grep -iE 'trellis' /var/log/install.log | grep -iE 'certificate|password|trust|nobody|window' | tail -6 | cut -c1-500").stdout, flush=True)
+
+    print("== a package over another one, as on a Mac with no other trusted certificate", flush=True)
+    timed(released, "0.31.0 package")
     p.set_up(TRELLIS)
-    p.make("Imported walk", file=fixture)
-    p.make("Empty survey")
-    p.over(package["0.99.0"], "0.99.0")
-    p.make("Made in 0.99.0")
-    p.over(package["0.99.1"], "0.99.1")
+    one = cert("0.31.0")
+    timed(package["0.99.0"], "0.99.0 package over it, password window not answered")
+    two = cert("0.99.0")
+    print("SEEN  the certificate changed:", one != two)
 
-    print("== back to 0.31.0", flush=True)
-    p.over(released, "0.31.0")
-    p.make("Made after going back")
-    p.over(package["0.99.1"], "0.99.1")
-    p.restart(TRELLIS)
-
-    print("== a newer release that adds a column, then back", flush=True)
-    p.over(package["0.99.2"], "0.99.2")
-    p.observe(released, "0.31.0")
-
-    print("== a newer release that renames a column, then back", flush=True)
-    p.over(package["0.99.3"], "0.99.3")
-    p.observe(released, "0.31.0")
-    p.install(TRELLIS, package["0.99.3"], "0.99.3 package again")
-    print("SEEN  surveys in 0.99.3 again:", json.dumps(p.ask("list"))[:900])
+    print("== the same where macOS asks for no password", flush=True)
+    p.trust_a_stand_in()
+    timed(package["0.99.1"], "0.99.1 package over it, no window")
+    three = cert("0.99.1")
+    print("SEEN  the certificate changed:", two != three)
     p.uninstall(TRELLIS, purge=True)
 
     print("== the updates page", flush=True)
