@@ -1,18 +1,18 @@
 name: Proof, NIAC data move on Windows
 on:
   push:
-    branches: [proof/niac-windows-move]
+    branches: [proof/niac-finish-cut]
 permissions:
   contents: read
 jobs:
   move:
     if: contains(github.event.head_commit.message, 'on Windows')
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
-        part: [finish_cut]
+        part: [finish_cut, finish_cut_program, finish_cut_rollback]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,12 +33,21 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: v0.77.0
+          ref: 9c17c6de61e8ce463451a7d59cb35ac172217a9e
           path: roots-new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: 9320fca2bcb33172df7d0a560b58aa1b9affb444 # the installer that removes the older version first
+          repository: MustardSeedNetworks/roots
+          ref: v0.77.0
+          path: roots-api
+      # NIAC's main is on the accounts API of 0.77.0; only the updater is new here.
+      - shell: bash
+        run: rm -rf roots-new/pkg/{credstore,totp} && cp -R roots-api/pkg/{credstore,totp} roots-new/pkg/
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 495b413236d00eb11d613dd96e87895797afd828 # the tasks start the program that was moved aside
           path: fixed
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -130,7 +139,7 @@ jobs:
           output: ${{ runner.temp }}/next.msi
       - name: Update, undo, and install by hand
         shell: pwsh
-        timeout-minutes: 32
+        timeout-minutes: 42
         env:
           GH_TOKEN: ${{ github.token }}
           PART: ${{ matrix.part }}

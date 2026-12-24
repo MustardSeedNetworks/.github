@@ -1352,75 +1352,131 @@ class Move(windows.Acceptance):
                     continue
         return sorted(found)
 
-    def start_task(self) -> str:
-        """The task after a start, as the package would register it: it puts the program back if there is none."""
-        script = TEMP / "start.ps1"
-        script.write_text("""$exe = "$env:ProgramFiles\\NiAC\\niac.exe"
-            if (-not (Test-Path -LiteralPath $exe)) {
-                Get-ChildItem -LiteralPath (Split-Path $exe) -Filter 'niac.exe.old*' | Sort-Object Name | Select-Object -First 1 | Copy-Item -Destination $exe
-            }
-            & $exe update --settle *> "$PSScriptRoot\\settled.txt"
-            exit $LASTEXITCODE""", encoding="utf-8")
-        self.ps(f"$a = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -ExecutionPolicy Bypass -File \"{script}\"'; "
-                "Set-ScheduledTask -TaskName 'NiAC Update after start' -Action $a -ErrorAction Stop | Out-Null")
-        said = self.task("NiAC Update after start")
-        out = TEMP / "settled.txt"
-        return said + "\n" + (out.read_text(encoding="utf-16", errors="replace")[-2500:] if out.exists() else "it wrote nothing")
-
     def power(self) -> None:
         subprocess.run(["taskkill", "/F", "/IM", "msiexec.exe", "/IM", "niac.exe", "/IM", "niac.exe.old", "/IM", "niac.exe.old1"], capture_output=True, check=False)
 
     def finish_cut(self) -> None:
-        """What is left after a cut at each point where there may be no program, and whether a start brings NIAC back."""
+        """A cut at each point where there may be no program, and whether the task after a start brings NIAC back."""
+        self.log_installer()
+        restored = lambda: bool(list(windows.DATA.glob(".niac-update-*/restored.json")))
+        self.cut_off("an update, before its installer", self.gone, held=True)
+        self.cut_off("an update, as its installer begins", self.gone)
+        self.cut_off("an update, once 0.162.0 is off the record", lambda: "0.162.0" not in self.recorded())
+        self.cut_off("an update, once 0.163.0 is on the record", lambda: "0.163.0" in self.recorded())
+        self.cut_off("an undo, before 0.163.0 is removed", lambda: restored() and self.gone(), undo=True)
+        self.cut_off("an undo, between the two packages", lambda: restored() and not self.recorded(), undo=True)
+
+    def finish_cut_program(self) -> None:
+        """The same with a damaged program, with a closed firewall, and with a second cut."""
+        self.log_installer()
+        program, built = windows.PROGRAMS / NIAC.binary, (TEMP / "built/0.163.0/niac.exe").read_bytes()
+        restored = lambda: bool(list(windows.DATA.glob(".niac-update-*/restored.json")))
+        self.cut_off("an update, and niac.exe is empty", self.gone, then=lambda: program.write_bytes(b""))
+        self.cut_off("an update, and a third of niac.exe is there", self.gone, then=lambda: program.write_bytes(built[: len(built) // 3]))
+        self.cut_off("an undo between the two packages, with the firewall closed", lambda: restored() and not self.recorded(), undo=True, firewall="0")
+
+        def again() -> None:
+            self.ps("Start-ScheduledTask -TaskName 'NiAC Update after start'")
+            until, back = time.monotonic() + 200, False
+            while time.monotonic() < until and not (back and self.gone()):
+                back = back or not self.gone()
+                time.sleep(0.002)
+            self.check(back and self.gone(), "it is cut off again, while the task finishes the update")
+            self.power()
+            self.ps("Stop-ScheduledTask -TaskName 'NiAC Update after start'")
+            time.sleep(3)
+        self.cut_off("an update, and the task that finishes it", self.gone, then=again)
+
+    def finish_cut_rollback(self) -> None:
+        """An administrator's rollback that is cut off, and what the task must leave alone."""
+        self.log_installer()
+        self.cut_off("a rollback, as its installer begins", self.gone, back=True)
+        self.cut_off("a rollback, between the two packages", lambda: not self.recorded(), back=True)
+        self.say("no update is unfinished, and there is no niac.exe")
+        self.newer()
+        folder, program = windows.PROGRAMS / "NiAC", windows.PROGRAMS / NIAC.binary
+        self.stop()
+        shutil.copy(program, folder / "niac.exe.old")
+        (folder / "niac.exe.old.json").write_text('{"version":"0.162.0","firewall":true}')
+        program.unlink()
+        said = self.finish()
+        self.check(self.gone(), "the task leaves it alone", said)
+        self.check("no unfinished update is on record" in said and "install the newest package" in said, "the event log says why, and what to do", said)
+        self.install(NIAC, TEMP / "next.msi", "0.163.0")
+        said = self.finish()
+        self.check(self.program() == "0.163.0" and self.version(NIAC) == "0.163.0", "0.163.0 installed by hand stays", said)
+        self.check(not list(folder.glob("niac.exe.old*")), "nothing of the record is left", str(list(folder.glob("*"))))
+        self.cleared()
+
+    def firewall_open(self) -> bool:
+        return self.ps("@(Get-NetFirewallRule -DisplayName 'NiAC web interface' -ErrorAction SilentlyContinue).Count").stdout.strip() != "0"
+
+    def finish(self) -> str:
+        """Runs the task as the package registered it. Returns its result and what the event log got."""
+        since = time.strftime("%Y-%m-%dT%H:%M:%S")
+        said = self.task("NiAC Update after start")
+        events = self.ps(f"Get-WinEvent -FilterHashtable @{{LogName='Application'; ProviderName='NiACSimulator'; StartTime=[datetime]'{since}'}} "
+                         "-ErrorAction SilentlyContinue | ForEach-Object { \"$($_.LevelDisplayName): $($_.Message)\" }").stdout
+        return f"task: {said}\n{events[-2500:]}"
+
+    def cut_off(self, what: str, now: Callable[[], bool], *, held: bool = False, undo: bool = False, back: bool = False,
+                firewall: str = "1", then: Callable[[], object] | None = None) -> None:
+        self.say(f"cut off: {what}")
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.CreateMutexW.restype = ctypes.c_void_p
         kernel.ReleaseMutex.argtypes = kernel.CloseHandle.argtypes = [ctypes.c_void_p]
-        self.log_installer()
-        restored = lambda: bool(list(windows.DATA.glob(".niac-update-*/restored.json")))
-        cases: list[tuple[str, bool, Callable[[], bool]]] = [
-            ("an update, before its installer", False, self.gone),
-            ("an update, as its installer begins", False, self.gone),
-            ("an update, once 0.162.0 is off the record", False, lambda: "0.162.0" not in self.recorded()),
-            ("an update, once 0.163.0 is on the record", False, lambda: "0.163.0" in self.recorded()),
-            ("an undo, before 0.163.0 is removed", True, lambda: restored() and self.gone()),
-            ("an undo, between the two packages", True, lambda: restored() and not self.recorded()),
-        ]
-        for what, undo, now in cases:
-            self.say(f"cut off: {what}")
-            self.newer()
-            self.mute(*(["0.163.0"] if undo else []))
-            busy = kernel.CreateMutexW(None, True, "Global\\_MSIExecute") if "before its" in what else None
-            updater = self.undoing("--source", str(TEMP / "releases"))
-            until = time.monotonic() + 400
-            while not now() and updater.poll() is None and time.monotonic() < until:
-                time.sleep(0.002)
-            time.sleep(3 if busy else 0)
-            alive = updater.poll() is None
-            self.power()
-            if busy:
-                kernel.ReleaseMutex(busy)
-                kernel.CloseHandle(busy)
-            time.sleep(3)
-            print("      left:", json.dumps(self.state()), sorted(x.name for x in (windows.PROGRAMS / "NiAC").glob("*")),
-                  sorted(x.name for d in windows.DATA.glob(".niac-update-*") for x in d.glob("*")), flush=True)
-            self.check(alive and bool(self.found()), "it was cut off there", f"{alive} {self.found()} {self.said()}")
-            if undo:
-                self.mute()  # 0.162.0 answers; 0.163.0 would as well by now
-            self.restart()
-            said = self.start_task()
+        self.mute()
+        ok, detail = self.msi("/i", TEMP / "new.msi", f"FIREWALL={firewall}")
+        self.check(ok and self.wait_up(NIAC), "0.162.0 is installed and answers", detail)
+        self.set_up(NIAC)
+        self.save("before")
+        self.check(self.firewall_open() == (firewall == "1"), "the firewall is as it was asked for")
+        if back:
+            run = self.update()
             self.wait_up(NIAC)
-            after = self.state()
-            print("      after:", json.dumps(after), flush=True)
-            records = [r.split()[-1] for r in after["records"]]
-            whole = records == [self.program()] and self.version(NIAC) == self.program() and self.saved() == "before" and not self.found()
-            self.check(whole, f"after a start NIAC answers, {self.program()} is the one on record, and the data is there", said)
-            if not whole:
-                self.installer_logs(what)
-            for path in Path("C:/Windows/Temp").glob("MSI*.LOG"):
-                with contextlib.suppress(OSError):
-                    path.unlink()
-            self.ps("Stop-Process -Name msiexec -Force -ErrorAction SilentlyContinue")
-            self.cleared()
+            self.check(run.returncode == 0 and self.program() == "0.163.0", "0.163.0 is installed", (run.stdout + run.stderr)[-900:])
+            (NEW / "update-request.json").write_text(json.dumps(
+                {"action": "rollback", "version": "0.162.0", "trigger": "request", "requestedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "by": "admin"}))
+        self.mute(*(["0.163.0"] if undo else []))
+        busy = kernel.CreateMutexW(None, True, "Global\\_MSIExecute") if held else None
+        updater = self.undoing("--scheduled") if back else self.undoing("--source", str(TEMP / "releases"))
+        until = time.monotonic() + 400
+        while not now() and updater.poll() is None and time.monotonic() < until:
+            time.sleep(0.002)
+        time.sleep(3 if busy else 0)
+        alive = updater.poll() is None
+        self.power()
+        if busy:
+            kernel.ReleaseMutex(busy)
+            kernel.CloseHandle(busy)
+        time.sleep(3)
+        if then:
+            then()
+        print("      left:", json.dumps(self.state()), sorted(x.name for x in (windows.PROGRAMS / "NiAC").glob("*")),
+              sorted(x.name for d in windows.DATA.glob(".niac-*") for x in d.glob("*")), flush=True)
+        self.check(alive, "it was cut off there", f"{self.found()} {self.said()}")
+        if undo:
+            self.mute()  # 0.162.0 answers; 0.163.0 would as well by now
+        self.restart()
+        said = self.finish()
+        print("      ", said.replace("\n", "\n       "), flush=True)
+        self.wait_up(NIAC)
+        after = self.state()
+        print("      after:", json.dumps(after), flush=True)
+        records = [r.split()[-1] for r in after["records"]]
+        whole = records == [self.program()] and self.version(NIAC) == self.program() and self.saved() == "before" and not self.found()
+        self.check(whole, f"after a start NIAC answers, {self.program()} is the one on record, and the data is there", said)
+        self.check(self.firewall_open() == (firewall == "1"), "the firewall is as it was before")
+        self.finish()  # the next run clears away what the last one still ran from
+        left = [p.name for p in (windows.PROGRAMS / "NiAC").glob("niac.exe.*")]
+        self.check(not left, "nothing is left beside the program", str(left))
+        if not whole:
+            self.installer_logs(what)
+        for path in Path("C:/Windows/Temp").glob("MSI*.LOG"):
+            with contextlib.suppress(OSError):
+                path.unlink()
+        self.ps("Stop-Process -Name msiexec -Force -ErrorAction SilentlyContinue")
+        self.cleared()
 
     def refused(self) -> None:
         self.say("0.161.0 is offered a release whose provenance file has the new name")
@@ -1443,17 +1499,17 @@ NIAC = next(p for p in windows.PRODUCTS if p.name == "niac")
 if __name__ == "__main__":
     # The updater also wants the running release's own package, to go back to.
     for version, built in (("0.161.0", "old.msi"), ("0.162.0", "new.msi"), ("0.163.0", "next.msi")):
-        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward", "repair", "repaired", "guide", "entries", "entries_old", "stays", "stays_system", "finish_cut"):
+        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward", "repair", "repaired", "guide", "entries", "entries_old", "stays", "stays_system", "finish_cut", "finish_cut_program", "finish_cut_rollback"):
             continue  # the others are about 0.162.0
         release, package = TEMP / f"releases/v{version}", f"niac-{version}-windows-amd64.msi"
         release.mkdir(parents=True)
         shutil.copy(TEMP / built, release / package)
         for name in (f"{package}.cosign.bundle", "checksums.txt", "checksums.txt.cosign.bundle",
-                     "niac-provenance.intoto.jsonl" if sys.argv[1] in ("forward", "repaired", "entries", "entries_old", "stays", "stays_system", "finish_cut") else "niac-slsa-provenance.intoto.jsonl"):
+                     "niac-provenance.intoto.jsonl" if sys.argv[1] in ("forward", "repaired", "entries", "entries_old", "stays", "stays_system", "finish_cut", "finish_cut_program", "finish_cut_rollback") else "niac-slsa-provenance.intoto.jsonl"):
             (release / name).touch()
     packages = (TEMP / "niac-0.161.0-windows-amd64.msi", TEMP / "niac-0.162.0-windows-amd64.msi")
     move = Move({"niac": packages}, prepare_browser(TEMP / "browser"))
-    faulthandler.dump_traceback_later(28 * 60, exit=True)  # where a stuck run was
+    faulthandler.dump_traceback_later(38 * 60, exit=True)  # where a stuck run was
     getattr(move, sys.argv[1])()
     faulthandler.cancel_dump_traceback_later()
     sys.exit(1 if move.finish([]) else 0)
