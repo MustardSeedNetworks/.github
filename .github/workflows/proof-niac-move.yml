@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [stays]
+        part: [stays_system]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -175,3 +175,46 @@ jobs:
         run: |
           go test -count=1 ./internal/profilecopy ./internal/libraryroot
           go test -count=1 ./cmd/niac -run '^(TestPrepareServiceDirs.*|TestTheWindowsService.*|TestResolveCommandDataDir|TestResolveServiceDirs.*)$'
+
+  linux:
+    name: Linux, ${{ matrix.route }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        route: [by_hand, by_trigger]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/niac-go
+          ref: 99e8f931c5d6d99270d12bbc2ddf82a28571ad2b
+          path: new
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/roots
+          ref: v0.77.0
+          path: roots-new
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: new/go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.14.0"
+          package-manager-cache: false
+      - name: Build two packages from main
+        timeout-minutes: 20
+        run: bash scripts/release-acceptance/niac-linux-build.sh
+      - name: Update, and see that it stays
+        timeout-minutes: 15
+        run: python3 -u scripts/release-acceptance/niac-linux.py ${{ matrix.route }} 2>&1 | tee proof.txt; exit "${PIPESTATUS[0]}"
+      - name: What the updater and the service logged
+        if: always()
+        timeout-minutes: 2
+        run: sudo journalctl --no-pager -o short-iso -u 'niac*' | tail -n 200
