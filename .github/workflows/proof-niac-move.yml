@@ -33,7 +33,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: 98b0e5460e4b4f0c352c2b318349e753ea047e7c
+          ref: 3f29889e5d5da8b3b844a6c292ea98f6f82b6ba6
           path: roots-new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,8 +44,8 @@ jobs:
       # NIAC's main is on 0.77.0; only the updater is new here.
       - shell: bash
         run: |
-          rm -rf roots-api/pkg/{update,instance,release}
-          cp -R roots-new/pkg/{update,instance,release} roots-api/pkg/
+          rm -rf roots-api/pkg/{update,instance,release,runas}
+          cp -R roots-new/pkg/{update,instance,release,runas} roots-api/pkg/
           rm -rf roots-new && mv roots-api roots-new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
