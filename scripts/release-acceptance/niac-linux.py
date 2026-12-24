@@ -7,11 +7,13 @@ import time
 
 DATA = "/var/lib/niac/.niac"
 KEPT = f"{DATA}/library/networks/kept.yaml"
+RPM = sys.argv[1] == "rpm_by_trigger"  # in a Fedora container called niac
+INTO = ["podman", "exec", "niac"] if RPM else []
 failed: list[str] = []
 
 
 def sh(script: str, timeout: int = 600) -> tuple[int, str]:
-    run = subprocess.run(["sudo", "bash", "-c", script], capture_output=True, text=True, timeout=timeout, check=False)
+    run = subprocess.run(["sudo", *INTO, "bash", "-c", script], capture_output=True, text=True, timeout=timeout, check=False)
     return run.returncode, (run.stdout + run.stderr).strip()
 
 
@@ -34,6 +36,8 @@ def pid() -> str:
 
 
 def on() -> str:
+    if RPM:
+        return sh("rpm -q --qf '%{VERSION} ii' niac")[1]
     return sh("dpkg-query -W -f '${Version} ${db:Status-Abbrev}' niac")[1].strip()
 
 
@@ -50,7 +54,9 @@ def holds(when: str) -> None:
     check(got == ("0.163.0 ii", "mine", ""), f"{when}: 0.163.0 is on with the data, and nothing is unfinished", got)
 
 
-code, out = sh("DEBIAN_FRONTEND=noninteractive dpkg -i /rel/v0.162.0/niac_0.162.0_amd64.deb")
+if RPM:
+    print("      container:", sh("systemctl is-system-running --wait; . /etc/os-release; echo $PRETTY_NAME")[1], flush=True)
+code, out = sh("rpm -i /rel/v0.162.0/*.rpm" if RPM else "DEBIAN_FRONTEND=noninteractive dpkg -i /rel/v0.162.0/niac_0.162.0_amd64.deb")
 check(code == 0 and up("0.162.0"), "main's package installs, and answers", out)
 # The password goes nowhere.
 check(sh("niac setup --generate-password --updates off >/dev/null 2>&1")[0] == 0 and up("0.162.0"), "it is set up")
