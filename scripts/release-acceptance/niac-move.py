@@ -1427,6 +1427,42 @@ class Move(windows.Acceptance):
 
     cleaned = 0
 
+    def finish_cut_repair(self) -> None:
+        """What goes missing while the other entry is removed comes back, and without the installed release's package nothing is touched."""
+        self.log_installer()
+        between = lambda: bool(list(windows.DATA.glob(".niac-update-*/restored.json"))) and not self.recorded()
+        rule = ["netsh.exe", "advfirewall", "firewall", "delete", "rule", "name=NiAC web interface"]
+        for what, lose in (("the update task", lambda: ["schtasks.exe", "/Delete", "/F", "/TN", "NiAC Update"]),
+                           ("the firewall rule", lambda: rule),
+                           ("the certificate", lambda: ["certutil.exe", "-delstore", "Root", self.trusted().split(",")[0]])):
+            lost: list[str] = []
+
+            def meanwhile(lose: Callable[[], list[str]] = lose, lost: list[str] = lost) -> None:
+                """The updater looks, stops the service, removes the other entry, and looks again."""
+                command, until = lose(), time.monotonic() + 280
+                while time.monotonic() < until and not (windows.DATA / ".niac-updating/repair").exists():
+                    time.sleep(0.005)
+                while time.monotonic() < until and "RUNNING" in subprocess.run(["sc.exe", "query", "NiACSimulator"], capture_output=True, text=True, check=False).stdout:
+                    pass
+                run = subprocess.run(command, capture_output=True, text=True, check=False)
+                lost.append(f"{run.returncode} at {time.strftime('%H:%M:%S')}, on record: {self.recorded()}")
+
+            watcher = threading.Thread(target=meanwhile, daemon=True)
+            said = self.cut_off(f"an undo, between the two packages, and {what} goes missing meanwhile", between, undo=True, then=watcher.start)
+            watcher.join(5)
+            print("      taken away:", lost, flush=True)
+            self.check(bool(lost) and lost[0].startswith("0 ") and lost[0].endswith("['0.162.0', '0.163.0']"), f"{what} was taken away while both were on record", str(lost))
+            self.check("update.repairing" in said and "update.other_entry_removed" in said, "the updater saw it and repaired it", said)
+
+        self.say("two releases on record, and no package of the installed one")
+        self.two_entries("new.msi", "next.msi")
+        before, pid = self.state(), self.pid(NIAC)
+        said = self.after_start()
+        print("     ", said.replace("\n", "\n       "), flush=True)
+        self.check(self.state() == before and self.pid(NIAC) == pid and len(self.records()) == 2, "nothing was touched", f"{before}\n{self.state()}")
+        self.check("update.other_entry_kept" in said and "task: Ready 0" in said, "the log says so, and the run succeeds", said)
+        self.cleared()
+
     def trusted(self) -> str:
         return self.ps("(Get-ChildItem Cert:\\LocalMachine\\Root | Where-Object Subject -Match 'niac' | Sort-Object Thumbprint | ForEach-Object Thumbprint) -join ','").stdout.strip()
 
@@ -1448,7 +1484,7 @@ class Move(windows.Acceptance):
         return f"task: {said}\n{text}\nevents: {events[-2500:]}\nstatus: {self.status()}"
 
     def cut_off(self, what: str, now: Callable[[], bool], *, held: bool = False, undo: bool = False, back: bool = False,
-                firewall: str = "1", then: Callable[[], object] | None = None, by_hand: bool = False) -> None:
+                firewall: str = "1", then: Callable[[], object] | None = None, by_hand: bool = False) -> str:
         self.say(f"cut off: {what}")
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
         kernel.CreateMutexW.restype = ctypes.c_void_p
@@ -1516,6 +1552,7 @@ class Move(windows.Acceptance):
                 path.unlink()
         self.ps("Stop-Process -Name msiexec -Force -ErrorAction SilentlyContinue")
         self.cleared()
+        return said
 
     def refused(self) -> None:
         self.say("0.161.0 is offered a release whose provenance file has the new name")
@@ -1538,13 +1575,13 @@ NIAC = next(p for p in windows.PRODUCTS if p.name == "niac")
 if __name__ == "__main__":
     # The updater also wants the running release's own package, to go back to.
     for version, built in (("0.161.0", "old.msi"), ("0.162.0", "new.msi"), ("0.163.0", "next.msi")):
-        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward", "repair", "repaired", "guide", "entries", "entries_old", "stays", "stays_system", "finish_cut", "finish_cut_recorded", "finish_cut_program", "finish_cut_rollback"):
+        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward", "repair", "repaired", "guide", "entries", "entries_old", "stays", "stays_system", "finish_cut", "finish_cut_recorded", "finish_cut_program", "finish_cut_rollback", "finish_cut_repair"):
             continue  # the others are about 0.162.0
         release, package = TEMP / f"releases/v{version}", f"niac-{version}-windows-amd64.msi"
         release.mkdir(parents=True)
         shutil.copy(TEMP / built, release / package)
         for name in (f"{package}.cosign.bundle", "checksums.txt", "checksums.txt.cosign.bundle",
-                     "niac-provenance.intoto.jsonl" if sys.argv[1] in ("forward", "repaired", "entries", "entries_old", "stays", "stays_system", "finish_cut", "finish_cut_recorded", "finish_cut_program", "finish_cut_rollback") else "niac-slsa-provenance.intoto.jsonl"):
+                     "niac-provenance.intoto.jsonl" if sys.argv[1] in ("forward", "repaired", "entries", "entries_old", "stays", "stays_system", "finish_cut", "finish_cut_recorded", "finish_cut_program", "finish_cut_rollback", "finish_cut_repair") else "niac-slsa-provenance.intoto.jsonl"):
             (release / name).touch()
     packages = (TEMP / "niac-0.161.0-windows-amd64.msi", TEMP / "niac-0.162.0-windows-amd64.msi")
     move = Move({"niac": packages}, prepare_browser(TEMP / "browser"))
