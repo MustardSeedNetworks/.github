@@ -612,14 +612,12 @@ class ReusableWorkflows(unittest.TestCase):
 
 
 class UiVisualCost(unittest.TestCase):
-    """The visual gate costs a queued PR one job and a pull request nothing (UI-C-GATE-2)."""
+    """The visual gate is one job, on a pull request only when the caller lets it (UI-C-GATE-2)."""
 
-    def test_runs_everywhere_but_on_a_pull_request(self) -> None:
-        text = (WORKFLOWS / "ui-visual.yml").read_text()
-        self.assertIn(
-            "if: ${{ github.event_name != 'pull_request' }}",
-            text,
-        )
+    def test_the_caller_decides_when_it_runs(self) -> None:
+        jobs = (WORKFLOWS / "ui-visual.yml").read_text().split("\njobs:\n")[1]
+        self.assertEqual(re.findall(r"^  (\S+):$", jobs, re.M), ["ui-visual"])
+        self.assertNotRegex(jobs, r"(?m)^    if:")
 
     def test_baselines_are_written_only_on_dispatch(self) -> None:
         text = (WORKFLOWS / "ui-visual.yml").read_text()
