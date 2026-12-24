@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [by_msi]
+        part: [by_hand_disk, by_hand_disk_later, by_hand_file, by_hand_port, by_hand_after]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/niac-go
-          ref: ffa6a577b65dfcb05b8f31709bfaf450a21a15b3
+          ref: 8d34ed5d938485823146b4fd16a3f4c3db38eff2
           path: new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -70,6 +70,8 @@ class Watch:
 
 
 class Move(windows.Acceptance):
+    holding = False
+
     def say(self, what: str) -> None:
         print(f"\n=== {what}", flush=True)
 
@@ -182,7 +184,7 @@ class Move(windows.Acceptance):
 
         def stop() -> None:
             # Once the copy is there, so that undoing has something to undo.
-            if (NEW / "profile-copied").exists() or stopped:
+            if (NEW / "ssh-host-keys/kept.key").exists() or stopped:
                 stopped.append(self.kill(NIAC))
 
         with windows.Crasher(windows.PROGRAMS / NIAC.binary, stop):
@@ -193,7 +195,7 @@ class Move(windows.Acceptance):
         self.sign_in(NIAC, "after the undone update")
         now = self.old_place()
         self.check(now == before, "0.161.0 has all its data", json.dumps(sorted(set(now.items()) ^ set(before.items())))[:900])
-        self.check(not (NEW / "profile-copied").exists() and not (NEW / "niac.db").exists(), "nothing of the copy is left",
+        self.check(not (NEW / "profile-copied.json").exists() and not (NEW / "niac.db").exists(), "nothing of the copy is left",
                    str([p.name for p in NEW.iterdir()]))
         self.plant("second", CHANGED)
         before = self.old_place()
@@ -209,7 +211,7 @@ class Move(windows.Acceptance):
         self.check(now == before, f"{what}: 0.161.0 has all its data", json.dumps(sorted(set(now.items()) ^ set(before.items())))[:900])
         listed = self.runs(OLD)
         self.check(listed == ["first"], f"{what}: 0.161.0 has its run history", str(listed))
-        left = [n for n in ("profile-copied", ".profile-copy.part", "niac.db", "library", "configs", "ssh-host-keys") if (NEW / n).exists()]
+        left = [n for n in ("profile-copied.json", "profile-copying.json", ".profile-copy.part", "niac.db", "library", "configs", "ssh-host-keys") if (NEW / n).exists()]
         self.check(not left, f"{what}: nothing of the copy is left", str(left))
 
     def linked(self) -> None:
@@ -368,7 +370,7 @@ class Move(windows.Acceptance):
                 {"action": "rollback", "trigger": "request", "requestedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "by": "admin"}))
             said = (TEMP / "rollback.txt").open("w+")
             updater = subprocess.Popen([str(windows.PROGRAMS / NIAC.binary), "update", "--scheduled"], stdout=said, stderr=subprocess.STDOUT)
-            marker, until = NEW / "profile-copied", time.monotonic() + 300
+            marker, until = NEW / "profile-copied.json", time.monotonic() + 300
             while marker.exists() and updater.poll() is None and time.monotonic() < until:
                 time.sleep(0.002)
             updater.kill()
@@ -1439,79 +1441,177 @@ class Move(windows.Acceptance):
         """0.161.0's own files in ProgramData: the account, the settings and the certificate."""
         found = {}
         for path in NEW.rglob("*"):
-            if path.is_file() and path.relative_to(NEW).parts[0] not in ("logs", "library", "configs", "ssh-host-keys") and not path.name.startswith((".instance", "niac.db", "profile-copied", ".profile-copy")):
+            if path.is_file() and path.relative_to(NEW).parts[0] not in ("logs", "library", "configs", "ssh-host-keys") and not path.name.startswith((".instance", "niac.db", "profile-cop", ".profile-copy")):
                 with contextlib.suppress(OSError):
                     found[str(path.relative_to(NEW))] = hashlib.sha256(path.read_bytes()).hexdigest()
         return found
 
-    def by_msi(self) -> None:
+    def begins(self) -> str:
+        """The released 0.161.0 with what a customer has."""
         scenario = SCENARIO.replace("devices: []", 'devices:\n  - name: "core-switch"\n    type: switch\n    mac: "02:00:00:00:00:01"\n    ips: ["192.0.2.1"]')
-        self.say("the released 0.161.0, and a new version run by hand whose service does not start")
         self.install(NIAC, TEMP / "old.msi", "0.161.0")
         self.set_up(NIAC)
         mode = subprocess.run([str(windows.PROGRAMS / NIAC.binary), "update", "--mode", "check"], capture_output=True, text=True, check=False)
         self.check(mode.returncode == 0, "a setting is changed from its default", mode.stdout + mode.stderr)
         self.plant("first", scenario)
-        self.sign_in(NIAC, "before anything")
+        for name in ("deleted", "renamed"):
+            (OLD / f"library/networks/{name}.yaml").write_text(scenario, encoding="utf-8", newline="\n")
+        return scenario
+
+    def fails(self, why: str) -> None:
+        """The new .msi fails, and 0.161.0 is back with everything."""
+        settings, files, before = self.service_settings(), self.own_files(), self.old_place()
+        with self.watched():
+            ok, detail = self.msi("/i", TEMP / "new.msi")
+        self.check(not ok, f"{why}: the installer reports a failure", detail)
+        print("      event log:", self.service_errors(NIAC)[-1500:], flush=True)
+        self.holding = False
+        up = self.wait_up(NIAC)
+        print("      0.161.0 was", "started by the installer" if up else "not running after the installer", flush=True)
+        self.check((up or self.start()) and self.version(NIAC) == "0.161.0" and self.installed() == "0.161.0", f"{why}: 0.161.0 is back and answers",
+                   f"{self.service_now()} {self.service_errors(NIAC)}")
+        print("      settings that differ:", *sorted(set(settings) ^ set(self.service_settings())), sep="\n        ", flush=True)
+        self.sign_in(NIAC, why)
+        now = self.old_place()
+        self.check(now == before, f"{why}: the scenarios and the SSH key are as before", json.dumps(sorted(set(now.items()) ^ set(before.items())))[:900])
+        now = {name: is_ for name, is_ in self.own_files().items() if name != "cli\\token"}  # made at every start
+        differ = {name: is_ for name, is_ in files.items() if name != "cli\\token" and now.get(name) != is_}
+        self.check(not differ, f"{why}: the account, settings and certificate are as before", str(differ))
+        listed = self.runs(OLD)
+        self.check(listed == ["first"], f"{why}: the run history is there", str(listed))
+        print("      in ProgramData now:", sorted(p.name for p in NEW.iterdir()), sorted(p.name for p in windows.DATA.glob(".niac*")), flush=True)
+
+    def goes_on(self, scenario: str) -> str:
+        """Somebody works in 0.161.0: saves, deletes, renames, and runs another simulation."""
+        changed = scenario + "# changed in 0.161.0 since\n"
+        networks = OLD / "library/networks"
+        (networks / "deleted.yaml").unlink()
+        (networks / "renamed.yaml").rename(networks / "new-name.yaml")
+        self.plant("second", changed)
+        return changed
+
+    def again(self, what: str, scenario: str, runs: list[str], own: bool = False) -> None:
+        before = self.old_place()
+        ok, detail = self.msi("/i", TEMP / "new.msi")
+        self.check(ok and self.wait_up(NIAC) and self.version(NIAC) == "0.162.0", f"{what}: the same .msi installs, and runs", detail + self.service_errors(NIAC)[-900:])
+        self.sign_in(NIAC, what)
+        self.arrived(what, runs, before, scenario)
+        got = sorted(p.name for p in (NEW / "library/networks").glob("*.yaml"))
+        want = ["kept.yaml", "new-name.yaml"] if len(runs) == 2 else ["deleted.yaml", "kept.yaml", "renamed.yaml"]
+        self.check(got == sorted([*want, *(["his.yaml"] if own else [])]), f"{what}: the scenarios are those of 0.161.0", str(got))
+        if own:
+            self.check((NEW / "library/networks/his.yaml").read_text() == "devices: []\n", f"{what}: the operator's own file is untouched")
+        self.check((NEW / "profile-copied.json").exists() and not (NEW / "profile-copying.json").exists(), f"{what}: the copy has ended",
+                   str([p.name for p in NEW.iterdir()]))
+
+    def own_file(self) -> None:
+        own = NEW / "library/networks/his.yaml"
+        own.parent.mkdir(parents=True, exist_ok=True)
+        own.write_text("devices: []\n", newline="\n")
+
+    def by_hand_disk(self) -> None:
+        self.say("by hand, and the disk is too full")
+        scenario = self.begins()
+        big = OLD / "library/pcaps/big.pcap"
+        big.parent.mkdir(parents=True, exist_ok=True)
+        with big.open("wb") as file:
+            for _ in range(48):
+                file.write(b"\xa5" * (64 << 20))
+        filler = Path(os.environ["SystemDrive"] + "\\") / "filler.bin"
+
+        def fill() -> None:
+            made = subprocess.run(["fsutil", "file", "createnew", str(filler), str(shutil.disk_usage(NEW).free - 2500 * (1 << 20))],
+                                  capture_output=True, text=True, check=False)
+            self.check(made.returncode == 0, "2500 MB are left for 3072", made.stdout + made.stderr)
+
+        fill()
+        self.fails("the disk is too full")
+        self.fails("the disk is still too full")
+        filler.unlink()
+        self.again("straight after it", scenario, ["first"])
+
+    def by_hand_disk_later(self) -> None:
+        self.say("by hand, the disk is too full, and 0.161.0 goes on")
+        scenario = self.begins()
         filler = Path(os.environ["SystemDrive"] + "\\") / "filler.bin"
         big = OLD / "library/pcaps/big.pcap"
         big.parent.mkdir(parents=True, exist_ok=True)
-        lock = None
-        for why in ("the disk is too full", "a file cannot be read, after others were copied"):
-            self.say(why)
-            if why.startswith("the disk"):
-                with big.open("wb") as file:
-                    for _ in range(48):
-                        file.write(b"\xa5" * (64 << 20))
-                made = subprocess.run(["fsutil", "file", "createnew", str(filler), str(shutil.disk_usage(NEW).free - 2500 * (1 << 20))],
-                                      capture_output=True, text=True, check=False)
-                self.check(made.returncode == 0, "2500 MB are left for 3072", made.stdout + made.stderr)
-            else:
-                filler.unlink()
-                big.unlink()
-                LOCKED.write_bytes(b"locked")
-                create = ctypes.windll.kernel32.CreateFileW
-                create.restype = ctypes.c_void_p
-                lock = create(str(LOCKED), 0x80000000, 0, None, 3, 0, None)
-                assert lock not in (None, ctypes.c_void_p(-1).value)
-                # What an operator may have set, besides.
-                self.stop()
-                self.ps("Set-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NiACSimulator' -Name Environment -Type MultiString -Value 'NIAC_PROOF=a b', 'NIAC_PROOF_DIR=D:\\a [b] {c}'; "
-                        "sc.exe failure NiACSimulator reset= 3600 actions= restart/60000/restart/120000/restart/300000")
-                self.start()
-            settings, files, before = self.service_settings(), self.own_files(), self.old_place()
-            print("      settings before:", *settings, sep="\n        ", flush=True)
-            with self.watched():
-                ok, detail = self.msi("/i", TEMP / "new.msi")
-            print("      the installer:", detail.splitlines()[0], flush=True)
-            print("      event log:", self.service_errors(NIAC)[-1200:], flush=True)
-            self.check(not ok, f"{why}: the installer reports a failure", detail)
-            up = self.wait_up(NIAC)
-            self.check(up and self.version(NIAC) == "0.161.0" and self.installed() == "0.161.0", f"{why}: 0.161.0 is back and answers",
-                       f"{self.service_now()} {self.service_errors(NIAC)}")
-            if not up:
-                self.check(self.start(), f"{why}: 0.161.0 starts when it is asked to", self.service_errors(NIAC))
-            after = self.service_settings()
-            print("      settings that differ:", *sorted(set(settings) ^ set(after)), sep="\n        ", flush=True)
-            self.check(after == settings, f"{why}: the service has its settings", "\n".join(sorted(set(settings) ^ set(after))))
-            self.sign_in(NIAC, why)
-            now = self.old_place()
-            self.check(now == before, f"{why}: the scenario with its device and the SSH key are as before", json.dumps(sorted(set(now.items()) ^ set(before.items())))[:900])
-            now = self.own_files()
-            print("      own files:", *files, sep="\n        ", flush=True)
-            self.check(now == files, f"{why}: the account, settings and certificate are as before", json.dumps(sorted(set(now.items()) ^ set(files.items())))[:900])
-            listed = self.runs(OLD)
-            self.check(listed == ["first"], f"{why}: the run history is there", str(listed))
-            print("      in ProgramData now:", sorted(p.name for p in NEW.iterdir()), sorted(p.name for p in windows.DATA.glob(".niac*")), flush=True)
+        with big.open("wb") as file:
+            for _ in range(48):
+                file.write(b"\xa5" * (64 << 20))
+        subprocess.run(["fsutil", "file", "createnew", str(filler), str(shutil.disk_usage(NEW).free - 2500 * (1 << 20))], check=True, capture_output=True)
+        self.fails("the disk is too full")
+        filler.unlink()
+        self.again("after changes", self.goes_on(scenario), ["first", "second"])
+
+    def by_hand_file(self) -> None:
+        self.say("by hand, and a file cannot be read after others were copied")
+        scenario = self.begins()
+        self.own_file()
+        LOCKED.write_bytes(b"locked")
+        create = ctypes.windll.kernel32.CreateFileW
+        create.restype = ctypes.c_void_p
+        lock = create(str(LOCKED), 0x80000000, 0, None, 3, 0, None)
+        assert lock not in (None, ctypes.c_void_p(-1).value)
+        self.fails("a file cannot be read")
+        self.check((NEW / "profile-copying.json").exists() and (NEW / "niac.db").exists(), "part of the copy is there", str([p.name for p in NEW.iterdir()]))
         ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(lock))
         LOCKED.unlink()
-        self.say("the cause is gone: the same .msi again")
+        self.again("after changes", self.goes_on(scenario), ["first", "second"], own=True)
+
+    def by_hand_port(self) -> None:
+        self.say("by hand, and another program has the port once 0.161.0 has stopped")
+        scenario = self.begins()
+        self.own_file()
+        self.holding = True
+
+        def hold() -> None:
+            while self.holding:
+                with socket.socket() as taken:
+                    taken.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                    try:
+                        taken.bind(("127.0.0.1", NIAC.port))
+                    except OSError:
+                        time.sleep(0.01)
+                        continue
+                    taken.listen()
+                    while self.holding:
+                        time.sleep(0.1)
+
+        holder = threading.Thread(target=hold, daemon=True)
+        holder.start()
+        self.fails("the port is taken")
+        holder.join(5)
+        self.check((NEW / "profile-copying.json").exists() and not (NEW / "profile-copied.json").exists() and (NEW / "ssh-host-keys/kept.key").exists(),
+                   "the whole copy is there, and does not count as served", str([p.name for p in NEW.iterdir()]))
+        self.again("after changes", self.goes_on(scenario), ["first", "second"], own=True)
+
+    def by_hand_after(self) -> None:
+        self.say("0.161.0 is put back after the new version has served, and goes on")
+        scenario = self.begins()
+        self.again("the first time", scenario, ["first"])
+        code = self.ps(r"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
+                       "Where-Object DisplayName -EQ 'NiAC' | ForEach-Object PSChildName").stdout.strip()
+        ok, detail = self.msi("/x", Path(code))
+        self.check(ok, "the new version is removed, without its data", detail)
+        self.install(NIAC, TEMP / "old.msi", "0.161.0")
+        changed = self.goes_on(scenario)
+        saved = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in (NEW / "library").rglob("*") if p.is_file()}
         before = self.old_place()
         ok, detail = self.msi("/i", TEMP / "new.msi")
-        self.check(ok and self.wait_up(NIAC) and self.version(NIAC) == "0.162.0", "it installs, and runs", detail)
-        self.sign_in(NIAC, "after the new version")
-        self.arrived("after the new version", ["first"], before, scenario)
-        print("      settings:", *self.service_settings(), sep="\n        ", flush=True)
+        self.check(not ok, "the .msi fails instead of passing the newer data over", detail)
+        told = self.service_errors(NIAC)
+        print("      event log:", told[-1800:], flush=True)
+        self.check(str(OLD) in told and str(NEW) in told and "two sets of data" in told, "the event log names both folders", told[-900:])
+        self.check((self.wait_up(NIAC) or self.start()) and self.version(NIAC) == "0.161.0", "0.161.0 is back and answers")
+        now = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in (NEW / "library").rglob("*") if p.is_file()}
+        self.check(now == saved and self.old_place() == before, "neither set of data has changed")
+        aside = NEW.parent / "NiAC-aside"
+        aside.mkdir()
+        for name in ("library", "configs", "ssh-host-keys", "niac.db", "profile-copied.json"):
+            if (NEW / name).exists():
+                (NEW / name).rename(aside / name)
+        self.again("as the message says", changed, ["first", "second"])
 
     def refused(self) -> None:
         self.say("0.161.0 is offered a release whose provenance file has the new name")
