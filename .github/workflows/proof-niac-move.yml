@@ -33,7 +33,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: c8431a690d5e827bd71eab47ae41d742fefeaa3e
+          ref: 7e49af3b8924146af37addfaec5dc9531b90d035
           path: roots-new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,9 +44,14 @@ jobs:
       # NIAC's main is on 0.77.0; only the updater is new here.
       - shell: bash
         run: |
-          rm -rf roots-api/pkg/{update,instance,release,runas}
-          cp -R roots-new/pkg/{update,instance,release,runas} roots-api/pkg/
+          for dir in pkg/{update,instance,release,runas,winservice} internal/keptsettings; do
+            rm -rf "roots-api/$dir"
+            cp -R "roots-new/$dir" "roots-api/$dir"
+          done
           rm -rf roots-new && mv roots-api roots-new
+          # The service has to say which certificate it serves.
+          sed -i 's/err = lock.SetAddr(addr)/served, _ := servedPin(daemon.DefaultDataDir())()\n\t\terr = lock.Publish(addr, served)/' new/cmd/niac/instance_lock.go
+          grep -A1 'served, _' new/cmd/niac/instance_lock.go
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

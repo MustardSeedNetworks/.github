@@ -1533,6 +1533,9 @@ class Move(windows.Acceptance):
     def firewall_open(self) -> bool:
         return self.ps("@(Get-NetFirewallRule -DisplayName 'NiAC web interface' -ErrorAction SilentlyContinue).Count").stdout.strip() != "0"
 
+    def rules(self) -> str:
+        return self.ps("(Get-NetFirewallRule -DisplayName 'NiAC web interface' -ErrorAction SilentlyContinue).Name -join ','").stdout.strip()
+
     def after_start(self) -> str:
         """Runs the task as the package registered it, but keeps what it prints. Returns that, its result and the event log's new entries."""
         out, since = TEMP / "settled.txt", time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -1560,7 +1563,7 @@ class Move(windows.Acceptance):
         self.set_up(NIAC)
         self.save("before")
         self.check(self.firewall_open() == (firewall == "1"), "the firewall is as it was asked for")
-        trusted = self.trusted()
+        trusted, rules = self.trusted(), self.rules()
         if back:
             run = self.update()
             self.wait_up(NIAC)
@@ -1620,6 +1623,10 @@ class Move(windows.Acceptance):
         self.after_start()  # the next run clears away what the last one still ran from
         left = [p.name for p in (windows.PROGRAMS / "NiAC").glob("niac.exe.*")]
         self.check(not left, "nothing is left beside the program", str(left))
+        if not both:
+            kept = [x.name for x in (windows.DATA / ".niac-updating").glob("*")]
+            self.check(kept in ([], ["lock"]), "the updater keeps nothing for a repair any more", str(kept))
+            print("      firewall rule and trust, before and after:", rules, self.rules(), trusted, self.trusted(), flush=True)
         if not whole:
             self.installer_logs(what)
         for path in Path("C:/Windows/Temp").glob("MSI*.LOG"):
