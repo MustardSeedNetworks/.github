@@ -6,15 +6,18 @@
 # The spec, its story list and its ceilings live in the product; this file
 # only fixes where and when it runs.
 #
-# It runs in the merge queue and on workflow_dispatch, never on a pull
-# request: one job of about 2-3 minutes per queued PR, nothing on PR CI. A
-# caller that wires it under pull_request gets a skipped job.
+# It runs in the merge queue, on workflow_dispatch, and on a pull request that
+# changes the UI, so that a changed picture shows before the queue. The caller's
+# `if` below keeps it off every other pull request. One job of about 1-6 minutes,
+# depending on the product.
 #
 # Screenshot baselines come only from this job's pinned Playwright image, so
 # a Mac never writes one: dispatch the caller's workflow with
 # update-snapshots: true and commit the snapshot artifact it uploads.
 #
 #   ui-visual:
+#     needs: [changes]
+#     if: github.event_name != 'pull_request' || needs.changes.outputs.frontend == 'true'
 #     permissions:
 #       contents: read
 #     uses: MustardSeedNetworks/.github/.github/workflows/ui-visual.yml@<sha> # vX.Y.Z
@@ -109,7 +112,6 @@ jobs:
     name: UI control scale and screenshots
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout-minutes }}
-    if: ${{ github.event_name != 'pull_request' }}
     container:
       image: ${{ inputs.playwright-image }} # zizmor: ignore[unpinned-images] callers pass a tag and digest; required input
       options: ${{ inputs.playwright-container-options }}
