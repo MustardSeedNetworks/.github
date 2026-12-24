@@ -588,8 +588,8 @@ if ($env:NEWER_MSI) {
     $ran = Get-Running
     Invoke-Msi @('/x', "`"$firstMsi`"", 'PURGE=1') (Join-Path $logs 'older-entry.log')
     $runs = Get-Running
-    if (Compare-Object $ran $runs) { throw "removing the older entry stopped or restarted something: '$($ran -join ', ')', then '$($runs -join ', ')'" }
-    if (Compare-Object (Get-Entries) $entries[1]) { throw "on record after removing the older entry: '$((Get-Entries) -join ', ')'" }
+    if (($ran -join ', ') -ne ($runs -join ', ')) { throw "removing the older entry stopped or restarted something: '$($ran -join ', ')', then '$($runs -join ', ')'" }
+    if (((Get-Entries) -join ', ') -ne $entries[1]) { throw "on record after removing the older entry: '$((Get-Entries) -join ', ')'" }
     Compare-HostState $was (Get-HostState) 'After removing the older entry'
     if (-not (Test-Path -LiteralPath $updaterCopy)) { throw "removing the older entry took the updater's copies" }
     Assert-ProfileDirs 'removing the older entry'
