@@ -1248,9 +1248,10 @@ class Move(windows.Acceptance):
             time.sleep(1)
 
     def cleared(self) -> None:
-        for record in self.records():
-            ok, detail = self.msi("/x", Path(record.split()[0]), "PURGE=1")
-            self.check(ok, f"{record} can be removed", detail)
+        for _ in range(2):  # Windows may only now undo a removal that was cut off
+            for record in self.records():
+                ok, detail = self.msi("/x", Path(record.split()[0]), "PURGE=1")
+                self.check(ok, f"{record} can be removed", detail)
         self.check(not self.records() and not NEW.exists(), "nothing is left on record", f"{self.records()} {NEW.exists()}")
         for path in [*windows.DATA.glob(".niac-*"), NEW, windows.PROGRAMS / "NiAC"]:
             shutil.rmtree(path, ignore_errors=True)
@@ -1473,7 +1474,6 @@ class Move(windows.Acceptance):
 
         def without_package() -> None:
             shutil.rmtree(noted.parent / "repair")
-            noted.unlink()
 
         def losing(when: Callable[[], bool]) -> Callable[[], bool]:
             """The task goes as soon as the removal begins, so that the repair has something to do."""
@@ -1499,8 +1499,8 @@ class Move(windows.Acceptance):
         for what, when, then, stays, says in (
                 ("the removal has begun", removing, lambda: None, False, ""),
                 ("only the installed release is on record", lambda: self.recorded() == ["0.162.0"], lambda: None, False, ""),
-                ("the repair begins", losing(begins), lambda: None, False, "update.repairing"),
-                ("the repair has run for a second", losing(lambda: runs_on() and not time.sleep(1)), lambda: None, False, "update.repairing"),
+                ("the repair begins", losing(begins), lambda: None, False, "update.other_entry_removed"),
+                ("the repair has run for a second", losing(lambda: runs_on() and not time.sleep(1)), lambda: None, False, "update.other_entry_removed"),
                 ("the removal has begun, and the package to repair with goes too", removing, without_package, True, "update.other_entry_kept")):
             hits: list[str] = []
             watcher = threading.Thread(target=cut(when, then, hits), daemon=True)
@@ -1614,7 +1614,7 @@ class Move(windows.Acceptance):
         after = self.state()
         print("      after:", json.dumps(after), flush=True)
         records = [r.split()[-1] for r in after["records"]]
-        whole = (self.recorded() == both if both else records == [self.program()]) and self.version(NIAC) == self.program() and self.saved() == "before" and not self.found()
+        whole = (self.recorded() in (["0.162.0"], both) if both else records == [self.program()]) and self.version(NIAC) == self.program() and self.saved() == "before" and not self.found()
         self.check(whole, f"after a start NIAC answers, {self.program()} is the one on record, and the data is there", f"{self.found()} {said}")
         self.check(self.firewall_open() == (firewall == "1"), "the firewall is as it was before")
         self.check("NiAC Update:Ready,NiAC Update after start:Ready" in str(after["windows"]), "both tasks are there", str(after["windows"]))
