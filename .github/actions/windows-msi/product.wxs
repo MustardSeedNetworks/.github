@@ -169,12 +169,13 @@
          product answers 3 only for that and 4 only when it cannot tell, because
          what the update left is damaged. It says what to do, which is in the
          installer's log. With any other status it does not work, and could not
-         finish an update either.
+         finish an update either. Nor could one that has not answered after two
+         minutes: it is ended, so that it holds neither the uninstall nor its file.
          The scheduled tasks are switched off before it is asked, so that none
          starts an update after the answer; a run that is going on goes on, and
          counts as unfinished. A refusal switches back on those that were. -->
     <SetProperty Id="CheckUpdate" Sequence="execute" Before="CheckUpdate"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$tasks = @(Get-ScheduledTask | Where-Object { $_.Settings.Enabled -and $_.TaskName -in '$(var.UpdateTaskName)', '$(var.BootTaskName)' }); $tasks | Disable-ScheduledTask | Out-Null; &amp; '[#ProductExe]' update --unfinished; if ($LASTEXITCODE -in 3, 4) { $tasks | Enable-ScheduledTask | Out-Null; Write-Output 'Nothing was removed. To remove the product and all its data instead, uninstall with PURGE=1.'; exit 1 }; exit 0&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$tasks = @(Get-ScheduledTask | Where-Object { $_.Settings.Enabled -and $_.TaskName -in '$(var.UpdateTaskName)', '$(var.BootTaskName)' }); $tasks | Disable-ScheduledTask | Out-Null; $asked = Start-Process '[#ProductExe]' 'update --unfinished' -NoNewWindow -PassThru; if ($asked) { $null = $asked.Handle }; if ($asked -and -not $asked.WaitForExit(120000)) { Write-Output 'The product did not say within two minutes whether an update is unfinished. It was ended, and the uninstall goes on.'; $asked.Kill(); $null = $asked.WaitForExit(10000) } elseif ($asked.ExitCode -in 3, 4) { $tasks | Enable-ScheduledTask | Out-Null; Write-Output 'Nothing was removed. To remove the product and all its data instead, uninstall with PURGE=1.'; exit 1 }; exit 0&quot;" />
     <CustomAction Id="CheckUpdate" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="check" />
     <!-- For an uninstall that fails after the check. -->
@@ -191,7 +192,7 @@
          system and administrators, so that nobody can change what is in it.
          MoveTo fails where Move-Item would move into a folder already there. -->
     <SetProperty Id="PurgeUpdater" Sequence="execute" Before="PurgeUpdater"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$beside = Split-Path -Parent '[PURGEDIR]'.TrimEnd('\'); $install = '[INSTALLFOLDER]'; $ours = { param($p) $i = Get-Item -LiteralPath $p -Force; $acl = (Get-Acl -LiteralPath $p).Sddl; $i.Attributes -notmatch 'ReparsePoint' -and ($acl -match '^O:(BA|SY)G:\S+?D:P\w*(\(A;\w*;FA;;;(BA|SY)\))+$' -or (-not $i.PSIsContainer -and $acl -match '^O:(BA|SY)')) }; $n = 0; foreach ($f in @(Get-ChildItem -LiteralPath $beside -Force | Where-Object Name -Match '^\.$(var.UpdaterName)-(rollback|moving|updating|update-.+|taken-.+)$')) { $from = $f.FullName; if (-not (&amp; $ours $from)) { Write-Output ('Left alone, not made by the updater: ' + $from); continue }; $n++; $aside = $install + 'purge' + $n; try { $f.MoveTo($aside) } catch { Write-Output ('Not removed: ' + $from + ': ' + $_); continue }; if (&amp; $ours $aside) { Remove-Item -LiteralPath $aside -Recurse -Force; Write-Output ('Removed ' + $from) } else { (Get-Item -LiteralPath $aside -Force).MoveTo($from) } }&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$beside = Split-Path -Parent '[PURGEDIR]'.TrimEnd('\'); $install = '[INSTALLFOLDER]'; $ours = { param($p) $i = Get-Item -LiteralPath $p -Force; $acl = (Get-Acl -LiteralPath $p).Sddl; $i.Attributes -notmatch 'ReparsePoint' -and ($acl -match '^O:(BA|SY)G:\S+?D:P\w*(\(A;\w*;FA;;;(BA|SY)\))+$' -or (-not $i.PSIsContainer -and $acl -match '^O:(BA|SY)')) }; $n = 0; foreach ($f in @(Get-ChildItem -LiteralPath $beside -Force | Where-Object Name -Match '^(\.$(var.UpdaterName)-(rollback|moving|updating|update-.+|taken-.+)|\.\.$(var.UpdaterName)-taken-\w+\.tmp-\w+)$')) { $from = $f.FullName; if (-not (&amp; $ours $from)) { Write-Output ('Left alone, not made by the updater: ' + $from); continue }; $n++; $aside = $install + 'purge' + $n; try { $f.MoveTo($aside) } catch { Write-Output ('Not removed: ' + $from + ': ' + $_); continue }; if (&amp; $ours $aside) { Remove-Item -LiteralPath $aside -Recurse -Force; Write-Output ('Removed ' + $from) } else { (Get-Item -LiteralPath $aside -Force).MoveTo($from) } }&quot;" />
     <CustomAction Id="PurgeUpdater" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
@@ -226,7 +227,9 @@
     <CustomAction Id="WaitForFiles" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
-    <SetProperty Id="UntrustCert" Value="&quot;[#ProductExe]&quot; install-ca --uninstall" Before="UntrustCert" Sequence="execute" />
+    <!-- Two minutes here as well: a program that hangs may not hold the uninstall. -->
+    <SetProperty Id="UntrustCert" Sequence="execute" Before="UntrustCert"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$p = Start-Process '[#ProductExe]' 'install-ca --uninstall' -NoNewWindow -PassThru; if ($p -and -not $p.WaitForExit(120000)) { Write-Output 'The product did not remove its certificate within two minutes. It was ended, and the uninstall goes on. If Windows trusted the certificate, delete it in certlm.msc under Trusted Root Certification Authorities.'; $p.Kill(); $null = $p.WaitForExit(10000) }&quot;" />
     <CustomAction Id="UntrustCert" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
