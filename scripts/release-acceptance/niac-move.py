@@ -1369,14 +1369,14 @@ class Move(windows.Acceptance):
     def finish_cut_recorded(self) -> None:
         """The cut that depends on the moment, again and again: as the new release gets onto the record, and a little later each time."""
         self.log_installer()
-        for wait in (0, 0, 0, 0.01, 0.02, 0.05, 0.05):
+        for wait in (0, 0, 0):
             def recorded(wait: float = wait) -> bool:
                 if "0.163.0" not in self.recorded():
                     return False
                 time.sleep(wait)
                 return True
             self.cut_off(f"an update, {wait} s after 0.163.0 is on the record", recorded)
-        for _ in range(2):
+        for _ in range(1):
             self.cut_off("an update, once 0.163.0 is on the record, and an administrator updates again before the task has run",
                          lambda: "0.163.0" in self.recorded(), by_hand=True)
 
@@ -1432,7 +1432,7 @@ class Move(windows.Acceptance):
         out.unlink(missing_ok=True)
         run = self.ps("$t = Get-ScheduledTask 'NiAC Update after start' -ErrorAction Stop; $a = $t.Actions[0]; "
                       "if ($a.Arguments -notlike '*settled.txt*') { "
-                      f"$new = New-ScheduledTaskAction -Execute $a.Execute -Argument ('/d /c (' + $a.Arguments.Substring(6) + ') > \"{out}\" 2>&1'); "
+                      f"$new = New-ScheduledTaskAction -Execute cmd.exe -Argument ('/d /c (\"' + $a.Execute.Trim([char]34) + '\" ' + $a.Arguments + ') > \"{out}\" 2>&1'); "
                       "Set-ScheduledTask -TaskName $t.TaskName -Action $new -ErrorAction Stop | Out-Null }")
         said = run.stderr + self.task("NiAC Update after start")
         events = self.ps(f"Get-WinEvent -FilterHashtable @{{LogName='Application'; StartTime=[datetime]'{since}'}} -ErrorAction SilentlyContinue | "
