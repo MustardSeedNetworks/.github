@@ -12,14 +12,16 @@ description: >-
   socket and a wrong-ACL directory before the reinstall, checks the reinstall
   fixes the ACL, clears the file and starts the service beside the socket, and
   checks every uninstall removes the directories. With a newer MSI it upgrades
-  to it, which must keep the environment the operator gave the service.
+  to it, which must keep the environment the operator gave the service, and
+  removes an older entry that a cut-off upgrade left beside the newer one,
+  which must leave the newer version running as it was.
 
 inputs:
   msi:
     description: 'Path of the MSI.'
     required: true
   newer-msi:
-    description: 'Path of an MSI of a later version, built with the same inputs; empty to skip the upgrade.'
+    description: 'Path of an MSI of a later version, built with the same inputs; empty to skip the upgrade and the older entry.'
     required: false
     default: ''
   product-name:

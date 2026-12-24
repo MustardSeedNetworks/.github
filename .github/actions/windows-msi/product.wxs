@@ -276,25 +276,31 @@
                   ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File &quot;[#NpcapScript]&quot; -Version $(var.NpcapVersion)" />
 <?endif?>
 
+    <!-- An install by hand after an update that was cut off can leave the older
+         version on record beside the newer one. The two share every component, so
+         removing the older entry removes no file, and none of the steps below may
+         touch what the newer version runs on: $Binary=2 is "the program goes". -->
     <InstallExecuteSequence>
       <Custom Action="CheckUpdate" Before="StopServices"
-              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND PURGE &lt;&gt; &quot;1&quot;" />
+              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE AND PURGE &lt;&gt; &quot;1&quot;" />
       <Custom Action="EnableTasks" After="CheckUpdate"
-              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND PURGE &lt;&gt; &quot;1&quot;" />
-      <Custom Action="StopProduct" After="StopServices" />
+              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE AND PURGE &lt;&gt; &quot;1&quot;" />
+      <Custom Action="StopProduct" After="StopServices"
+              Condition="NOT REMOVE~=&quot;ALL&quot; OR $Binary=2 OR UPGRADINGPRODUCTCODE" />
       <Custom Action="PurgeUpdater" Before="RemoveFiles"
-              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND PURGE = &quot;1&quot; AND PURGEDIR" />
+              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE AND PURGE = &quot;1&quot; AND PURGEDIR" />
 <?if $(var.ProfileDirs) != "" ?>
       <Custom Action="PurgeProfile" Before="RemoveFiles"
-              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND PURGE = &quot;1&quot;" />
+              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE AND PURGE = &quot;1&quot;" />
 <?endif?>
       <!-- After every Stop action, the helpers' included. -->
-      <Custom Action="WaitForFiles" Before="DeleteServices" />
+      <Custom Action="WaitForFiles" Before="DeleteServices"
+              Condition="NOT REMOVE~=&quot;ALL&quot; OR $Binary=2 OR UPGRADINGPRODUCTCODE" />
       <Custom Action="SetupReset" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="TrimServiceEnvironment" After="InstallServices"
               Condition="SERVICEENVIRONMENT AND NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="UntrustCert" Before="RemoveFiles"
-              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="TrustCert" After="StartServices"
               Condition="TRUSTCERT = &quot;1&quot; AND NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="OpenSetup" After="TrustCert"
@@ -303,13 +309,13 @@
       <Custom Action="AddUpdateTask" After="InstallServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="UpdateTaskPower" After="AddUpdateTask" Condition="NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="RemoveUpdateTask" Before="RemoveFiles"
-              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE" />
 <?endif?>
 <?if $(var.BootTaskName) != "" ?>
       <Custom Action="AddBootTask" After="InstallServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="BootTaskPower" After="AddBootTask" Condition="NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="RemoveBootTask" Before="RemoveFiles"
-              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE" />
 <?endif?>
 <?if $(var.Npcap) = "yes" ?>
       <Custom Action="LaunchNpcap" After="InstallFinalize"

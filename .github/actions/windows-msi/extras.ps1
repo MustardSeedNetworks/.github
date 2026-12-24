@@ -140,7 +140,7 @@ foreach ($name in $dirs.Keys) {
 [void]$x.AppendLine('    </ComponentGroup>')
 
 # Every user's running helper holds its file open. Stopped as SYSTEM after the
-# service, on every kind of run, so replacing or removing it never needs a
+# service, on every run that replaces or removes it, so that never needs a
 # reboot; taskkill's "not found" is ignored with the rest of its exits.
 foreach ($name in $binaries.Keys) {
     $id = $fileIds[$name]
@@ -159,7 +159,8 @@ if ($RunKeyName) {
 
 $sequence = [Text.StringBuilder]::new()
 foreach ($name in $binaries.Keys) {
-    [void]$sequence.AppendLine("      <Custom Action=`"Stop$($fileIds[$name])`" After=`"StopServices`" />")
+    [void]$sequence.AppendLine("      <Custom Action=`"Stop$($fileIds[$name])`" After=`"StopServices`"")
+    [void]$sequence.AppendLine('              Condition="NOT REMOVE~=&quot;ALL&quot; OR $Binary=2 OR UPGRADINGPRODUCTCODE" />')
 }
 if ($RunKeyName) {
     [void]$sequence.AppendLine('      <Custom Action="StartRunKeyTarget" After="InstallFinalize"')
