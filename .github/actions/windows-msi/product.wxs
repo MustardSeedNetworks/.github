@@ -251,8 +251,15 @@
                   Impersonate="no" Return="ignore" />
 
     <!-- schtasks makes a task that starts on mains power alone and is stopped when
-         a laptop goes to battery, which would end an update halfway. The Power
-         actions lift both. -->
+         a laptop goes to battery, which would end an update halfway. The SetUp
+         actions lift both, and set what the task runs, which is too long for
+         schtasks.
+
+         An update moves the program aside, as <program>.old, and until the new
+         package is on there is none under its own name. <program>.old.json is
+         there while an update is unfinished. The task then starts the program that
+         was moved aside, which puts itself back if need be and hands over. cmd
+         starts it, because PowerShell does not run a file by that name. -->
 <?if $(var.UpdateTaskName) != "" ?>
     <SetProperty Id="AddUpdateTask" Sequence="execute" Before="AddUpdateTask"
                  Value="&quot;[System64Folder]schtasks.exe&quot; /Create /F /TN &quot;$(var.UpdateTaskName)&quot; /SC DAILY /ST 03:00 /RU SYSTEM /RL HIGHEST /TR &quot;\&quot;[#ProductExe]\&quot; $(var.UpdateTaskArgs)&quot;" />
@@ -262,9 +269,9 @@
                  Value="&quot;[System64Folder]schtasks.exe&quot; /Delete /F /TN &quot;$(var.UpdateTaskName)&quot;" />
     <CustomAction Id="RemoveUpdateTask" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
-    <SetProperty Id="UpdateTaskPower" Sequence="execute" Before="UpdateTaskPower"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; Set-ScheduledTask -TaskName '$(var.UpdateTaskName)' -Settings $s | Out-Null&quot;" />
-    <CustomAction Id="UpdateTaskPower" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+    <SetProperty Id="UpdateTaskSetUp" Sequence="execute" Before="UpdateTaskSetUp"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; $a = New-ScheduledTaskAction -Execute '[System64Folder]cmd.exe' -Argument '/d /c if exist \&quot;[#ProductExe].old\&quot; (if exist \&quot;[#ProductExe].old.json\&quot; (\&quot;[#ProductExe].old\&quot; $(var.UpdateTaskArgs)) else \&quot;[#ProductExe]\&quot; $(var.UpdateTaskArgs)) else \&quot;[#ProductExe]\&quot; $(var.UpdateTaskArgs)'; Set-ScheduledTask -TaskName '$(var.UpdateTaskName)' -Action $a -Settings $s | Out-Null&quot;" />
+    <CustomAction Id="UpdateTaskSetUp" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="check" />
 <?endif?>
 
@@ -277,9 +284,9 @@
                  Value="&quot;[System64Folder]schtasks.exe&quot; /Delete /F /TN &quot;$(var.BootTaskName)&quot;" />
     <CustomAction Id="RemoveBootTask" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
-    <SetProperty Id="BootTaskPower" Sequence="execute" Before="BootTaskPower"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; Set-ScheduledTask -TaskName '$(var.BootTaskName)' -Settings $s | Out-Null&quot;" />
-    <CustomAction Id="BootTaskPower" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+    <SetProperty Id="BootTaskSetUp" Sequence="execute" Before="BootTaskSetUp"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; $a = New-ScheduledTaskAction -Execute '[System64Folder]cmd.exe' -Argument '/d /c if exist \&quot;[#ProductExe].old\&quot; (if exist \&quot;[#ProductExe].old.json\&quot; (\&quot;[#ProductExe].old\&quot; $(var.BootTaskArgs)) else \&quot;[#ProductExe]\&quot; $(var.BootTaskArgs)) else \&quot;[#ProductExe]\&quot; $(var.BootTaskArgs)'; Set-ScheduledTask -TaskName '$(var.BootTaskName)' -Action $a -Settings $s | Out-Null&quot;" />
+    <CustomAction Id="BootTaskSetUp" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="check" />
 <?endif?>
 
@@ -325,13 +332,13 @@
               Condition="OPENSETUP = &quot;1&quot; AND UILevel &gt;= 5 AND NOT Installed AND NOT REMOVE~=&quot;ALL&quot;" />
 <?if $(var.UpdateTaskName) != "" ?>
       <Custom Action="AddUpdateTask" After="InstallServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
-      <Custom Action="UpdateTaskPower" After="AddUpdateTask" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="UpdateTaskSetUp" After="AddUpdateTask" Condition="NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="RemoveUpdateTask" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE" />
 <?endif?>
 <?if $(var.BootTaskName) != "" ?>
       <Custom Action="AddBootTask" After="InstallServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
-      <Custom Action="BootTaskPower" After="AddBootTask" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="BootTaskSetUp" After="AddBootTask" Condition="NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="RemoveBootTask" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE" />
 <?endif?>
