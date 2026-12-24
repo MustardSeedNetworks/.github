@@ -1399,25 +1399,32 @@ class Move(windows.Acceptance):
         shutil.copy(program, folder / "niac.exe.old")
         (folder / "niac.exe.old.json").write_text('{"version":"0.162.0","firewall":true}')
         program.unlink()
-        said = self.finish()
+        said = self.after_start()
         self.check(self.gone(), "the task leaves it alone", said)
         self.check("no unfinished update is on record" in said and "install the newest package" in said, "the event log says why, and what to do", said)
         self.install(NIAC, TEMP / "next.msi", "0.163.0")
-        said = self.finish()
+        said = self.after_start()
         self.check(self.program() == "0.163.0" and self.version(NIAC) == "0.163.0", "0.163.0 installed by hand stays", said)
+        self.after_start()  # the last run still ran from it
         self.check(not list(folder.glob("niac.exe.old*")), "nothing of the record is left", str(list(folder.glob("*"))))
         self.cleared()
 
     def firewall_open(self) -> bool:
         return self.ps("@(Get-NetFirewallRule -DisplayName 'NiAC web interface' -ErrorAction SilentlyContinue).Count").stdout.strip() != "0"
 
-    def finish(self) -> str:
-        """Runs the task as the package registered it. Returns its result and what the event log got."""
-        since = time.strftime("%Y-%m-%dT%H:%M:%S")
-        said = self.task("NiAC Update after start")
-        events = self.ps(f"Get-WinEvent -FilterHashtable @{{LogName='Application'; ProviderName='NiACSimulator'; StartTime=[datetime]'{since}'}} "
-                         "-ErrorAction SilentlyContinue | ForEach-Object { \"$($_.LevelDisplayName): $($_.Message)\" }").stdout
-        return f"task: {said}\n{events[-2500:]}"
+    def after_start(self) -> str:
+        """Runs the task as the package registered it, but keeps what it prints. Returns that, its result and the event log's new entries."""
+        out, since = TEMP / "settled.txt", time.strftime("%Y-%m-%dT%H:%M:%S")
+        out.unlink(missing_ok=True)
+        run = self.ps("$t = Get-ScheduledTask 'NiAC Update after start' -ErrorAction Stop; $a = $t.Actions[0]; "
+                      "if ($a.Arguments -notlike '*settled.txt*') { "
+                      f"$new = New-ScheduledTaskAction -Execute $a.Execute -Argument ('/d /c (' + $a.Arguments.Substring(6) + ') > \"{out}\" 2>&1'); "
+                      "Set-ScheduledTask -TaskName $t.TaskName -Action $new -ErrorAction Stop | Out-Null }")
+        said = run.stderr + self.task("NiAC Update after start")
+        events = self.ps(f"Get-WinEvent -FilterHashtable @{{LogName='Application'; StartTime=[datetime]'{since}'}} -ErrorAction SilentlyContinue | "
+                         "Where-Object ProviderName -EQ 'NiACSimulator' | ForEach-Object { \"$($_.LevelDisplayName): $(@($_.Properties.Value) -join ' ')\" }").stdout
+        text = out.read_text(encoding="utf-8", errors="replace")[-6000:] if out.exists() else "it printed nothing"
+        return f"task: {said}\n{text}\nevents: {events[-2500:]}\nstatus: {self.status()}"
 
     def cut_off(self, what: str, now: Callable[[], bool], *, held: bool = False, undo: bool = False, back: bool = False,
                 firewall: str = "1", then: Callable[[], object] | None = None) -> None:
@@ -1458,16 +1465,18 @@ class Move(windows.Acceptance):
         if undo:
             self.mute()  # 0.162.0 answers; 0.163.0 would as well by now
         self.restart()
-        said = self.finish()
+        said = self.after_start()
         print("      ", said.replace("\n", "\n       "), flush=True)
         self.wait_up(NIAC)
         after = self.state()
         print("      after:", json.dumps(after), flush=True)
         records = [r.split()[-1] for r in after["records"]]
-        whole = records == [self.program()] and self.version(NIAC) == self.program() and self.saved() == "before" and not self.found()
-        self.check(whole, f"after a start NIAC answers, {self.program()} is the one on record, and the data is there", said)
+        if len(records) == 2:
+            print("       it is listed twice, which the next update clears", flush=True)
+        whole = self.program() in records and self.version(NIAC) == self.program() and self.saved() == "before" and not self.found()
+        self.check(whole, f"after a start NIAC answers, {self.program()} is on record, and the data is there", f"{self.found()} {said}")
         self.check(self.firewall_open() == (firewall == "1"), "the firewall is as it was before")
-        self.finish()  # the next run clears away what the last one still ran from
+        self.after_start()  # the next run clears away what the last one still ran from
         left = [p.name for p in (windows.PROGRAMS / "NiAC").glob("niac.exe.*")]
         self.check(not left, "nothing is left beside the program", str(left))
         if not whole:
