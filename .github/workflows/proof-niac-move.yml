@@ -1,7 +1,7 @@
 name: Proof, NIAC data move on Windows
 on:
   push:
-    branches: [proof/niac-windows-move]
+    branches: [proof/niac-failed-start]
 permissions:
   contents: read
 jobs:
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [finish_cut]
+        part: [by_msi]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/niac-go
-          ref: 99e8f931c5d6d99270d12bbc2ddf82a28571ad2b
+          ref: ffa6a577b65dfcb05b8f31709bfaf450a21a15b3
           path: new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: 9320fca2bcb33172df7d0a560b58aa1b9affb444 # the installer that removes the older version first
+          ref: 4596503b6843ba6d6755dd258f160346f57ca5e7 # main, for 1.40.0
           path: fixed
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -53,31 +53,18 @@ jobs:
         env:
           PART: ${{ matrix.part }}
         run: bash scripts/release-acceptance/niac-build.sh
-      - name: Build the old MSI
-        uses: ./.github/actions/windows-msi
-        with:
-          product-name: NiAC
-          upgrade-code: EFE13CD1-D0A3-4C3F-8472-45E4B792E7BE
-          binary-name: niac.exe
-          install-dir-name: NiAC
-          data-dir-name: NiAC
-          service-name: NiACSimulator
-          service-display-name: NiAC Network Simulator Service
-          service-description: Network device simulation service by Mustard Seed Networks
-          port: '8445'
-          npcap: 'true'
-          update-task-name: NiAC Update
-          update-task-args: update --scheduled
-          boot-task-name: NiAC Update after start
-          boot-task-args: update --settle
-          shortcut-args: open
-          icon: new/deploy/windows/niac.ico
-          purge-profile-dirs: |
-            .niac
-            AppData\Roaming\niac
-          version: 0.161.0
-          binary: ${{ runner.temp }}/old/niac.exe
-          output: ${{ runner.temp }}/old.msi
+      - name: Take the released 0.161.0 for the old one
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download v0.161.0 -R MustardSeedNetworks/niac-go -p niac-0.161.0-windows-amd64.msi -O "$env:RUNNER_TEMP\old.msi"
+          if ($LASTEXITCODE) { throw 'no package' }
+          Start-Process msiexec.exe -Wait -ArgumentList '/a', "`"$env:RUNNER_TEMP\old.msi`"", '/qn', "TARGETDIR=`"$env:RUNNER_TEMP\unpacked`""
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\unpacked" -Recurse -Filter niac.exe
+          Copy-Item -LiteralPath $exe.FullName -Destination "$env:RUNNER_TEMP\old\niac.exe" -Force
+          & "$env:RUNNER_TEMP\old\niac.exe" --version
       - name: Build the new MSI
         uses: ./fixed/.github/actions/windows-msi
         with:
@@ -177,61 +164,3 @@ jobs:
           go test -count=1 ./internal/profilecopy ./internal/libraryroot
           go test -count=1 ./cmd/niac -run '^(TestPrepareServiceDirs.*|TestTheWindowsService.*|TestResolveCommandDataDir|TestResolveServiceDirs.*)$'
 
-  linux:
-    if: contains(github.event.head_commit.message, 'on Linux')
-    name: Linux, ${{ matrix.route }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        route: [by_trigger]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          repository: MustardSeedNetworks/niac-go
-          ref: 99e8f931c5d6d99270d12bbc2ddf82a28571ad2b
-          path: new
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          repository: MustardSeedNetworks/roots
-          ref: v0.77.0
-          path: roots-new
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: new/go.mod
-          cache: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26.14.0"
-          package-manager-cache: false
-      - name: Build two packages from main
-        timeout-minutes: 20
-        env:
-          KIND: ${{ startsWith(matrix.route, 'rpm') && 'rpm' || 'deb' }}
-        run: bash scripts/release-acceptance/niac-linux-build.sh
-      - name: Start Fedora with systemd
-        if: startsWith(matrix.route, 'rpm')
-        timeout-minutes: 8
-        run: |
-          printf 'FROM registry.fedoraproject.org/fedora:44\nRUN dnf install -y systemd dbus-daemon curl ca-certificates libcap iproute procps-ng findutils sudo\n' |
-            sudo podman build -q -t niac-fedora -
-          sudo podman run -d --name niac --systemd=always --privileged -v /rel:/rel:ro -v /var/lib niac-fedora /sbin/init
-          sleep 5
-      - name: Install the browser
-        if: matrix.route == 'by_trigger'
-        timeout-minutes: 8
-        working-directory: scripts/release-acceptance
-        run: npm ci && npx playwright install --with-deps chromium
-      - name: Update, and see that it stays
-        timeout-minutes: 15
-        run: python3 -u scripts/release-acceptance/niac-linux.py ${{ matrix.route }} 2>&1 | tee proof.txt; exit "${PIPESTATUS[0]}"
-      - name: What the updater and the service logged
-        if: always()
-        timeout-minutes: 2
-        run: sudo ${{ startsWith(matrix.route, 'rpm') && 'podman exec niac' || '' }} journalctl --no-pager -o short-iso -u 'niac*' | tail -n 200

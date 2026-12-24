@@ -1422,6 +1422,97 @@ class Move(windows.Acceptance):
             self.ps("Stop-Process -Name msiexec -Force -ErrorAction SilentlyContinue")
             self.cleared()
 
+    def service_settings(self) -> list[str]:
+        """Everything Windows holds about the service, and what the installer adds beside it."""
+        return self.ps(r"""$k = Get-Item 'HKLM:\SYSTEM\CurrentControlSet\Services\NiACSimulator'
+            foreach ($n in $k.GetValueNames()) { $v = $k.GetValue($n, $null, 'DoNotExpandEnvironmentNames')
+              if ($v -is [byte[]]) { $v = [BitConverter]::ToString($v) } elseif ($v -is [array]) { $v = $v -join '|' }; "$n = $v" }
+            "access = $((sc.exe sdshow NiACSimulator) -join '')"
+            foreach ($t in 'NiAC Update', 'NiAC Update after start') { $x = Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue
+              "task $t = $($x.State) $($x.Actions.Execute) $($x.Actions.Arguments) $($x.Settings.DisallowStartIfOnBatteries)" }
+            "firewall = $(@(Get-NetFirewallRule -DisplayName 'NiAC web interface' -ErrorAction SilentlyContinue).Count)"
+            "listed = $((Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* | Where-Object DisplayName -EQ NiAC).DisplayVersion -join ', ')"
+            "path = $([Environment]::GetEnvironmentVariable('Path', 'Machine') -match 'NiAC')"
+            """).stdout.strip().splitlines()
+
+    def own_files(self) -> dict[str, str]:
+        """0.161.0's own files in ProgramData: the account, the settings and the certificate."""
+        found = {}
+        for path in NEW.rglob("*"):
+            if path.is_file() and path.relative_to(NEW).parts[0] not in ("logs", "library", "configs", "ssh-host-keys") and not path.name.startswith((".instance", "niac.db", "profile-copied", ".profile-copy")):
+                with contextlib.suppress(OSError):
+                    found[str(path.relative_to(NEW))] = hashlib.sha256(path.read_bytes()).hexdigest()
+        return found
+
+    def by_msi(self) -> None:
+        scenario = SCENARIO.replace("devices: []", 'devices:\n  - name: "core-switch"\n    type: switch\n    mac: "02:00:00:00:00:01"\n    ips: ["192.0.2.1"]')
+        self.say("the released 0.161.0, and a new version run by hand whose service does not start")
+        self.install(NIAC, TEMP / "old.msi", "0.161.0")
+        self.set_up(NIAC)
+        mode = subprocess.run([str(windows.PROGRAMS / NIAC.binary), "update", "--mode", "check"], capture_output=True, text=True, check=False)
+        self.check(mode.returncode == 0, "a setting is changed from its default", mode.stdout + mode.stderr)
+        self.plant("first", scenario)
+        self.sign_in(NIAC, "before anything")
+        filler = Path(os.environ["SystemDrive"] + "\\") / "filler.bin"
+        big = OLD / "library/pcaps/big.pcap"
+        big.parent.mkdir(parents=True, exist_ok=True)
+        lock = None
+        for why in ("the disk is too full", "a file cannot be read, after others were copied"):
+            self.say(why)
+            if why.startswith("the disk"):
+                with big.open("wb") as file:
+                    for _ in range(48):
+                        file.write(b"\xa5" * (64 << 20))
+                made = subprocess.run(["fsutil", "file", "createnew", str(filler), str(shutil.disk_usage(NEW).free - 2500 * (1 << 20))],
+                                      capture_output=True, text=True, check=False)
+                self.check(made.returncode == 0, "2500 MB are left for 3072", made.stdout + made.stderr)
+            else:
+                filler.unlink()
+                big.unlink()
+                LOCKED.write_bytes(b"locked")
+                create = ctypes.windll.kernel32.CreateFileW
+                create.restype = ctypes.c_void_p
+                lock = create(str(LOCKED), 0x80000000, 0, None, 3, 0, None)
+                assert lock not in (None, ctypes.c_void_p(-1).value)
+                # What an operator may have set, besides.
+                self.stop()
+                self.ps("Set-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\NiACSimulator' -Name Environment -Type MultiString -Value 'NIAC_PROOF=a b', 'NIAC_PROOF_DIR=D:\\a [b] {c}'; "
+                        "sc.exe failure NiACSimulator reset= 3600 actions= restart/60000/restart/120000/restart/300000")
+                self.start()
+            settings, files, before = self.service_settings(), self.own_files(), self.old_place()
+            print("      settings before:", *settings, sep="\n        ", flush=True)
+            with self.watched():
+                ok, detail = self.msi("/i", TEMP / "new.msi")
+            print("      the installer:", detail.splitlines()[0], flush=True)
+            print("      event log:", self.service_errors(NIAC)[-1200:], flush=True)
+            self.check(not ok, f"{why}: the installer reports a failure", detail)
+            up = self.wait_up(NIAC)
+            self.check(up and self.version(NIAC) == "0.161.0" and self.installed() == "0.161.0", f"{why}: 0.161.0 is back and answers",
+                       f"{self.service_now()} {self.service_errors(NIAC)}")
+            if not up:
+                self.check(self.start(), f"{why}: 0.161.0 starts when it is asked to", self.service_errors(NIAC))
+            after = self.service_settings()
+            print("      settings that differ:", *sorted(set(settings) ^ set(after)), sep="\n        ", flush=True)
+            self.check(after == settings, f"{why}: the service has its settings", "\n".join(sorted(set(settings) ^ set(after))))
+            self.sign_in(NIAC, why)
+            now = self.old_place()
+            self.check(now == before, f"{why}: the scenario with its device and the SSH key are as before", json.dumps(sorted(set(now.items()) ^ set(before.items())))[:900])
+            now = self.own_files()
+            print("      own files:", *files, sep="\n        ", flush=True)
+            self.check(now == files, f"{why}: the account, settings and certificate are as before", json.dumps(sorted(set(now.items()) ^ set(files.items())))[:900])
+            listed = self.runs(OLD)
+            self.check(listed == ["first"], f"{why}: the run history is there", str(listed))
+            print("      in ProgramData now:", sorted(p.name for p in NEW.iterdir()), sorted(p.name for p in windows.DATA.glob(".niac*")), flush=True)
+        ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(lock))
+        LOCKED.unlink()
+        self.say("the cause is gone: the same .msi again")
+        before = self.old_place()
+        ok, detail = self.msi("/i", TEMP / "new.msi")
+        self.check(ok and self.wait_up(NIAC) and self.version(NIAC) == "0.162.0", "it installs, and runs", detail)
+        self.sign_in(NIAC, "after the new version")
+        self.arrived("after the new version", ["first"], before, scenario)
+        print("      settings:", *self.service_settings(), sep="\n        ", flush=True)
+
     def refused(self) -> None:
         self.say("0.161.0 is offered a release whose provenance file has the new name")
         self.install(NIAC, TEMP / "old.msi", "0.161.0")
