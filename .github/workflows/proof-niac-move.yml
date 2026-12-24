@@ -27,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/niac-go
-          ref: aa864fcd48c67402d5c667c1c45f34690b1c4e6c
+          ref: 3fde05d9676aa64e5267f372748185e3d5a5c9ee
           path: new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

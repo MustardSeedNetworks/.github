@@ -1458,14 +1458,17 @@ class Move(windows.Acceptance):
             (OLD / f"library/networks/{name}.yaml").write_text(scenario, encoding="utf-8", newline="\n")
         return scenario
 
-    def fails(self, why: str) -> None:
-        """The new .msi fails, and 0.161.0 is back with everything."""
+    def fails(self, why: str, clear: Callable[[str], None] | None = None) -> None:
+        """The new .msi fails, and 0.161.0 is back with everything, once clear has removed what stops it as well."""
         settings, files, before = self.service_settings(), self.own_files(), self.old_place()
         with self.watched():
             ok, detail = self.msi("/i", TEMP / "new.msi")
         self.check(not ok, f"{why}: the installer reports a failure", detail)
-        print("      event log:", self.service_errors(NIAC)[-1500:], flush=True)
+        errors = self.service_errors(NIAC)
+        print("      event log:", errors[-1500:], flush=True)
         self.holding = False
+        if clear:
+            clear(errors)
         up = self.wait_up(NIAC)
         print("      0.161.0 was", "started by the installer" if up else "not running after the installer", flush=True)
         self.check((up or self.start()) and self.version(NIAC) == "0.161.0" and self.installed() == "0.161.0", f"{why}: 0.161.0 is back and answers",
@@ -1574,25 +1577,35 @@ class Move(windows.Acceptance):
         (elsewhere / "networks/kept.yaml").write_text("his own", newline="\n")
         library = NEW / "library"
         subprocess.run(["cmd", "/c", "mklink", "/J", str(library), str(elsewhere)], check=True, capture_output=True)
-        self.fails("the new library is a junction")
-        self.check((elsewhere / "networks/kept.yaml").read_text() == "his own" and len(list(elsewhere.rglob("*"))) == 2, "nothing behind the junction has changed",
-                   str(list(elsewhere.rglob("*"))))
-        self.check(f"{library}: this is a link".lower() in self.log().lower().replace("\\\\", "\\"), "the log names the junction", self.log()[-900:])
-        os.rmdir(library)
+
+        def clear(errors: str) -> None:
+            # 0.161.0 keeps its account and certificate in this folder, and trusts it no more than 0.162.0 does.
+            self.check("link or reparse point" in errors and str(library) in errors, "the event log names the junction", errors[-900:])
+            self.check(self.installed() == "0.161.0", "0.161.0 is installed again", self.installed())
+            began = self.ps("Get-Date -Format HH:mm:ss").stdout.strip()
+            self.ps("Start-Service NiACSimulator -WarningAction SilentlyContinue")
+            time.sleep(5)
+            since = [line for line in self.service_errors(NIAC).splitlines() if line[:8] >= began and str(library) in line]
+            self.check(self.service_now()[0] != "RUNNING" and bool(since), "0.161.0 refuses the junction as well, and names it", str(self.service_now()))
+            self.check((elsewhere / "networks/kept.yaml").read_text() == "his own" and len(list(elsewhere.rglob("*"))) == 2,
+                       "nothing behind the junction has changed", str(list(elsewhere.rglob("*"))))
+            os.rmdir(library)
+
+        self.fails("the new library is a junction", clear)
         self.again("without it", self.goes_on(scenario), ["first", "second"])
 
     def by_hand_port(self) -> None:
-        self.say("by hand, and another program has the port once 0.161.0 has stopped")
+        self.say("by hand, and other programs have every port NIAC tries once 0.161.0 has stopped")
         scenario = self.begins()
         self.own_file()
         self.holding = True
 
-        def hold() -> None:
+        def hold(port: int) -> None:
             while self.holding:
                 with socket.socket() as taken:
                     taken.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
                     try:
-                        taken.bind(("127.0.0.1", NIAC.port))
+                        taken.bind(("127.0.0.1", port))
                     except OSError:
                         time.sleep(0.01)
                         continue
@@ -1600,10 +1613,13 @@ class Move(windows.Acceptance):
                     while self.holding:
                         time.sleep(0.1)
 
-        holder = threading.Thread(target=hold, daemon=True)
-        holder.start()
-        self.fails("the port is taken")
-        holder.join(5)
+        # NIAC goes on to the next nine ports (roots httpserver.MaxPortOffset).
+        holders = [threading.Thread(target=hold, args=(NIAC.port + offset,), daemon=True) for offset in range(10)]
+        for holder in holders:
+            holder.start()
+        self.fails("every port is taken")
+        for holder in holders:
+            holder.join(5)
         self.check((NEW / "profile-copying.json").exists() and not (NEW / "profile-copied.json").exists() and (NEW / "ssh-host-keys/kept.key").exists(),
                    "the whole copy is there, and does not count as served", str([p.name for p in NEW.iterdir()]))
         self.again("after changes", self.goes_on(scenario), ["first", "second"], own=True)
@@ -1645,7 +1661,7 @@ class Move(windows.Acceptance):
         print("      told:", told[-1500:], flush=True)
         words = ("has run or saved files", "First stop the service", "library, configs, ssh-host-keys, niac.db and profile-copied.json",
                  "this release's installer again", *(str(p).replace("\\", "\\\\") for p in (OLD, KEYS.parent, NEW)))
-        self.check(all(word in told for word in words), f"{what}: the message names all three folders and the way out", told[-900:])
+        self.check(all(word.lower() in told.lower() for word in words), f"{what}: the message names all three folders and the way out", told[-900:])
         self.check("two sets of data" in self.service_errors(NIAC), f"{what}: it is in the event log as well")
         self.check((self.wait_up(NIAC) or self.start()) and self.version(NIAC) == "0.161.0", f"{what}: 0.161.0 is back and answers")
         self.check(library() == saved and self.old_place() == before, f"{what}: neither set of data has changed")
