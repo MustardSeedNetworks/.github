@@ -28,6 +28,10 @@ provenance=$(sed -n 's/^.*ProvenanceAsset: *p\.Name + "\(.*\)",$/\1/p' /tmp/root
 
 npm ci --prefix ui
 npm run build --prefix ui
+[ -f internal/api/ui/index.html ] || { echo "::error::the web UI was not built into internal/api/ui"; exit 1; }
+# As a release's build does: an updater refuses a release that does not name its web UI.
+ui_hash=$(find internal/api/ui -type f -exec md5 -q {} + | sort | md5 -q)
+version_pkg=$(go list -m)/internal/version
 
 package() { # package <version> <binary>
   SEED_SKIP_WIFI_HELPER=1 ./deploy/macos/build-pkg.sh "$2" "$1" >"/tmp/package-$1.log" 2>&1 ||
@@ -47,7 +51,7 @@ cgo=1
 
 for version in 0.98.0 0.99.0 0.99.2; do
   CGO_ENABLED=$cgo go build -trimpath \
-    -ldflags "-X $(go list -m)/internal/version.Version=$version" \
+    -ldflags "-X $version_pkg.Version=$version -X $version_pkg.UIBuildHash=$ui_hash" \
     -o "/tmp/$NAME-$version" "./cmd/$NAME"
   reported=$("/tmp/$NAME-$version" version)
   [[ $reported == *"$version"* ]] || { echo "::error::the build reports $reported, want $version"; exit 1; }
@@ -65,7 +69,7 @@ with open(sys.argv[1], "a") as file:
     file.write("<!--" + ("x" * 99 + "\n") * 2_000_000 + "-->\n")
 P
 CGO_ENABLED=$cgo go build -trimpath \
-  -ldflags "-X $(go list -m)/internal/version.Version=0.99.3" -o "/tmp/$NAME-0.99.3" "./cmd/$NAME"
+  -ldflags "-X $version_pkg.Version=0.99.3 -X $version_pkg.UIBuildHash=$ui_hash" -o "/tmp/$NAME-0.99.3" "./cmd/$NAME"
 package 0.99.3 "/tmp/$NAME-0.99.3"
 mv "$boot_plist" /tmp/large-boot.plist
 cp /tmp/boot.plist "$boot_plist"
