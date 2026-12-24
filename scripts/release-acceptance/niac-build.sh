@@ -62,6 +62,7 @@ go build -trimpath -ldflags "-X $VERSION=0.161.0 -X ${VERSION%Version}UIBuildHas
 cd ../new
 # The new release verifies packages too, when it finishes what the old one began.
 go mod edit -replace "$ROOTS=$(cygpath -m "$TMP/roots-new")"
+if [ "${PART:-}" != stays ]; then # that one is about main as it is
 # A release that runs but is not seen to: with this file there, the service says another version.
 cat >cmd/niac/zz_proof.go <<'G'
 package main
@@ -79,6 +80,7 @@ func init() {
 	}
 }
 G
+fi
 if [ "${PART:-}" = gives_up ]; then
   # Ten minutes would be a long test. No setting changes it, so this build does.
   sed -i 's/^const undoPatience = 10 \* time.Minute$/const undoPatience = time.Minute/' cmd/niac/cmd_service_windows.go

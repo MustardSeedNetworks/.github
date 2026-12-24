@@ -731,6 +731,39 @@ class Move(windows.Acceptance):
         self.mute()
         self.purge("after the full disk")
 
+    def stays(self) -> None:
+        """What a customer of 0.161.0 does: main's package by hand, and from then on updates by itself."""
+        self.say("0.161.0 with data, then the package of main by hand")
+        self.install(NIAC, TEMP / "old.msi", "0.161.0")
+        self.set_up(NIAC)
+        self.plant("first")
+        before = self.old_place()
+        ok, detail = self.msi("/i", TEMP / "new.msi")
+        self.check(ok and self.wait_up(NIAC) and self.version(NIAC) == "0.162.0", "main's package installs by hand", detail)
+        self.arrived("after the package by hand", ["first"], before)
+        self.save("mine")
+        self.say("main updates itself to the next release")
+        run = self.update()
+        self.wait_up(NIAC)
+        print("     ", (run.stdout + run.stderr)[-900:], flush=True)
+        self.check(run.returncode == 0 and self.version(NIAC) == "0.163.0", "the update ends well, and the next release answers",
+                   f"exited {run.returncode}, {self.version(NIAC)} answers\n{self.service_errors(NIAC)}")
+        self.holds("the update", "0.163.0", "mine", False)
+        self.check('"installed"' in self.status(), "the status says installed", self.status())
+        pid = self.pid(NIAC)
+        time.sleep(180)  # an update is undone one minute after a release that does not answer
+        self.check(self.pid(NIAC) == pid and self.version(NIAC) == "0.163.0", "three minutes later the same process answers", f"{pid} {self.pid(NIAC)}")
+        self.restart()
+        self.wait_up(NIAC)
+        self.holds("the task after a start changes nothing", "0.163.0", "mine", False, self.task("NiAC Update after start"))
+        self.check(self.version(NIAC) == "0.163.0", "after a restart it is still the next release", self.service_errors(NIAC))
+        self.sign_in(NIAC, "after the update")
+        listed = self.runs(NEW)
+        self.check(listed == ["first"], "the run history is whole", str(listed))
+        self.back_again()
+        self.check(self.version(NIAC) == "0.162.0", "main answers again after going back", self.service_errors(NIAC))
+        self.purge("after it")
+
     def forward(self) -> None:
         """Both releases have the provenance under its new name, and look for it there."""
         self.say("0.163.0 is undone, and then it is installed")
@@ -1304,13 +1337,13 @@ NIAC = next(p for p in windows.PRODUCTS if p.name == "niac")
 if __name__ == "__main__":
     # The updater also wants the running release's own package, to go back to.
     for version, built in (("0.161.0", "old.msi"), ("0.162.0", "new.msi"), ("0.163.0", "next.msi")):
-        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward", "repair", "repaired", "guide", "entries", "entries_old"):
+        if version == "0.163.0" and sys.argv[1] not in ("second", "cut", "cut_often", "full_disk", "cut_update", "forward", "repair", "repaired", "guide", "entries", "entries_old", "stays"):
             continue  # the others are about 0.162.0
         release, package = TEMP / f"releases/v{version}", f"niac-{version}-windows-amd64.msi"
         release.mkdir(parents=True)
         shutil.copy(TEMP / built, release / package)
         for name in (f"{package}.cosign.bundle", "checksums.txt", "checksums.txt.cosign.bundle",
-                     "niac-provenance.intoto.jsonl" if sys.argv[1] in ("forward", "repaired", "entries", "entries_old") else "niac-slsa-provenance.intoto.jsonl"):
+                     "niac-provenance.intoto.jsonl" if sys.argv[1] in ("forward", "repaired", "entries", "entries_old", "stays") else "niac-slsa-provenance.intoto.jsonl"):
             (release / name).touch()
     packages = (TEMP / "niac-0.161.0-windows-amd64.msi", TEMP / "niac-0.162.0-windows-amd64.msi")
     move = Move({"niac": packages}, prepare_browser(TEMP / "browser"))

@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [entries_old]
+        part: [stays]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,18 +26,18 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/niac-go
-          ref: proof/kept-install
+          ref: 99e8f931c5d6d99270d12bbc2ddf82a28571ad2b
           path: new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: d8946fdc3e3568abb7b6d4f83e8285e1ff498bd5
+          ref: v0.77.0
           path: roots-new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: 0c2ab2edaff66575293b04c46168edea120c0428
+          ref: 32773218b1b0fb34f37cc375056677ed3f83788c # v1.39.0
           path: fixed
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
