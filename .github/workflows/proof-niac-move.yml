@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [by_hand_disk, by_hand_disk_later, by_hand_file, by_hand_port, by_hand_after]
+        part: [by_hand_disk, by_hand_disk_later, by_hand_file, by_hand_port, by_hand_link, way_out_old, way_out_new, cancelled]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/niac-go
-          ref: 8d34ed5d938485823146b4fd16a3f4c3db38eff2
+          ref: aa864fcd48c67402d5c667c1c45f34690b1c4e6c
           path: new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,7 +154,7 @@ jobs:
         timeout-minutes: 8
         run: new/scripts/windows-admin-files-check.ps1 -Msi "$env:RUNNER_TEMP\new.msi"
       - name: The new tests on Windows
-        if: always() && matrix.part == 'fails_late'
+        if: always() && matrix.part == 'by_hand_link'
         shell: bash
         working-directory: new
         timeout-minutes: 12

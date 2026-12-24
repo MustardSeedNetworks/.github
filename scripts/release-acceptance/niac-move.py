@@ -1557,7 +1557,29 @@ class Move(windows.Acceptance):
         self.check((NEW / "profile-copying.json").exists() and (NEW / "niac.db").exists(), "part of the copy is there", str([p.name for p in NEW.iterdir()]))
         ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(lock))
         LOCKED.unlink()
+        between, theirs = NEW / "library/put-there-between.txt", NEW / "library/networks/kept.yaml"
+        between.write_text("his own", newline="\n")
+        theirs.write_text("his change", newline="\n")
         self.again("after changes", self.goes_on(scenario), ["first", "second"], own=True)
+        self.check(between.read_text() == "his own", "a file put there between the two attempts is still there")
+        aside = list((NEW / "profile-copy-replaced").glob("*/library/networks/kept.yaml"))
+        self.check(len(aside) == 1 and aside[0].read_text() == "his change", "one changed in between is in profile-copy-replaced", str(aside))
+        self.check(any("profile-copy-replaced" in line for line in self.log().splitlines()), "and the log names that folder")
+
+    def by_hand_link(self) -> None:
+        self.say("by hand, and the new library is a junction")
+        scenario = self.begins()
+        elsewhere = TEMP / "his-library"
+        (elsewhere / "networks").mkdir(parents=True)
+        (elsewhere / "networks/kept.yaml").write_text("his own", newline="\n")
+        library = NEW / "library"
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(library), str(elsewhere)], check=True, capture_output=True)
+        self.fails("the new library is a junction")
+        self.check((elsewhere / "networks/kept.yaml").read_text() == "his own" and len(list(elsewhere.rglob("*"))) == 2, "nothing behind the junction has changed",
+                   str(list(elsewhere.rglob("*"))))
+        self.check(f"{library}: this is a link".lower() in self.log().lower().replace("\\\\", "\\"), "the log names the junction", self.log()[-900:])
+        os.rmdir(library)
+        self.again("without it", self.goes_on(scenario), ["first", "second"])
 
     def by_hand_port(self) -> None:
         self.say("by hand, and another program has the port once 0.161.0 has stopped")
@@ -1586,32 +1608,92 @@ class Move(windows.Acceptance):
                    "the whole copy is there, and does not count as served", str([p.name for p in NEW.iterdir()]))
         self.again("after changes", self.goes_on(scenario), ["first", "second"], own=True)
 
-    def by_hand_after(self) -> None:
-        self.say("0.161.0 is put back after the new version has served, and goes on")
-        scenario = self.begins()
-        self.again("the first time", scenario, ["first"])
-        code = self.ps(r"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
-                       "Where-Object DisplayName -EQ 'NiAC' | ForEach-Object PSChildName").stdout.strip()
-        ok, detail = self.msi("/x", Path(code))
-        self.check(ok, "the new version is removed, without its data", detail)
-        self.install(NIAC, TEMP / "old.msi", "0.161.0")
-        changed = self.goes_on(scenario)
-        saved = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in (NEW / "library").rglob("*") if p.is_file()}
-        before = self.old_place()
+    def undone_after_serving(self) -> None:
+        """Cancel is pressed once the new version serves, so the installer undoes the upgrade."""
+        msi = ctypes.WinDLL("msi")
+        kind = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_uint, ctypes.c_wchar_p)
+        served = []
+
+        def handler(_context: int, _type: int, _message: str) -> int:
+            if served or (NEW / "profile-copied.json").exists():
+                served.append(self.version(NIAC) if not served else "")
+                return 2  # IDCANCEL
+            return 0
+
+        keep = kind(handler)
+        msi.MsiSetInternalUI(2, None)
+        msi.MsiSetExternalUIW(keep, 0x7FFFFFFF, None)
+        msi.MsiEnableLogW(0x1FFF, str(self.logs / "cancelled.log"), 0)
+        with self.watched() as watch:
+            code = msi.MsiInstallProductW(str(TEMP / "new.msi"), "OPENSETUP=0")
+        msi.MsiSetExternalUIW(None, 0, None)
+        self.check(code in (1602, 1603) and served[:1] == ["0.162.0"], "the installation is cancelled once the new version serves", f"{code} {served[:1]}")
+        self.check(watch.starts("0.162.0") >= 1 and (self.wait_up(NIAC) or self.start()) and self.version(NIAC) == "0.161.0",
+                   "the installer puts 0.161.0 back, and it runs", str(watch.seen[-4:]))
+
+    def told(self) -> str:
+        return "\n".join(line for line in self.log().splitlines() if "two sets of data" in line)
+
+    def refuses(self, what: str) -> None:
+        def library() -> dict[str, str]:
+            return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in (NEW / "library").rglob("*") if p.is_file()}
+
+        saved, before, had = library(), self.old_place(), self.told()
         ok, detail = self.msi("/i", TEMP / "new.msi")
-        self.check(not ok, "the .msi fails instead of passing the newer data over", detail)
-        told = self.service_errors(NIAC)
-        print("      event log:", told[-1800:], flush=True)
-        self.check(str(OLD) in told and str(NEW) in told and "two sets of data" in told, "the event log names both folders", told[-900:])
-        self.check((self.wait_up(NIAC) or self.start()) and self.version(NIAC) == "0.161.0", "0.161.0 is back and answers")
-        now = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in (NEW / "library").rglob("*") if p.is_file()}
-        self.check(now == saved and self.old_place() == before, "neither set of data has changed")
-        aside = NEW.parent / "NiAC-aside"
-        aside.mkdir()
-        for name in ("library", "configs", "ssh-host-keys", "niac.db", "profile-copied.json"):
-            if (NEW / name).exists():
-                (NEW / name).rename(aside / name)
-        self.again("as the message says", changed, ["first", "second"])
+        self.check(not ok, f"{what}: the .msi fails, and passes nothing over", detail)
+        told = self.told().removeprefix(had)
+        print("      told:", told[-1500:], flush=True)
+        words = ("has run or saved files", "First stop the service", "library, configs, ssh-host-keys, niac.db and profile-copied.json",
+                 "this release's installer again", *(str(p).replace("\\", "\\\\") for p in (OLD, KEYS.parent, NEW)))
+        self.check(all(word in told for word in words), f"{what}: the message names all three folders and the way out", told[-900:])
+        self.check("two sets of data" in self.service_errors(NIAC), f"{what}: it is in the event log as well")
+        self.check((self.wait_up(NIAC) or self.start()) and self.version(NIAC) == "0.161.0", f"{what}: 0.161.0 is back and answers")
+        self.check(library() == saved and self.old_place() == before, f"{what}: neither set of data has changed")
+
+    def move_away(self, *paths: Path) -> None:
+        self.set_aside = getattr(self, "set_aside", 0) + 1
+        folder = windows.DATA / f"aside-{self.set_aside}"
+        folder.mkdir()
+        for n, path in enumerate(paths):
+            path.rename(folder / f"{n}-{path.name}")
+
+    def served_then_undone(self) -> str:
+        scenario = self.begins()
+        self.undone_after_serving()
+        changed = self.goes_on(scenario)
+        self.refuses("0.161.0 has gone on")
+        self.stop()
+        return changed
+
+    def way_out_old(self) -> None:
+        self.say("undone after it had served; the earlier release's data is kept")
+        changed = self.served_then_undone()
+        self.move_away(*(NEW / name for name in ("library", "configs", "ssh-host-keys", "niac.db", "profile-copied.json") if (NEW / name).exists()))
+        self.again("the earlier release's kept", changed, ["first", "second"])
+
+    def way_out_new(self) -> None:
+        self.say("undone after it had served; the new data is kept, and 0.161.0 is started in between once")
+        self.served_then_undone()
+        kept = (NEW / "library/networks/kept.yaml").read_bytes()
+        self.move_away(OLD, KEYS.parent)
+        self.start()
+        self.refuses("0.161.0 was started in between")
+        self.stop()
+        self.move_away(*(path for path in (OLD, KEYS.parent) if path.exists()))
+        ok, detail = self.msi("/i", TEMP / "new.msi")
+        self.check(ok and self.wait_up(NIAC) and self.version(NIAC) == "0.162.0", "the same .msi installs, and runs", detail + self.service_errors(NIAC)[-900:])
+        self.sign_in(NIAC, "with the new data")
+        self.check((NEW / "library/networks/kept.yaml").read_bytes() == kept and (NEW / "library/networks/deleted.yaml").exists(), "the new data is there")
+        listed = self.runs(NEW)
+        self.check(listed == ["first"], "and its run history", str(listed))
+
+    def cancelled(self) -> None:
+        self.say("undone after it had served; 0.161.0 only starts, and nobody changes anything")
+        scenario = self.begins()
+        self.undone_after_serving()
+        self.stop()
+        self.start()
+        self.again("nothing was changed", scenario, ["first"])
 
     def refused(self) -> None:
         self.say("0.161.0 is offered a release whose provenance file has the new name")
