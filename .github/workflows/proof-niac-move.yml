@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [finish_cut_recorded]
+        part: [newer_clears]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -33,7 +33,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: 70db5bd022a92406c29120166a530ebd647735d6
+          ref: v0.77.0
           path: roots-new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -140,6 +140,31 @@ jobs:
           version: 0.163.0
           binary: ${{ runner.temp }}/next/niac.exe
           output: ${{ runner.temp }}/next.msi
+      - name: Build the last MSI
+        uses: ./fixed/.github/actions/windows-msi
+        with:
+          product-name: NiAC
+          upgrade-code: EFE13CD1-D0A3-4C3F-8472-45E4B792E7BE
+          binary-name: niac.exe
+          install-dir-name: NiAC
+          data-dir-name: NiAC
+          service-name: NiACSimulator
+          service-display-name: NiAC Network Simulator Service
+          service-description: Network device simulation service by Mustard Seed Networks
+          port: '8445'
+          npcap: 'true'
+          update-task-name: NiAC Update
+          update-task-args: update --scheduled
+          boot-task-name: NiAC Update after start
+          boot-task-args: update --settle
+          shortcut-args: open
+          icon: new/deploy/windows/niac.ico
+          purge-profile-dirs: |
+            .niac
+            AppData\Roaming\niac
+          version: 0.164.0
+          binary: ${{ runner.temp }}/last/niac.exe
+          output: ${{ runner.temp }}/last.msi
       - name: Update, undo, and install by hand
         shell: pwsh
         timeout-minutes: 42

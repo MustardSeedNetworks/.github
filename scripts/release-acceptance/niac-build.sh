@@ -89,7 +89,8 @@ fi
 go build -trimpath -ldflags "-X $VERSION=0.162.0 -X ${VERSION%Version}UIBuildHash=proof" -o "$TMP/new/niac.exe" ./cmd/niac
 
 go build -trimpath -ldflags "-X $VERSION=0.163.0 -X ${VERSION%Version}UIBuildHash=proof" -o "$TMP/next/niac.exe" ./cmd/niac
-for one in old:0.161.0 new:0.162.0 next:0.163.0; do
+go build -trimpath -ldflags "-X $VERSION=0.164.0 -X ${VERSION%Version}UIBuildHash=proof" -o "$TMP/last/niac.exe" ./cmd/niac
+for one in old:0.161.0 new:0.162.0 next:0.163.0 last:0.164.0; do
   mkdir -p "$TMP/built/${one#*:}" && cp "$TMP/${one%%:*}/niac.exe" "$TMP/built/${one#*:}/niac.exe"
 done
 
