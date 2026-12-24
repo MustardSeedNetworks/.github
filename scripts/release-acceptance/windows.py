@@ -17,34 +17,57 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import ctypes
+import hashlib
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
-from ctypes import wintypes
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 from common import (
     SETUP_LINK,
     SIBLINGS_TTL,
-    Crasher,
     Report,
     browser_result,
     fetched_packages,
     is_version,
     last_releases,
-    names_version,
     packages_under_test,
     pairs,
     prepare_browser,
     version_in,
 )
+
+
+def program_hashes(program: bytes) -> list[str]:
+    """What Windows can know an unsigned program by: SHA-1 and SHA-256 of the whole, and of its headers as a page of memory.
+
+    Neither counts the checksum and the place of a signature. New-CIPolicyRule
+    makes the same four, but reads every driver on the machine first.
+    """
+    options = struct.unpack_from("<I", program, 0x3C)[0] + 24
+    if struct.unpack_from("<H", program, options)[0] != 0x20B:
+        raise ValueError("not a 64-bit program")
+    headers = struct.unpack_from("<I", program, options + 60)[0]
+    checksum, signature = options + 64, options + 144
+    whole = program[:checksum] + program[checksum + 4:signature] + program[signature + 8:]
+    page = whole[:headers - 12] + bytes(4096 - headers)
+    return [digest(part).hexdigest().upper() for part in (whole, page) for digest in (hashlib.sha1, hashlib.sha256)]
+
+
+def deny(policy: str, hashes: list[str]) -> str:
+    """A code integrity policy that allows everything, with a rule against one program."""
+    rules, scenario, rest = re.split(r"(?=</FileRules>)|(?=<SigningScenario Value=\"12\")", policy)
+    denied = "".join(f'<Deny ID="ID_DENY_NEW_{n}" FriendlyName="the new release" Hash="{digest}" />' for n, digest in enumerate(hashes))
+    named = "".join(f'<FileRuleRef RuleID="ID_DENY_NEW_{n}" />' for n in range(len(hashes)))
+    return rules + denied + scenario + rest.replace("</FileRulesRef>", f"{named}</FileRulesRef>", 1)
 
 
 @dataclass(frozen=True)
@@ -86,22 +109,6 @@ foreach ($name in 'Seed','Stem','NiAC','Trellis') {
 """
 
 BROWSERS = "'msedge.exe','chrome.exe','firefox.exe','iexplore.exe'"
-
-
-def running_program(pid: int) -> Path | None:
-    """The file a process runs, under the name it has now."""
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.OpenProcess.argtypes, kernel.OpenProcess.restype = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
-    process = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-    if not process:
-        return None
-    try:
-        name, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD(32768)
-        return Path(name.value) if kernel.QueryFullProcessImageNameW(process, 0, name, ctypes.byref(size)) else None
-    finally:
-        kernel.CloseHandle(process)
 
 
 class Acceptance(Report):
@@ -263,20 +270,6 @@ foreach ($try in 1..60) {{
                        f"-ErrorAction SilentlyContinue | Where-Object {{ $_.ProviderName -eq '{product.service}' -or $_.Message -match '{product.title}' }} | "
                        "Sort-Object TimeCreated | ForEach-Object { \"$($_.TimeCreated.ToString('HH:mm:ss')) $($_.ProviderName): $($_.Message) $($_.Properties.Value -join ' ')\" }").stdout[-3000:]
 
-    def kill(self, product: Product) -> Path | None:
-        """Kills the service's process; returns the program it was running, where that is now.
-
-        An installer can rename a program that runs, and Windows then names the
-        renamed file. So a process of the previous release is not taken for one
-        of the release that has its place.
-        """
-        found = re.search(r"PID\s*:\s*([1-9]\d*)", subprocess.run(["sc.exe", "queryex", product.service], capture_output=True, text=True, check=False).stdout)
-        if not found:
-            return None
-        image = running_program(int(found.group(1)))
-        killed = subprocess.run(["taskkill.exe", "/F", "/PID", found.group(1)], capture_output=True, check=False)
-        return image if killed.returncode == 0 else None
-
     def update_itself(self, product: Product, releases: Path, shell: str) -> None:
         """The previous release installs the new one with its own updater.
 
@@ -311,6 +304,9 @@ foreach ($try in 1..60) {{
             else:
                 run.returncode = 1
                 run.stderr += "\nthe updater still runs after 5 minutes"
+            # It ran as a scheduled task, so what it said is only here.
+            with contextlib.suppress(OSError):
+                run.stderr += "\n" + (DATA / product.data / "update-status.json").read_text(encoding="utf-8")
         self.wait_up(product)
         now = self.version(product)
         updated = run.returncode == 0 and is_version(now, wanted)
@@ -325,29 +321,58 @@ foreach ($try in 1..60) {{
         # The next install starts on a clean system again.
         shutil.rmtree((PROGRAMS / product.binary).parent, ignore_errors=True)
 
+    @contextlib.contextmanager
+    def blocked(self, program: Path) -> Iterator[None]:
+        """Windows does not run this program, known by its hash, wherever it is and whoever starts it."""
+        policy = Path(tempfile.mkdtemp(prefix="blocked-"))
+        allow = (Path(os.environ["SystemRoot"]) / "schemas/CodeIntegrity/ExamplePolicies/AllowAll.xml").read_text(encoding="utf-8-sig")
+        (policy / "policy.xml").write_text(deny(allow, program_hashes(program.read_bytes())), encoding="utf-8")
+        made = self.windows_powershell(f"""$xml = '{policy}\\policy.xml'
+Set-CIPolicyIdInfo -FilePath $xml -PolicyName 'Release gate' -ResetPolicyID | Out-Null
+Set-RuleOption -FilePath $xml -Option 3 -Delete  # audit only
+Set-RuleOption -FilePath $xml -Option 11  # leave scripts alone
+Set-RuleOption -FilePath $xml -Option 16  # no restart needed
+$id = ([xml](Get-Content $xml)).SiPolicy.PolicyID
+ConvertFrom-CIPolicy -XmlFilePath $xml -BinaryFilePath "{policy}\\$id.cip" | Out-Null
+CiTool.exe --update-policy "{policy}\\$id.cip" -json | Out-Null
+if ($LASTEXITCODE) {{ throw "CiTool exited $LASTEXITCODE" }}
+$id""")
+        if made.returncode:
+            raise RuntimeError(f"no rule against {program}: {(made.stdout + made.stderr)[-1500:]}")
+        try:
+            yield
+        finally:
+            self.windows_powershell(f"CiTool.exe --remove-policy '{made.stdout.split()[-1]}' -json")
+
+    def windows_powershell(self, script: str) -> subprocess.CompletedProcess[str]:
+        """The ConfigCI module is there only, not in pwsh."""
+        return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'\n" + script],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, check=False)
+
     def undo(self, product: Product, releases: Path) -> None:
         """The previous release undoes an update that does not start. If it cannot, it leaves Windows broken, so this comes last."""
-        self.install(product, self.packages[product.name][0], "previous release")
+        old, new = self.packages[product.name]
+        self.install(product, old, "previous release")
         was, wanted = self.versions[product.name]
         self.set_up(product)
         program = PROGRAMS / product.binary
-        stopped = []
-
-        def stop() -> None:
-            image = self.kill(product)
-            # Asking a program its version keeps the file open for a moment, so once is enough.
-            if image and not stopped:
-                with contextlib.suppress(OSError):  # being replaced
-                    says = subprocess.run([str(image), "version"], capture_output=True, text=True, check=False).stdout
-                    if names_version(says, wanted):
-                        stopped.append(image)
-
-        with Crasher(program, stop):
+        unpacked = Path(tempfile.mkdtemp(prefix="unpacked-"))
+        subprocess.run(["msiexec.exe", "/a", str(new), "/qn", f"TARGETDIR={unpacked}"], check=True, timeout=600)
+        replacement = next(unpacked.rglob(program.name))
+        if set(program_hashes(program.read_bytes())) & set(program_hashes(replacement.read_bytes())):
+            raise RuntimeError(f"Windows cannot tell {was} from {wanted}")
+        since = time.time()
+        # The rule is there before the update begins, so the new release cannot answer even once.
+        with self.blocked(replacement):
             run = subprocess.run([str(program), "update", "--source", str(releases)], capture_output=True, text=True, encoding="utf-8",
                                  errors="replace", timeout=1200, check=False)
         self.wait_up(product)
         now, output = self.version(product), (run.stdout + run.stderr)[-1500:]
-        self.check(bool(stopped), f"{product.name}: the update gets as far as starting {wanted}", f"no process of it was seen\n{output}")
+        # 3077: a program was blocked. Windows starts services from services.exe.
+        refused = self.ps(f"""Get-WinEvent -ErrorAction SilentlyContinue -FilterHashtable @{{
+  LogName = 'Microsoft-Windows-CodeIntegrity/Operational'; Id = 3077; StartTime = [DateTimeOffset]::FromUnixTimeSeconds({int(since)}).LocalDateTime }} |
+  Where-Object Message -Match 'services\\.exe\\).*{re.escape(program.name)}' | ForEach-Object Message""").stdout.strip()
+        self.check(bool(refused), f"{product.name}: the update gets as far as starting {wanted}", f"Windows never tried to\n{output}")
         undone = run.returncode != 0 and is_version(now, was)
         self.check(undone, f"{product.name}: an update that does not start is undone, and {was} runs again",
                    "" if undone else f"the update exited {run.returncode}, {now or 'nothing'} runs\n{output}{self.service_errors(product)}")

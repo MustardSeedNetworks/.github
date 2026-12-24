@@ -68,11 +68,6 @@ def is_version(running: str, tag: str) -> bool:
     return running == wanted or (wanted.startswith(DRY_RUN) and running.startswith(wanted))
 
 
-def names_version(output: str, tag: str) -> bool:
-    """Whether one of the words a `version` command printed is the release tag."""
-    return any(is_version(word.strip("(),"), tag) for word in output.split())
-
-
 class Report:
     """The checks made on one system. Nothing it prints holds a setup code."""
 
