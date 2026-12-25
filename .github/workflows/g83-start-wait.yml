@@ -1,0 +1,55 @@
+name: Installer start wait (measurement)
+on:
+  push:
+    branches: [proof/g83-start-wait]
+permissions:
+  contents: read
+jobs:
+  measure:
+    name: ${{ matrix.case }}
+    runs-on: windows-2025
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        # way, mode of version 1, mode of version 2
+        case:
+          - wait refuse:0 none
+          - wait pending:60 none
+          - wait pending:400 none
+          - wait quiet:60 none
+          - wait quiet:400 none
+          - wait ready:400 none
+          - wait ready:0 refuse:0
+          - wait ready:0 pending:400
+          - watch refuse:0 none
+          - watch pending:400 none
+          - watch quiet:400 none
+          - watch ready:0 ready:0
+          - watch ready:0 refuse:0
+          - watch ready:0 pending:400
+          - check refuse:0 none
+          - check ready:0 refuse:0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install WiX
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add --global WixToolset.Util.wixext/5.0.2
+      - name: Measure
+        shell: pwsh
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          $way, $first, $second = $env:CASE.Split(' ')
+          ./proof/g83/measure.ps1 $way $first $second
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: logs-${{ strategy.job-index }}
+          path: C:\probe\*
+          retention-days: 7

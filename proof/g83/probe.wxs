@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The start part of the windows-msi package, with a service that does nothing.
+     Way: wait (as today), watch (the installer only begins the start, an action
+     follows it), check (the program is asked before the start). -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="StartProbe" Manufacturer="Test" Version="$(var.Version).0.0" Scope="perMachine"
+           UpgradeCode="6d0c5f7e-98f3-4f0c-9b0e-3f8d1b7a2c11">
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="newer" />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="REBOOT" Value="ReallySuppress" />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <UI>
+      <Error Id="1920" Message="StartProbe could not start (1920)." />
+      <Error Id="1722" Message="StartProbe could not start (own action)." />
+    </UI>
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="StartProbe" />
+    </StandardDirectory>
+    <Feature Id="Main">
+      <Component Id="Binary" Directory="INSTALLFOLDER">
+        <File Id="ProductExe" Name="startprobe.exe" Source="startprobe-$(var.Version).exe" KeyPath="yes" />
+        <ServiceInstall Name="StartProbe" DisplayName="StartProbe" Type="ownProcess" Start="auto"
+                        ErrorControl="normal" Account="LocalSystem" Vital="yes">
+          <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
+                              ThirdFailureActionType="none" RestartServiceDelayInSeconds="10" ResetPeriodInDays="1" />
+          <ServiceConfig DelayedAutoStart="yes" FailureActionsWhen="failedToStopOrReturnedError"
+                         OnInstall="yes" OnReinstall="yes" />
+        </ServiceInstall>
+<?if $(var.Way) = "watch" ?>
+        <ServiceControl Id="ServiceControl" Name="StartProbe" Start="install" Stop="both" Remove="uninstall" Wait="no" />
+<?else?>
+        <ServiceControl Id="ServiceControl" Name="StartProbe" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+<?endif?>
+      </Component>
+    </Feature>
+
+    <!-- As in the real package, after the stop: without it a replaced file is in use. -->
+    <SetProperty Id="WaitForFiles" Sequence="execute" Before="WaitForFiles"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$end = (Get-Date).AddSeconds(15); foreach ($f in Get-ChildItem -LiteralPath (@'&#10;[INSTALLFOLDER]&#10;'@) -Filter *.exe -ErrorAction SilentlyContinue) { while ($true) { try { $f.Open('Open', 'ReadWrite', 'None').Close(); break } catch { if ((Get-Date) -gt $end) { break }; Start-Sleep -Milliseconds 100 } } }&quot;" />
+    <CustomAction Id="WaitForFiles" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
+<?if $(var.Way) = "watch" ?>
+    <!-- Goes on as long as the service is starting; ends at once when it stopped. -->
+    <CustomAction Id="WatchStart" Directory="System64Folder" Execute="deferred" Impersonate="no" Return="check"
+                  ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;while ($true) { switch ((Get-Service StartProbe).Status) { 'Running' { exit 0 } 'StartPending' { } default { exit 1 } }; Start-Sleep -Milliseconds 200 }&quot;" />
+<?endif?>
+<?if $(var.Way) = "check" ?>
+    <!-- Only the one answer that means "I would refuse" ends the install. -->
+    <CustomAction Id="AskProduct" Directory="System64Folder" Execute="deferred" Impersonate="no" Return="check"
+                  ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$p = Start-Process (@'&#10;[#ProductExe]&#10;'@) check -NoNewWindow -PassThru; $null = $p.Handle; if ($p.WaitForExit(20000) -and $p.ExitCode -eq 3) { exit 1 }; exit 0&quot;" />
+<?endif?>
+    <InstallExecuteSequence>
+      <Custom Action="WaitForFiles" After="StopServices" />
+<?if $(var.Way) = "watch" ?>
+      <Custom Action="WatchStart" After="StartServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+<?endif?>
+<?if $(var.Way) = "check" ?>
+      <Custom Action="AskProduct" Before="StartServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+<?endif?>
+    </InstallExecuteSequence>
+  </Package>
+</Wix>
