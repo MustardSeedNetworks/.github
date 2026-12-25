@@ -19,6 +19,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -689,6 +690,60 @@ class WindowsMsiParts(unittest.TestCase):
         matrix = re.search(r"^        part: \[(.*)\]$", (WORKFLOWS / "ci.yml").read_text(encoding="utf-8"), re.M)
         assert matrix
         self.assertLessEqual(set(parts), set(matrix.group(1).split(", ")))
+
+
+class WindowsMsiOrder(unittest.TestCase):
+    """What the installer's steps rely on that ran before them, or did not yet."""
+
+    # Windows Installer's own numbers. WiX puts an action next to the one it names.
+    STANDARD = {"InstallInitialize": 1500, "StopServices": 1900, "DeleteServices": 2000, "RemoveFiles": 3500,
+                "InstallFiles": 4000, "InstallServices": 5800, "StartServices": 5900, "InstallFinalize": 6600}
+
+    def setUp(self) -> None:
+        text = (ROOT / ".github/actions/windows-msi/product.wxs").read_text(encoding="utf-8")
+        self.defined = dict(re.findall(r"<\?define (\w+) = (.*?) \?>", text))
+        sequence = re.search(r"<InstallExecuteSequence>.*</InstallExecuteSequence>", text, re.S)
+        assert sequence
+        self.conditions: dict[str, str] = {}
+        places: dict[str, tuple[str, float]] = {}
+        for element in ElementTree.fromstring(re.sub(r"<\?.*?\?>", "", sequence.group())):
+            name = element.get("Action", element.tag)
+            self.conditions[name] = element.get("Condition", "")
+            places[name] = (element.get("After") or element.get("Before", ""), 1 if element.get("After") else -1)
+        self.at: dict[str, float] = {name: float(number) for name, number in self.STANDARD.items()}
+        while rest := {name: place for name, place in places.items() if name not in self.at}:
+            ready = {name: place for name, place in rest.items() if place[0] in self.at}
+            self.assertTrue(ready, f"nothing to put these beside: {sorted(rest)}")
+            for name, (beside, side) in ready.items():
+                self.at[name] = self.at[beside] + side * 0.01
+
+    def assert_order(self, *names: str) -> None:
+        for before, after in zip(names, names[1:]):
+            self.assertLess(self.at[before], self.at[after], f"{before} has to run before {after}")
+
+    def test_an_uninstall_asks_before_it_changes_anything(self) -> None:
+        self.assert_order("PlaceToRemove", "FindProgram", "ResumeTasksOnUndo", "CheckUpdate", "InstallExecute", "StopServices",
+                          "StopPrograms", "UntrustUndoneOnUndo", "Untrust", "WaitForFiles", "DeleteServices", "RemoveTasks", "RemoveFiles")
+
+    def test_what_cannot_be_undone_comes_last(self) -> None:
+        self.assert_order("DeleteServices", "RemoveTasks", "RemoveFiles", "StartServices", "PurgeUpdater", "PurgeProfile", "PurgeData",
+                          "InstallFinalize", "Report")
+
+    def test_the_settings_are_noted_before_the_older_version_goes(self) -> None:
+        # In a rollback the steps run from the end, so the folder that they need goes last.
+        self.assert_order("DropOnUndo", "Place", "FindProgram", "UndoServiceOnUndo", "KeepService", "InstallExecute", "StopServices")
+        self.assert_order("InstallServices", "UnwriteServiceOnUndo", "WriteService", "StartServices", "TrustCert", "OpenSetup",
+                          "SettleService", "InstallFinalize")
+        self.assert_order("ForgetServiceAtEnd", "FinishAtEnd")
+        text = (ROOT / ".github/actions/windows-msi/product.wxs").read_text(encoding="utf-8")
+        self.assertIn('<MajorUpgrade Schedule="afterInstallExecute"', text)
+
+    def test_an_upgrade_does_not_take_the_older_version_for_an_uninstall(self) -> None:
+        self.assertIn("AND NOT UPGRADINGPRODUCTCODE", self.defined["Uninstalling"])
+        for name in ("CheckUpdate", "Untrust", "RemoveTasks", "DiscardSettingsAtEnd", "PurgeUpdater", "PurgeProfile", "PurgeData", "Report"):
+            self.assertIn("$(var.Uninstalling)", self.conditions[name], name)
+        for name in ("PurgeUpdater", "PurgeProfile", "PurgeData"):
+            self.assertIn('PURGE = "1"', self.conditions[name], name)
 
 
 if __name__ == "__main__":

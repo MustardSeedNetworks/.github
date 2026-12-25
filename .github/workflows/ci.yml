@@ -587,32 +587,13 @@ jobs:
           go build -trimpath -ldflags "-H=windowsgui" -o ..\dist\trellis-scanhelper.exe ./cmd/trellis-scanhelper
           if ($LASTEXITCODE -ne 0) { throw "go build trellis-scanhelper failed ($LASTEXITCODE)" }
 
-      - name: Refuse to purge folders that are not the product's own
-        shell: pwsh
-        env:
-          BINARY_NAME: trellisd.exe
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $action = Get-Content -Raw .github/actions/windows-msi/action.yml
-          $check = [regex]::Match($action, '(?s)\$profileDirs = @\(.*?\n        foreach .*?\n        \}').Value
-          if (-not $check) { throw 'the check is not in the action any more' }
-          function Test-Dirs([string]$dirs) {
-            $env:PROFILE_DIRS = $dirs
-            try { & ([scriptblock]::Create($check)) } catch { return $_.Exception.Message }
-          }
-          foreach ($own in '', '.trellisd', "AppData\Roaming\trellisd`nAppData\Local\trellisd") {
-            if ($problem = Test-Dirs $own) { throw "refused '$own': $problem" }
-          }
-          foreach ($other in 'AppData', '..', 'AppData\\trellisd', '.trellis d', '.niac', '.trellisd\..', ".trellisd`nAppData") {
-            if (-not (Test-Dirs $other)) { throw "accepted '$other'" }
-          }
-
       - name: Build the MSI
         uses: ./.github/actions/windows-msi
         with:
           product-name: Trellis
           version: 0.0.1
           upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
+          go-module: trellis
           binary: dist/trellisd.exe
           binary-name: trellisd.exe
           install-dir-name: Trellis
@@ -643,6 +624,7 @@ jobs:
           product-name: Trellis
           version: 0.0.2
           upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
+          go-module: trellis
           binary: dist/trellisd.exe
           binary-name: trellisd.exe
           install-dir-name: Trellis

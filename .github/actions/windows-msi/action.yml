@@ -17,6 +17,10 @@ description: >-
 #   <binary> setup link --open --wait 60s   roots setupcode.CLI.Link
 #   <binary> install-ca --wait 60s          roots truststore.CLI
 #   <binary> install-ca --uninstall
+#
+# The other steps are one small program inside the MSI, roots' cmd/msihelper. It is
+# built here from the roots version in the product's go.mod, so the job needs the
+# product's checkout and Go.
 
 inputs:
   product-name:
@@ -35,6 +39,10 @@ inputs:
   binary:
     description: 'Path to the product''s Windows executable.'
     required: true
+  go-module:
+    description: 'Folder of the product''s go.mod, which names the roots version that the installer''s own program is built from.'
+    required: false
+    default: '.'
   binary-name:
     description: 'File name the executable is installed as, e.g. niac.exe.'
     required: true
@@ -178,6 +186,7 @@ runs:
     - name: Build the MSI
       shell: pwsh
       env:
+        GO_MODULE: ${{ inputs.go-module }}
         PRODUCT: ${{ inputs.product-name }}
         MANUFACTURER: ${{ inputs.manufacturer }}
         VERSION: ${{ inputs.version }}
@@ -222,14 +231,23 @@ runs:
           $value = [Environment]::GetEnvironmentVariable($name)
           if ($value -notmatch '^[A-Za-z0-9][A-Za-z0-9 ._-]*$') { throw "$name '$value' is not a plain name" }
         }
-        $profileDirs = @($env:PROFILE_DIRS -split "`r?`n" | ForEach-Object Trim | Where-Object { $_ })
-        # The product's own folders alone, so that none of these is anybody else's.
-        $own = [IO.Path]::GetFileNameWithoutExtension($env:BINARY_NAME)
-        $allowed = ".$own", "AppData\Roaming\$own", "AppData\Local\$own"
-        foreach ($dir in $profileDirs) {
-          if ($dir -notin $allowed) { throw "purge-profile-dirs '$dir' is not one of $($allowed -join ', ')" }
-        }
         if (-not (Test-Path -LiteralPath $env:BINARY -PathType Leaf)) { throw "binary '$env:BINARY' not found" }
+
+        # What the helper knows is fixed here: it takes no names from the command line.
+        $product = [ordered]@{
+          name = $env:PRODUCT; version = $version; service = $env:SERVICE; program = $env:BINARY_NAME; data = $env:DATA_DIR
+          updateTask = $env:UPDATE_TASK; updateTaskArgs = $env:UPDATE_ARGS; bootTask = $env:BOOT_TASK; bootTaskArgs = $env:BOOT_ARGS
+          profileDirs = @($env:PROFILE_DIRS -split "`r?`n" | ForEach-Object Trim | Where-Object { $_ })
+        } | ConvertTo-Json -Compress
+        $product = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($product))
+        $helper = Join-Path $env:RUNNER_TEMP 'windows-msi-helper.exe'
+        $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = 'windows', 'amd64', '0'
+        # No console: Windows would show one for the step that runs as the user.
+        go build -C $env:GO_MODULE -trimpath -ldflags "-s -w -H=windowsgui -X main.product=$product" -o $helper github.com/MustardSeedNetworks/roots/cmd/msihelper
+        if ($LASTEXITCODE -ne 0) { throw "the installer's own program does not build ($LASTEXITCODE)" }
+        # It refuses names that are not plain, and folders that are not the product's.
+        $status = (Start-Process $helper Report -Wait -PassThru -RedirectStandardOutput "$helper.txt").ExitCode
+        if ($status -ne 0) { throw "the installer's own program refuses this product: $(Get-Content -Raw "$helper.txt")" }
 
         $extras = Join-Path $env:RUNNER_TEMP 'windows-msi-extras.wxs'
         & (Join-Path $env:GITHUB_ACTION_PATH 'extras.ps1') -Output $extras -BinaryName $env:BINARY_NAME `
@@ -244,7 +262,8 @@ runs:
           '-d', "Version=$version",
           '-d', "UpgradeCode=$env:UPGRADE_CODE",
           '-d', "BinaryName=$env:BINARY_NAME",
-          '-d', "UpdaterName=$([IO.Path]::GetFileNameWithoutExtension($env:BINARY_NAME))",
+          '-d', "HelperSource=$helper",
+          '-d', "HelperFolder=$env:PRODUCT-setup-$version",
           '-d', "BinarySource=$((Resolve-Path -LiteralPath $env:BINARY).Path)",
           '-d', "InstallDirName=$env:INSTALL_DIR",
           '-d', "DataDirName=$env:DATA_DIR",
@@ -255,11 +274,6 @@ runs:
           '-d', "Npcap=$(if ($env:NPCAP -eq 'true') { 'yes' } else { 'no' })",
           '-d', "NpcapScript=$(Join-Path $env:GITHUB_ACTION_PATH 'install-npcap.ps1')",
           '-d', "NpcapVersion=$env:NPCAP_VERSION",
-          '-d', "UpdateTaskName=$env:UPDATE_TASK",
-          '-d', "UpdateTaskArgs=$env:UPDATE_ARGS",
-          '-d', "BootTaskName=$env:BOOT_TASK",
-          '-d', "BootTaskArgs=$env:BOOT_ARGS",
-          '-d', "ProfileDirs=$(($profileDirs | ForEach-Object { "'$_'" }) -join ',')",
           '-o', $env:OUTPUT
         )
         & wix @arguments
