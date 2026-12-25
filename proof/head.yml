@@ -1,0 +1,14 @@
+name: Installer package checks
+
+on:
+  push:
+    branches: [proof/msi-helper]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-package-checks
+  cancel-in-progress: false
+
+jobs:
