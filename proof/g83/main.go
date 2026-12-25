@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
 )
 
 const (
@@ -42,10 +43,46 @@ func mode() (string, time.Duration) {
 	return kind, time.Duration(n) * time.Second
 }
 
+// serving is there while the service serves, for the wait verb.
+const serving = dir + "serving"
+
+// follow is the wait verb: it ends when the service serves or has stopped, and
+// goes on for as long as it is only slow. A real one would also tell the reason.
+func follow() int {
+	m, err := mgr.Connect()
+	if err != nil {
+		fmt.Println("cannot tell:", err)
+		return 0
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(name)
+	if err != nil {
+		fmt.Println("cannot tell:", err)
+		return 0
+	}
+	defer s.Close()
+	for {
+		st, err := s.Query()
+		switch _, missing := os.Stat(serving); {
+		case err != nil:
+			fmt.Println("cannot tell:", err)
+			return 0
+		case st.State == svc.Stopped:
+			fmt.Println("StartProbe refused to start: THE REASON FROM THE EVENT LOG")
+			return 1
+		case st.State == svc.Running && missing == nil:
+			fmt.Println("it serves")
+			return 0
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
 type service struct{}
 
 func (service) Execute(_ []string, requests <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
 	kind, wait := mode()
+	_ = os.Remove(serving)
 	note("start, mode %s %s", kind, wait)
 	status <- svc.Status{State: svc.StartPending}
 	switch kind {
@@ -69,6 +106,12 @@ func (service) Execute(_ []string, requests <-chan svc.ChangeRequest, status cha
 	switch kind {
 	case "ready":
 		ready = time.After(wait)
+		if wait > 0 {
+			break
+		}
+		fallthrough
+	case "quiet", "pending", "slowstop":
+		_ = os.WriteFile(serving, nil, 0o600)
 	case "ends", "ends0": // it finds only now that it cannot run
 		over = time.After(wait)
 	}
@@ -81,12 +124,17 @@ func (service) Execute(_ []string, requests <-chan svc.ChangeRequest, status cha
 			}
 			return true, 1
 		case <-ready:
+			_ = os.WriteFile(serving, nil, 0o600)
 			note("ready")
 		case req := <-requests:
 			switch req.Cmd {
 			case svc.Interrogate:
 				status <- req.CurrentStatus
 			case svc.Stop, svc.Shutdown:
+				if kind == "slowstop" {
+					status <- svc.Status{State: svc.StopPending, WaitHint: 30000}
+					time.Sleep(wait)
+				}
 				note("stopped")
 				return false, 0
 			}
@@ -102,6 +150,11 @@ func main() {
 		}
 		note("check: fine")
 		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "wait" {
+		code := follow()
+		note("wait ended with %d", code)
+		os.Exit(code)
 	}
 	if err := svc.Run(name, service{}); err != nil {
 		note("svc.Run: %v", err)

@@ -15,14 +15,26 @@ jobs:
       matrix:
         # way, mode of version 1, mode of version 2
         case:
-          - wait refuse:0 none
-          - wait refuse0:0 none
-          - wait ready:0 refuse:0
-          - wait ready:0 refuse0:0
-          - wait ends:1 none
-          - wait ends0:1 none
-          - watch refuse0:0 none
-          - watch ready:0 refuse0:0
+          - verb refuse:0 none
+          - verb refuse0:0 none
+          - verb refuse:0 none window
+          - verb ends:1 none
+          - verb quiet:60 none
+          - verb quiet:400 none
+          - verb ready:400 none
+          - verb slowstop:20 ready:0
+          - verb ready:0 refuse:0 old=wait
+          - verb ready:0 ready:0 old=wait
+          - verb ready:0 refuse:0 first=refuse:0
+          - verb ready:0 refuse:0 first=quiet:60
+          - verb ready:0 none repair=ready:0 repair=refuse:0
+          - verb ready:0 none gone
+          - verb ready:0 none clm
+          - watch ready:0 none gone
+          - watch ready:0 none clm
+          - stem gone
+          - stem clm
+          - stem none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,9 +48,10 @@ jobs:
         shell: pwsh
         env:
           CASE: ${{ matrix.case }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $way, $first, $second = $env:CASE.Split(' ')
-          ./proof/g83/measure.ps1 $way $first $second
+          $parts = $env:CASE.Split(' ')
+          if ($parts[0] -eq 'stem') { ./proof/g83/stem.ps1 $parts[1] } else { ./proof/g83/measure.ps1 @parts }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
