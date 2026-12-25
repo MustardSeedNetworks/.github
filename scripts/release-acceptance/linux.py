@@ -482,7 +482,7 @@ systemctl daemon-reload""")
         new = plain(self.versions[product.name][1])
         self.refuse(product)
         # The updater's mark of what it is doing. Releases with roots before 0.76 leave none (KNOWN).
-        marks = f"find /var/lib -maxdepth 4 -path '*/.{product.name}-update-*/attempt.json'"
+        marks = f"find /var/lib -maxdepth 4 -path '*/.{product.binary}-update-*/attempt.json'"
         # The new release now hangs before it fails, so the updater waits for it.
         waiting = self.sh(f"""rm -f /run/refused; touch /run/hang
 setsid sh -c '{update}' >/tmp/cut-off.log &
