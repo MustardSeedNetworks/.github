@@ -237,6 +237,13 @@ class Acceptance(Report):
     def fingerprint(self, product: Product) -> str:
         return self.sh(f'python3 -c "{FINGERPRINT.format(port=product.port)}"').stdout.strip()
 
+    def rename(self, name: str) -> str:
+        """Gives the container another name, and returns the one it had."""
+        run = self.sh(f"python3 -c 'import socket; print(socket.gethostname()); socket.sethostname(\"{name}\")'")
+        if run.returncode:
+            raise RuntimeError(f"the container cannot be given another name: {run.stderr[-300:]}")
+        return run.stdout.strip()
+
     def reachable(self, product: Product) -> None:
         """Trellis opened to other computers needs a certificate for this computer's name. It makes one at its start, to be trusted once."""
         self.sh(f"""mkdir -p /etc/systemd/system/{product.service}.service.d
@@ -393,8 +400,7 @@ systemctl daemon-reload; systemctl restart {product.service}""")
             settings = f"find {product.data} -name update.json -exec cat {{}} +"
             chosen = self.sh(settings).stdout
             certificate = self.fingerprint(product)
-            if self.sh(f"echo {OTHER_NAME} > /proc/sys/kernel/hostname").returncode:
-                raise RuntimeError("the container cannot be given another name")
+            name = self.rename(OTHER_NAME)
             output = self.install([product], 1)
             self.wait_up(product)
             self.kept_certificate(product.name, old, certificate, self.fingerprint(product))
@@ -409,6 +415,7 @@ systemctl daemon-reload; systemctl restart {product.service}""")
             self.sign_in(product, f"after the upgrade from {old}")
             if product.name == "trellis" and start == 0:
                 self.reachable(product)
+            self.rename(name)
 
     def update_itself(self, releases: str, manual: bool) -> None:
         """The previous release installs the new one with its own updater, and undoes it when it does not start."""
