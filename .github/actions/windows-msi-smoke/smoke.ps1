@@ -506,10 +506,90 @@ function New-ProfileDirs {
     foreach ($dir in $profileDirs) { New-Item -ItemType File -Path (Join-Path $dir 'old\file.txt') -Force | Out-Null }
 }
 
+# PURGE=1 leaves nothing of the data, whatever the service wrote last.
+function Assert-Purged([string]$when, [string]$log) {
+    if (Test-Path -LiteralPath $dataDir) {
+        Get-ChildItem -LiteralPath $dataDir -Recurse -Force | ForEach-Object FullName | Write-Host
+        Select-String -LiteralPath $log -Pattern 'QuietExec|Not removed' | ForEach-Object Line | Write-Host
+        throw "$when, $dataDir is still there"
+    }
+    if (-not (Select-String -LiteralPath $log -SimpleMatch "QuietExec:  Removed $dataDir" -Quiet)) { throw "$when, the log does not say that it removed $dataDir" }
+}
+
 function Assert-ProfileDirs([string]$what) {
     foreach ($dir in $profileDirs) {
         if (-not (Test-Path -LiteralPath (Join-Path $dir 'old\file.txt'))) { throw "$what removed $dir" }
     }
+}
+
+# Some of a service's files are open to the system alone.
+function Remove-Data([string]$path) {
+    takeown.exe /f $path /a /r /d y | Out-Null
+    icacls.exe $path /grant '*S-1-5-32-544:F' /t /q | Out-Null
+    Remove-Item -LiteralPath $path -Recurse -Force
+}
+
+# What PURGE=1 deletes, and what it leaves. Starts and ends without the product.
+function Test-Purge {
+    # A service may make files until it stops. Which ones depends on the product and
+    # the moment, so the test makes some of its own for as long as the service runs.
+    Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'written-install.log')
+    $write = '$n = 0; while ((Get-Service $env:WRITE_WHILE).Status -eq ''Running'') { Set-Content -LiteralPath (Join-Path $env:WRITE_TO (''late-'' + ++$n + ''.txt'')) -Value x; Start-Sleep -Milliseconds 20 }'
+    $env:WRITE_WHILE = $env:SERVICE
+    $env:WRITE_TO = $dataDir
+    $writer = Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList '-NoProfile', '-Command', $write -PassThru
+    Remove-Item Env:WRITE_WHILE, Env:WRITE_TO
+    $deadline = (Get-Date).AddSeconds(30)
+    while (-not (Test-Path -LiteralPath (Join-Path $dataDir 'late-1.txt'))) {
+        if ($writer.HasExited -or (Get-Date) -gt $deadline) { throw "nothing writes to $dataDir" }
+        Start-Sleep -Milliseconds 100
+    }
+    Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'written.log')
+    $writer.WaitForExit()
+    Assert-Purged 'After a purge of files made until the service stopped' (Join-Path $logs 'written.log')
+
+    # Nobody can move the data directory. An install that names another folder goes
+    # as always, and nothing happens to that folder, not even in a purge. A file
+    # that another program holds does not fail the uninstall, which says what it left.
+    $elsewhere = Join-Path $env:RUNNER_TEMP 'not-the-products'
+    New-Item -ItemType File -Path (Join-Path $elsewhere 'keep.txt') -Force | Out-Null
+    $access = (Get-Acl -LiteralPath $elsewhere).Sddl
+    Invoke-Msi @('/i', "`"$msi`"", "DATADIR=`"$elsewhere`"") (Join-Path $logs 'held-install.log')
+    Assert-Installed $before
+    $heldFile = Join-Path $dataDir 'held.txt'
+    $held = [IO.File]::Open($heldFile, 'Create', 'ReadWrite', 'None')
+    try { Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'held.log') } finally { $held.Dispose() }
+    $names = @(Get-ChildItem -LiteralPath $elsewhere -Recurse -Force | ForEach-Object Name)
+    if (($names -join ' ') -ne 'keep.txt' -or (Get-Acl -LiteralPath $elsewhere).Sddl -ne $access) { throw "the installer used $elsewhere, which DATADIR named: $($names -join ', ')" }
+    # With the start of the line, since the log holds the text of the command too.
+    if (-not (Select-String -LiteralPath (Join-Path $logs 'held.log') -SimpleMatch "QuietExec:  Not removed: $heldFile" -Quiet)) { throw "held.log does not name $heldFile" }
+    $left = @(Get-ChildItem -LiteralPath $dataDir -Recurse -Force | ForEach-Object FullName)
+    if (($left -join ' ') -ne $heldFile) { throw "PURGE=1 left more than the file in use: $($left -join ', ')" }
+    Remove-Item -LiteralPath $dataDir, $elsewhere -Recurse -Force
+
+    # A link in the place of the data directory leads to what is not the product's.
+    # Windows Installer may remove the link itself.
+    Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'linked-install.log')
+    Stop-Service $env:SERVICE
+    $moved = "$dataDir-moved"
+    Move-Item -LiteralPath $dataDir -Destination $moved
+    New-Item -ItemType File -Path (Join-Path $moved 'keep.txt') | Out-Null
+    New-Item -ItemType Junction -Path $dataDir -Target $moved | Out-Null
+    Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'linked.log')
+    if (-not (Test-Path -LiteralPath (Join-Path $moved 'keep.txt'))) { throw "PURGE=1 deleted through a link in the place of $dataDir" }
+    if (Test-Path -LiteralPath $dataDir) { (Get-Item -LiteralPath $dataDir -Force).Delete() }
+    Remove-Data $moved
+
+    # A folder that somebody else owns is not the one the installer made.
+    Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'owned-install.log')
+    Stop-Service $env:SERVICE
+    icacls.exe $dataDir /setowner '*S-1-5-32-545' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "icacls could not change the owner of $dataDir" }
+    Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'owned.log')
+    if (-not (Test-Path -LiteralPath $dataDir)) { throw "PURGE=1 deleted $dataDir, which somebody else owned" }
+    if (-not (Select-String -LiteralPath (Join-Path $logs 'owned.log') -SimpleMatch "QuietExec:  Not removed, it is a link or not the installer's: $dataDir" -Quiet)) { throw "owned.log does not say that $dataDir stayed" }
+    Remove-Data $dataDir
+    Write-Host "PURGE=1 removes what was written until the service stopped, names a file in use, and leaves other folders alone."
 }
 
 function Get-Entries {
@@ -604,10 +684,13 @@ if ($env:PART -in 'all', 'install') {
         Remove-Item -LiteralPath $profileDirs[-1] -Recurse -Force
         New-Item -ItemType Junction -Path $profileDirs[-1] -Target $notOurs | Out-Null
     }
+    # And one in the data itself.
+    New-Item -ItemType Junction -Path (Join-Path $dataDir 'link') -Target $notOurs | Out-Null
     Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log')
+    Assert-Purged 'After a purge' (Join-Path $logs 'purge.log')
     Compare-HostState $before (Get-HostState) 'After a purge'
     Assert-Removed 'After a purge'
-    foreach ($dir in @($dataDir) + $profileDirs) {
+    foreach ($dir in $profileDirs) {
         if (Test-Path -LiteralPath $dir) {
             Select-String -LiteralPath (Join-Path $logs 'purge.log') -Pattern 'QuietExec|Not removed' | ForEach-Object Line | Write-Host
             throw "PURGE=1 left $dir behind"
@@ -627,6 +710,8 @@ if ($env:PART -in 'all', 'install') {
     Remove-Item -LiteralPath $shared -Recurse -Force
     Remove-Item -LiteralPath $notOurs -Recurse -Force
     Write-Host "PURGE=1 removed $dataDir and the updater's copies of it."
+
+    Test-Purge
 }
 
 $msi = $lastMsi
@@ -661,7 +746,7 @@ if ($env:PART -in 'all', 'unfinished') {
     Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'unfinished-purge.log')
     Compare-HostState $before (Get-HostState) 'After a purge during an unfinished update'
     Assert-Removed 'After a purge during an unfinished update'
-    if (Test-Path -LiteralPath $dataDir) { throw "PURGE=1 during an unfinished update left $dataDir behind" }
+    Assert-Purged 'After a purge during an unfinished update' (Join-Path $logs 'unfinished-purge.log')
     Write-Host "PURGE=1 removed everything during an unfinished update."
 
     # An upgrade that is cut off is put right by the same installer.
@@ -686,6 +771,7 @@ if ($env:PART -in 'all', 'unfinished') {
         Write-Host "The same installer put a cut-off upgrade right."
         Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'cut-off-purge.log')
         Compare-HostState $before (Get-HostState) 'After removing what a cut-off upgrade left'
+        Assert-Purged 'After removing what a cut-off upgrade left' (Join-Path $logs 'cut-off-purge.log')
 
         # The newer package, except that it looks for no other version.
         $besides = Join-Path $env:RUNNER_TEMP 'besides.msi'
@@ -722,7 +808,8 @@ if ($env:PART -in 'all', 'unfinished') {
         Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'newer-entry.log')
         Compare-HostState $before (Get-HostState) 'After removing the newer entry too'
         Assert-Removed 'After removing the newer entry too'
-        foreach ($dir in @($dataDir, $updaterCopy) + $profileDirs) {
+        Assert-Purged 'After removing the newer entry too' (Join-Path $logs 'newer-entry.log')
+        foreach ($dir in @($updaterCopy) + $profileDirs) {
             if (Test-Path -LiteralPath $dir) { throw "removing the last entry with PURGE=1 left $dir behind" }
         }
         Write-Host "Removing the newer entry after it removed everything."

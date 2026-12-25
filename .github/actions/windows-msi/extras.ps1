@@ -83,7 +83,7 @@ $x = [Text.StringBuilder]::new()
 $i = 0
 foreach ($name in $dirs.Keys) {
     $i++
-    [void]$x.AppendLine("    <DirectoryRef Id=`"DATADIR`"><Directory Id=`"ExtraDir$i`" Name=`"$(Escape $name)`" /></DirectoryRef>")
+    [void]$x.AppendLine("    <DirectoryRef Id=`"DataFolder`"><Directory Id=`"ExtraDir$i`" Name=`"$(Escape $name)`" /></DirectoryRef>")
 }
 
 if ($Icon) {
