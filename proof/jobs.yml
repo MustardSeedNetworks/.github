@@ -1,5 +1,6 @@
   helper-tests:
     name: Helper tests on Windows
+    needs: parse
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -44,6 +45,7 @@
 
   upgrade:
     name: Upgrade the published ${{ matrix.product }}
+    needs: parse
     strategy:
       fail-fast: false
       matrix:

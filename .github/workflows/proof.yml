@@ -12,8 +12,35 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A typing mistake shows here in a minute, and not in the middle of an upgrade.
+  parse:
+    name: Parse every PowerShell script
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Take the scripts out of the workflow and the actions
+        run: python3 proof/inline-scripts.py "$RUNNER_TEMP/inline"
+
+      - name: Parse
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem . -Recurse -Force -Filter *.ps1) + @(Get-ChildItem "$env:RUNNER_TEMP/inline" -Filter *.ps1)
+          $bad = 0
+          foreach ($file in $files) {
+            $tokens = $errors = $null
+            $null = [Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+            foreach ($e in $errors) { $bad++; "::error::$($file.Name) line $($e.Extent.StartLineNumber): $($e.Message)" }
+          }
+          "$($files.Count) scripts, $bad mistakes"
+          if ($bad -or $files.Count -lt 10) { exit 1 }
+
   windows-msi-package:
     name: Windows MSI package
+    needs: parse
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -123,7 +150,7 @@ jobs:
       matrix:
         part: [install, unfinished, never, failed-upgrade, cut-off-upgrade]
     runs-on: windows-latest
-    timeout-minutes: ${{ endsWith(matrix.part, '-upgrade') && 40 || 20 }}
+    timeout-minutes: ${{ matrix.part == 'cut-off-upgrade' && 60 || matrix.part == 'failed-upgrade' && 40 || 20 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -214,6 +241,7 @@ jobs:
 
   helper-tests:
     name: Helper tests on Windows
+    needs: parse
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -258,6 +286,7 @@ jobs:
 
   upgrade:
     name: Upgrade the published ${{ matrix.product }}
+    needs: parse
     strategy:
       fail-fast: false
       matrix:
