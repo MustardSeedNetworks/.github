@@ -687,6 +687,41 @@ jobs:
           shortcut-args: open
           icon: 'true'
 
+      # msiexec's command line can choose the folder.
+      - name: Install into a folder whose name needs quoting
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = "$env:SystemDrive\It's 100% R&D"
+          $program = "$folder\trellisd.exe"
+          function Install([string[]]$arguments) {
+            $log = "$env:RUNNER_TEMP\msi-logs\odd-folder-$([guid]::NewGuid()).log"
+            $status = (Start-Process msiexec.exe -Wait -PassThru -ArgumentList ($arguments + '/qn', '/norestart', '/l*v', "`"$log`"")).ExitCode
+            if ($status -ne 0) { Get-Content -LiteralPath $log -Tail 80 | Write-Host; throw "msiexec $arguments ended with $status" }
+          }
+          function Get-TaskResult([string]$name) {
+            Start-ScheduledTask -TaskName $name
+            $end = (Get-Date).AddSeconds(60)
+            do { Start-Sleep 1; $state = (Get-ScheduledTask -TaskName $name).State } while ($state -eq 'Running' -and (Get-Date) -lt $end)
+            if ($state -eq 'Running') { throw "'$name' still runs after a minute" }
+            (Get-ScheduledTaskInfo -TaskName $name).LastTaskResult
+          }
+          $msi = "`"$PWD\dist\trellis-selftest.msi`""
+          Install '/i', $msi, "INSTALLFOLDER=`"$folder`"", 'OPENSETUP=0'
+          if ((Get-CimInstance Win32_Service -Filter "Name='Trellis'").PathName -notlike "*$program*") { throw 'the service does not run from the folder' }
+          foreach ($name in 'Trellis Update', 'Trellis Update after start') {
+            $result = Get-TaskResult $name
+            if ($result -ne 0) { throw "'$name' returned $result" }
+            # The stand-in for the program that an update moved aside always fails.
+            Copy-Item "$env:SystemRoot\System32\whoami.exe" "$program.old"
+            New-Item "$program.old.json" | Out-Null
+            if ((Get-TaskResult $name) -eq 0) { throw "'$name' did not start the program that an update moved aside" }
+            Remove-Item "$program.old*"
+          }
+          Install '/x', $msi
+          if (Test-Path -LiteralPath $folder) { throw "the uninstall left $folder" }
+          if (Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -EQ 'CN=trellisd') { throw 'the uninstall left the certificate trusted' }
+
       # The new service refuses to start over a data folder that Users can change.
       - name: Keep the old version when an upgrade fails
         shell: pwsh
