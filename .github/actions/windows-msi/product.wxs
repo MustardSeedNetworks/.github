@@ -39,6 +39,12 @@
     <MajorUpgrade Schedule="afterInstallInitialize"
                   DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
+    <!-- Windows' own words for a service that does not start ask only whether
+         one may start services. A refused start puts its reason in the event log,
+         any other failure in the product's own log alone. -->
+    <UI>
+      <Error Id="1920" Message="$(var.ProductName) could not start. Leave this window open.&#13;&#10;&#13;&#10;To see why, run this in PowerShell as an administrator:&#13;&#10;(Get-WinEvent -ProviderName $(var.ServiceName) -MaxEvents 1).Message&#13;&#10;If that shows nothing new, look in the log in %ProgramData%\$(var.DataDirName)\logs.&#13;&#10;&#13;&#10;Follow what it says, then choose Retry. Cancel puts back what was there before." />
+    </UI>
 
     <!-- Never restart the machine: under /qn a file left in use otherwise
          restarts it at once, with no prompt. msiexec still answers 3010. -->
@@ -94,6 +100,14 @@
         </ServiceInstall>
         <ServiceControl Id="ServiceControl" Name="$(var.ServiceName)" Start="install" Stop="both"
                         Remove="uninstall" Wait="yes" />
+        <!-- The service's source in the Application event log, as roots
+             winservice registers it. Without it Get-WinEvent does not know the
+             name, and an entry shows as one whose description is missing. -->
+        <RegistryKey Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\EventLog\Application\$(var.ServiceName)">
+          <RegistryValue Name="CustomSource" Type="integer" Value="1" />
+          <RegistryValue Name="EventMessageFile" Type="expandable" Value="%SystemRoot%\System32\EventCreate.exe" />
+          <RegistryValue Name="TypesSupported" Type="integer" Value="7" />
+        </RegistryKey>
         <!-- An in-place update renames the running executable to .old, .old1
              and so on. Only a real uninstall removes them: during an update one
              of them is the updater that runs this installer. A row whose
