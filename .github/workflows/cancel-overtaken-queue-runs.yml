@@ -1,0 +1,70 @@
+# Fleet-shared stop for merge queue runs that no longer decide anything
+# (support plan G-87).
+#
+# When the queue rebuilds a PR's entry, the new attempt gets a branch of its
+# own, named after the PR and its new base commit. ci.yml's concurrency group
+# is per branch, so the old attempt ran on to the end: 182 of 1,172 queue runs
+# from 18 to 25 December 2026.
+#
+# This cancels the older runs of the same PR and the same workflow, and
+# nothing else. It does not look at whether an entry is still in the queue: a
+# PR that has just merged has left it too, and its runs must finish.
+#
+# It checks out no code. A failure here leaves the queue run alone, so the job
+# is advisory: call it from ci.yml and name it in .github/ci-advisory-jobs.txt.
+#
+#   cancel-overtaken-queue-runs:
+#     permissions:
+#       actions: write
+#     uses: MustardSeedNetworks/.github/.github/workflows/cancel-overtaken-queue-runs.yml@<sha> # vX.Y.Z
+name: Cancel Overtaken Queue Runs (reusable)
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  cancel-overtaken-queue-runs:
+    name: Cancel Overtaken Queue Runs
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel older queue runs of this PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! $HEAD_REF =~ ^refs/heads/(gh-readonly-queue/main/pr-[1-9][0-9]*-)[0-9a-f]{40}$ ]]; then
+            echo "::error::'$HEAD_REF' is not a merge queue branch of main"
+            exit 1
+          fi
+          export PREFIX=${BASH_REMATCH[1]}
+
+          read -r workflow number < <(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '"\(.workflow_id) \(.run_number)"')
+          export number
+
+          # The number, not the start time: a re-run of an old attempt keeps its own.
+          older=$(gh api "repos/$REPO/actions/workflows/$workflow/runs?event=merge_group&per_page=100" --jq '
+            .workflow_runs[]
+            | select(.event == "merge_group" and .status != "completed"
+                     and .run_number < (env.number | tonumber)
+                     and (.head_branch | startswith(env.PREFIX)))
+            | .id')
+
+          for id in $older; do
+            # A run that ends in between refuses the cancellation.
+            if gh api --silent -X POST "repos/$REPO/actions/runs/$id/cancel"; then
+              echo "cancelled run $id"
+            else
+              echo "::warning::run $id was not cancelled"
+            fi
+          done
