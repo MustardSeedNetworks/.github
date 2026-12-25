@@ -44,6 +44,7 @@ NEW = {
         "golangci-lint-args",
         "lint-cross",
         "skip-native-on-pull-request",
+        "windows-on-pull-request",
         "cgo-enabled-windows",
         "fetch-depth",
         "native-fetch-depth",
@@ -541,6 +542,12 @@ class ReusableWorkflows(unittest.TestCase):
         self.assertIn("goos: [darwin, windows]", text)
         self.assertIn("GOOS: ${{ matrix.goos }}", text)
         self.assertIn('CGO_ENABLED: "0"', text)
+
+    def test_a_pull_request_can_start_the_windows_job_alone(self) -> None:
+        text = (WORKFLOWS / "ci-backend.yml").read_text()
+        darwin, windows = text.split("  backend-darwin:\n")[1].split("  backend-windows:\n")
+        self.assertNotIn("inputs.windows-on-pull-request", darwin)
+        self.assertIn("inputs.windows-on-pull-request ||", windows)
 
     def test_changes_reads_the_pinned_script(self) -> None:
         text = (WORKFLOWS / "ci-changes.yml").read_text()
