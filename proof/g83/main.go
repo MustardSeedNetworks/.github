@@ -107,8 +107,37 @@ func reason() string {
 	return string(out)
 }
 
+// lines writes lines of several lengths, each with its length at both ends, to
+// see which of them reach the installer's log.
+func lines() {
+	line := func(tag string, n int) string {
+		tag = fmt.Sprintf("[%s %d]", tag, n)
+		return tag + strings.Repeat("x", max(0, n-2*len(tag))) + tag + "\n"
+	}
+	for _, n := range []int{100, 300, 500, 900, 1000, 1020, 1030, 1100, 2000, 100} {
+		fmt.Print(line("alone", n))
+		time.Sleep(300 * time.Millisecond)
+	}
+	for i := range 20 {
+		fmt.Print(line(fmt.Sprintf("quick-%d", i), 200))
+	}
+	time.Sleep(300 * time.Millisecond)
+	var all string
+	for i := range 20 {
+		all += line(fmt.Sprintf("together-%d", i), 200)
+	}
+	fmt.Print(all)
+	time.Sleep(300 * time.Millisecond)
+	fmt.Print(line("umlaut \u00c4", 100))
+	fmt.Print(line("last", 100))
+}
+
 // explain writes the state and the reason, each in one line.
 func explain() {
+	if kind, _ := mode(); kind == "lines" {
+		lines()
+		return
+	}
 	s, done, err := open()
 	if err != nil {
 		fmt.Println("StartProbe: its state is not known:", err)
@@ -190,7 +219,7 @@ func (service) Execute(_ []string, requests <-chan svc.ChangeRequest, status cha
 			break
 		}
 		fallthrough
-	case "quiet", "pending", "slowstop":
+	case "quiet", "pending", "slowstop", "lines":
 		_ = os.WriteFile(serving, nil, 0o600)
 	case "ends", "ends0": // it finds only now that it cannot run
 		over = time.After(wait)

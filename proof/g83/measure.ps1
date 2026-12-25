@@ -26,7 +26,7 @@ if ($Extra -contains 'gone' -or $Extra -contains 'clm') {
 }
 function Show-Log([string]$log) {
   Select-String -LiteralPath $log -Pattern 'could not start|Action=1,Wait|CustomActionSchedule\(Action=(WatchStart|Explain\w+|AskProduct|LogStart|FollowStart)|WixQuietExec:|cannot tell|Error 17|returned actual error' |
-    ForEach-Object { '  ' + $_.Line.Substring(0, [Math]::Min(900, $_.Line.Length)) }
+    ForEach-Object { '  ' + $_.Line.Substring(0, [Math]::Min(2300, $_.Line.Length)) }
 }
 function Install([string]$what, [string[]]$arguments) {
   $log = "C:\probe\$what.log"; $begun = Get-Date
