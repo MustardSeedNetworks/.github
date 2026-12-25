@@ -86,15 +86,21 @@ class Product:
     binary: str
     service: str
     data: str
+    # A start by hand on the folder %DIR%, as lines of a command file.
+    start: str
 
 
 PROGRAMS = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
 DATA = Path(os.environ.get("ProgramData", r"C:\ProgramData"))
 PRODUCTS = [
-    Product("seed", "seed", 8443, "Seed", r"Seed\seed.exe", "SeedNetworkDiagnostics", "Seed"),
-    Product("stem", "stem", 8444, "Stem", r"Stem\stem.exe", "Stem", "stem"),
-    Product("niac", "niac-go", 8445, "NiAC", r"NiAC\niac.exe", "NiACSimulator", "NiAC"),
-    Product("trellis", "trellis", 8446, "Trellis", r"Trellis\trellisd.exe", "Trellis", "Trellis"),
+    Product("seed", "seed", 8443, "Seed", r"Seed\seed.exe", "SeedNetworkDiagnostics", "Seed",
+            r'"%PROGRAM%" serve --config "%DIR%\seed.json" --cert-dir "%DIR%\certs" --data-dir "%DIR%\data"'),
+    Product("stem", "stem", 8444, "Stem", r"Stem\stem.exe", "Stem", "stem",
+            "set STEM_DATA_DIR=%DIR%\nset STEM_TLS_CERTS_DIR=%DIR%\\certs\n\"%PROGRAM%\" web"),
+    Product("niac", "niac-go", 8445, "NiAC", r"NiAC\niac.exe", "NiACSimulator", "NiAC",
+            r'"%PROGRAM%" daemon --cert-dir "%DIR%\certs"'),
+    Product("trellis", "trellis", 8446, "Trellis", r"Trellis\trellisd.exe", "Trellis", "Trellis",
+            "set TRELLIS_DATA_DIR=%DIR%\\data\n\"%PROGRAM%\""),
 ]
 
 # The name of this computer that Go programs ask for, ComputerNamePhysicalDnsHostname.
@@ -120,6 +126,74 @@ foreach ($name in 'Seed','Stem','NiAC','Trellis') {
 }
 "path $([Environment]::GetEnvironmentVariable('Path', 'Machine'))"
 """
+
+# A start without settings: the command alone.
+BARE = {"seed": "serve", "stem": "web", "niac": "daemon", "trellis": ""}
+
+# Starts the product by hand beside its stopped service, as an administrator and as
+# a user who is none, on folders that are and are not the service's.
+BY_HAND = r"""
+$ErrorActionPreference = 'Stop'
+function Get-Tree { (Get-ChildItem $data -Recurse -Force | Sort-Object FullName | ForEach-Object {
+  "$($_.FullName) $($_.Length) $([IO.File]::GetLastWriteTimeUtc($_.FullName).Ticks) $((Get-Acl -LiteralPath $_.FullName).Sddl)" }) -join "`n" }
+$work = (New-Item -ItemType Directory (Join-Path $env:SystemDrive\ "by-hand-$([guid]::NewGuid().ToString('N').Substring(0, 8))")).FullName
+$secret = [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)) + 'aA1!'
+$password = ConvertTo-SecureString $secret -AsPlainText -Force
+$null = New-LocalUser ordinary -Password $password
+Add-LocalGroupMember -SID S-1-5-32-545 -Member ordinary -ErrorAction SilentlyContinue
+$ordinary = [pscredential]::new("$env:COMPUTERNAME\ordinary", $password)
+# As a user's own profile is: nobody else but administrators.
+icacls.exe $work /inheritance:r /grant '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' 'ordinary:(OI)(CI)F' | Out-Null
+Set-Content "$work\settings.cmd" "@echo off`nset PROGRAM=$program`nset DIR=%~1`n$start"
+Set-Content "$work\bare.cmd" "@echo off`n`"$program`" $bare"
+$null = New-Item -ItemType Junction "$work\junction" -Target $data
+$short = Join-Path (New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:ProgramData).ShortPath (Split-Path $data -Leaf)
+if ($short -like "$env:ProgramData*") { throw 'this drive has no short names, so that case shows nothing' }
+$as = @{ administrator = @{}; 'ordinary user' = @{ Credential = $ordinary; LoadUserProfile = $true } }
+try {
+  foreach ($case in $cases) {
+    $who, $folder = $case
+    $file, $dir = switch ($folder) {
+      'the default folder' { 'bare.cmd', '' }
+      "the service's folder" { 'settings.cmd', $data }
+      'a junction to it' { 'settings.cmd', "$work\junction" }
+      'its short name' { 'settings.cmd', $short }
+      'a folder of its own' { 'settings.cmd', "$work\own" }
+    }
+    if ($folder -eq 'a folder of its own') { $null = New-Item -ItemType Directory $dir; icacls.exe $dir /setowner ordinary | Out-Null }
+    $before, $answers, $user = (Get-Tree), $false, $as[$who]
+    $run = Start-Process cmd.exe -ArgumentList '/c', "$work\$file $dir > $work\said.txt 2>&1" -WorkingDirectory $work -PassThru @user
+    $null = $run.Handle
+    foreach ($try in 1..30) {
+      Start-Sleep 1
+      try { $null = Invoke-WebRequest "https://localhost:$port/__version" -SkipCertificateCheck -SkipHttpErrorCheck -TimeoutSec 3; $answers = $true; break }
+      catch { if ($run.HasExited) { break } }
+    }
+    $ended = $run.HasExited
+    Get-Process ([IO.Path]::GetFileNameWithoutExtension($program)) -ErrorAction SilentlyContinue | Stop-Process -Force
+    $null = $run.WaitForExit(20000)
+    @{ who = $who; folder = $folder; answers = $answers; refused = $ended -and $run.ExitCode -ne 0; unchanged = (Get-Tree) -ceq $before
+       said = "$(Get-Content "$work\said.txt" -Tail 5)" } | ConvertTo-Json -Compress
+  }
+} finally {
+  [IO.Directory]::Delete("$work\junction")
+  Remove-LocalUser ordinary
+  Remove-Item $work -Recurse -Force
+}
+"""
+
+# Who starts it, on which folder.
+OWN_FOLDER = ("ordinary user", "a folder of its own")
+SERVICE_FOLDER = [(who, folder) for who in ("administrator", "ordinary user")
+                  for folder in ("the default folder", "the service's folder", "a junction to it", "its short name")]
+
+
+def hand_start(who: str, folder: str) -> str:
+    begins = "starts" if (who, folder) == OWN_FOLDER else "does not start"
+    return f"by hand, beside the service, it {begins} for the {who} on {folder}"
+
+
+AFTER_HAND_START = "the service starts after that, with the same certificate"
 
 BROWSERS = "'msedge.exe','chrome.exe','firefox.exe','iexplore.exe'"
 
@@ -252,6 +326,23 @@ foreach ($try in 1..60) {{
             if self.pid(product) not in ("0", "", old):
                 break
         self.check(self.wait_up(product) and self.pid(product) != old, f"{product.name}: Windows restarts it after a crash")
+
+    def start_by_hand(self, product: Product) -> None:
+        """A start by hand leaves the installed service's files alone, whoever starts it, and the service starts after it."""
+        served = fingerprint(product.port)
+        self.ps(f"Stop-Service {product.service} -ErrorAction Stop")
+        cases = ", ".join(f"@('{who}', '{folder.replace(chr(39), chr(39) * 2)}')" for who, folder in (*SERVICE_FOLDER, OWN_FOLDER))
+        run = self.ps(f"$program = '{PROGRAMS / product.binary}'; $data = '{DATA / product.data}'; $port = {product.port}; $bare = '{BARE[product.name]}'\n"
+                      f"$cases = {cases}\n$start = @'\n{product.start}\n'@\n" + BY_HAND, timeout=600)
+        for line in run.stdout.splitlines():
+            if line.startswith("{"):
+                got = json.loads(line)
+                case = (got["who"], got["folder"])
+                right = got["answers"] if case == OWN_FOLDER else got["refused"] and f"Start-Service {product.service}" in got["said"]
+                self.check(right and got["unchanged"], f"{product.name}: {hand_start(*case)}", line)
+        started = self.ps(f"Start-Service {product.service} -ErrorAction Stop")
+        up = self.wait_up(product)
+        self.check(up and fingerprint(product.port) == served, f"{product.name}: {AFTER_HAND_START}", run.stderr[-1500:] + started.stderr)
 
     def listed(self, product: Product) -> set[str]:
         """The products its app switcher lists."""
@@ -466,6 +557,7 @@ $id""")
             self.service(product)
             self.restart(product)
             self.crash(product)
+            self.start_by_hand(product)
         gone, kept = products[-1], products[:-1]
         self.uninstall(gone, self.packages[gone.name][1], purge=False)
         if len(kept) > 1:
@@ -490,7 +582,7 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], buil
         checks = ["install the new release", "the new release answers", *set_up, "the Start-menu shortcut opens its page",
                   "opening it again reuses the running service", "the service starts with Windows", "Windows restarts it after it stops with an error",
                   *restarted,
-                  "Windows restarts it after a crash", "uninstall", "an uninstall keeps its data"]
+                  "Windows restarts it after a crash", *(hand_start(*case) for case in (*SERVICE_FOLDER, OWN_FOLDER)), AFTER_HAND_START, "uninstall", "an uninstall keeps its data"]
         if len(products) > 1:
             checks.append("the app switcher opens")
         if product.name not in built:
