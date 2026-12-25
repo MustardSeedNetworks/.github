@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.41.0](https://github.com/MustardSeedNetworks/.github/compare/v1.40.0...v1.41.0) (2026-12-25)
+
+
+### Features
+
+* **ci:** let a pull request start the Windows tests alone ([#623](https://github.com/MustardSeedNetworks/.github/issues/623)) ([ad7a07a](https://github.com/MustardSeedNetworks/.github/commit/ad7a07a078a1c45e086cda6f19c5a01030964b54))
+* **release-gate:** keep releases behind the gate and certificates across upgrades ([#613](https://github.com/MustardSeedNetworks/.github/issues/613)) ([f16f149](https://github.com/MustardSeedNetworks/.github/commit/f16f14956396f0c6a3b2a804a108b200ba11c1dc))
+* **windows-msi:** say how to find out why the service did not start ([#618](https://github.com/MustardSeedNetworks/.github/issues/618)) ([92a55d2](https://github.com/MustardSeedNetworks/.github/commit/92a55d245cad08ef50393ac9616f5b041397c7d4))
+* **windows-msi:** start the program that an update moved aside ([#609](https://github.com/MustardSeedNetworks/.github/issues/609)) ([cf9f461](https://github.com/MustardSeedNetworks/.github/commit/cf9f461a7fc89bccb32188f46e154e232f835056))
+
+
+### Bug Fixes
+
+* **release-gate:** go back the way the updater asks, on windows too ([#615](https://github.com/MustardSeedNetworks/.github/issues/615)) ([5c47c29](https://github.com/MustardSeedNetworks/.github/commit/5c47c29ab4d2514c9264f2b0837a2cea20a6dd30))
+* **release:** look for the update mark under the updater's name ([#616](https://github.com/MustardSeedNetworks/.github/issues/616)) ([2875fb4](https://github.com/MustardSeedNetworks/.github/commit/2875fb4bc4b888078106340c41fbb3725ce05d7b))
+* **windows-msi:** delete the data after the service has stopped ([#621](https://github.com/MustardSeedNetworks/.github/issues/621)) ([361a7cd](https://github.com/MustardSeedNetworks/.github/commit/361a7cd77b296c040ce4d31aa11748355fe271c5))
+* **windows-msi:** forget an unfinished update's folder on uninstall ([#608](https://github.com/MustardSeedNetworks/.github/issues/608)) ([69bbe0a](https://github.com/MustardSeedNetworks/.github/commit/69bbe0ab2b8aacaaa3cea6bae3522ce9cb8db92b))
+
+
+### Continuous Integration
+
+* build the hosts of roots' update test as images ([#612](https://github.com/MustardSeedNetworks/.github/issues/612)) ([10f30fb](https://github.com/MustardSeedNetworks/.github/commit/10f30fba71def2dc614d498314e2373cf5a24608))
+* **windows-msi:** run the installer check in parts beside each other ([#620](https://github.com/MustardSeedNetworks/.github/issues/620)) ([1542e60](https://github.com/MustardSeedNetworks/.github/commit/1542e601cb2220781e6f1c018ee63a3abd088d97))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.40.0 ([#617](https://github.com/MustardSeedNetworks/.github/issues/617)) ([1a35a5e](https://github.com/MustardSeedNetworks/.github/commit/1a35a5e9600802248958036a2cab3ede52d05fb1))
+
 ## [1.40.0](https://github.com/MustardSeedNetworks/.github/compare/v1.39.0...v1.40.0) (2026-12-24)
 
 
