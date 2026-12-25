@@ -107,6 +107,19 @@ func reason() string {
 	return string(out)
 }
 
+// explain writes the state and the reason, each in one line.
+func explain() {
+	s, done, err := open()
+	if err != nil {
+		fmt.Println("StartProbe: its state is not known:", err)
+		return
+	}
+	defer done()
+	st, err := s.Query()
+	fmt.Printf("StartProbe: the service is in state %d, process %d, exit code %d %v\n", st.State, st.ProcessId, st.ServiceSpecificExitCode, err)
+	fmt.Println("StartProbe: event log: " + strings.Join(strings.Fields(reason()), " ") + " | " + strings.Repeat("0123456789", 60) + " THE END")
+}
+
 // stopped waits for the service to stop, which the installer only asked for.
 func stopped() {
 	s, done, err := open()
@@ -226,6 +239,10 @@ func main() {
 			os.Exit(3)
 		}
 		note("check: fine")
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "explain" {
+		explain()
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "stopped" {

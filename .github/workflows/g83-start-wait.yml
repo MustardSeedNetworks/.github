@@ -15,9 +15,11 @@ jobs:
       matrix:
         # way, mode of version 1, mode of version 2
         case:
-          - wait hangs:0 none
-          - wait ready:0 hangs:0
-          - one ready:0 hangs:0
+          - judge refuse:0 none
+          - judge ready:0 refuse:0
+          - judge ready:0 ready:0
+          - judge ends:1 none
+          - judge ready:0 hangs:0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

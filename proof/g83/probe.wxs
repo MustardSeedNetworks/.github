@@ -26,7 +26,7 @@
           <ServiceConfig DelayedAutoStart="yes" FailureActionsWhen="failedToStopOrReturnedError"
                          OnInstall="yes" OnReinstall="yes" />
         </ServiceInstall>
-<?if $(var.Way) = "watch" or $(var.Way) = "one" ?>
+<?if $(var.Way) = "watch" or $(var.Way) = "one" or $(var.Way) = "judge" ?>
         <ServiceControl Id="ServiceControl" Name="StartProbe" Start="install" Stop="both" Remove="uninstall" Wait="no" />
 <?elseif $(var.Way) = "verb" ?>
         <!-- Two rows: the stop is waited for as before, the start is only begun. -->
@@ -56,18 +56,29 @@
                   Impersonate="no" Return="ignore" />
     <CustomAction Id="FollowStart" FileRef="ProductExe" ExeCommand="wait now" Execute="deferred" Impersonate="no" Return="check" />
 <?endif?>
+<?if $(var.Way) = "judge" ?>
+    <!-- One judge, which follows the process it finds at first. What it saw is
+         written on the way back, before anything is undone, and also when it is well. -->
+    <CustomAction Id="FollowStart" FileRef="ProductExe" ExeCommand="wait" Execute="deferred" Impersonate="no" Return="check" />
+    <SetProperty Id="ExplainFailure" Sequence="execute" Before="ExplainFailure" Value="&quot;[#ProductExe]&quot; explain" />
+    <CustomAction Id="ExplainFailure" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback"
+                  Impersonate="no" Return="ignore" />
+    <SetProperty Id="ExplainStart" Sequence="execute" Before="ExplainStart" Value="&quot;[#ProductExe]&quot; explain" />
+    <CustomAction Id="ExplainStart" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
+<?endif?>
 <?if $(var.Way) = "check" ?>
     <!-- Only the one answer that means "I would refuse" ends the install. -->
     <CustomAction Id="AskProduct" Directory="System64Folder" Execute="deferred" Impersonate="no" Return="check"
                   ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$p = Start-Process (@'&#10;[#ProductExe]&#10;'@) check -NoNewWindow -PassThru; $null = $p.Handle; if ($p.WaitForExit(20000) -and $p.ExitCode -eq 3) { exit 1 }; exit 0&quot;" />
 <?endif?>
-<?if $(var.Way) = "one" ?>
+<?if $(var.Way) = "one" or $(var.Way) = "judge" ?>
     <SetProperty Id="LetStop" Sequence="execute" Before="LetStop" Value="&quot;[#ProductExe]&quot; stopped" />
     <CustomAction Id="LetStop" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 <?endif?>
     <InstallExecuteSequence>
-<?if $(var.Way) = "one" ?>
+<?if $(var.Way) = "one" or $(var.Way) = "judge" ?>
       <Custom Action="LetStop" After="StopServices" Condition="Installed" />
       <Custom Action="WaitForFiles" After="LetStop" />
 <?else?>
@@ -79,6 +90,11 @@
 <?if $(var.Way) = "verb" or $(var.Way) = "one" ?>
       <Custom Action="LogStart" After="StartServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="FollowStart" After="LogStart" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+<?endif?>
+<?if $(var.Way) = "judge" ?>
+      <Custom Action="ExplainFailure" After="StartServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="FollowStart" After="ExplainFailure" Condition="NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="ExplainStart" After="FollowStart" Condition="NOT REMOVE~=&quot;ALL&quot;" />
 <?endif?>
 <?if $(var.Way) = "check" ?>
       <Custom Action="AskProduct" Before="StartServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
