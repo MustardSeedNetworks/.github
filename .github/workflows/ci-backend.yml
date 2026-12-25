@@ -14,7 +14,8 @@
 #
 # macOS and Windows stay off pull_request by default, as they do in seed. They
 # still run in the merge queue, on main, and on dispatch. `skip-native-on-pull-request`
-# turns that off for a repo that wants them on the PR.
+# turns that off for a repo that wants them on the PR. `windows-on-pull-request`
+# runs the Windows job alone, for a pull request that changes a *_windows.go file.
 #
 # One caller job waits for every job in this workflow. A skipped native job
 # does not fail the caller. Name the caller `backend` and put that one job in
@@ -32,6 +33,7 @@
 #       ui-install: true
 #       windows-vet-command: GOOS=windows CGO_ENABLED=0 go vet ./internal/api/...
 #       windows-test-command: go test ./internal/api/ -run 'IsAddrInUse|BindWithFallback' -v
+#       windows-on-pull-request: ${{ fromJSON(needs.changes.outputs.filters).windows_go == 'true' }}
 #       darwin-test-command: go test -race ./internal/wifi/...
 #       extra-command: ./scripts/check-package-reachability.sh
 #       tidy-command: |
@@ -120,6 +122,13 @@ on:
         type: boolean
         required: false
         default: true
+      windows-on-pull-request:
+        description: >-
+          Run the Windows job on this pull request all the same. Pass whether
+          the pull request changes a *_windows.go file.
+        type: boolean
+        required: false
+        default: false
       cgo-enabled-windows:
         description: CGO_ENABLED for the Windows job. Seed sets 0; the runner has no Npcap.
         type: string
@@ -406,7 +415,8 @@ jobs:
     timeout-minutes: ${{ inputs.timeout-minutes }}
     if: >-
       ${{ inputs.enabled &&
-          (inputs.skip-native-on-pull-request == false || github.event_name != 'pull_request') }}
+          (inputs.skip-native-on-pull-request == false || inputs.windows-on-pull-request ||
+           github.event_name != 'pull_request') }}
     permissions:
       contents: read
     env:
