@@ -1,6 +1,7 @@
 <#
   Upgrades a product's published package to one that this branch builds around the
-  same program: one that fails first, then a good one, then a removal with the data.
+  same program: once it fails, and once, from the published package again, it is good.
+  Then a removal with the data.
   What an operator set has to be there after each. For a throwaway runner only.
 #>
 param([string]$Old, [string]$New, [string]$Product, [string]$Service, [string]$Program, [string]$Data, [int]$Port)
@@ -54,8 +55,10 @@ function Assert-Kept([string]$when, [string]$version) {
 }
 
 $trusted = @(Get-ChildItem Cert:\LocalMachine\Root | ForEach-Object Thumbprint)
-Install 'published' '/i' $Old 0
-$published = Get-Listed
+# The published version, with what an operator set.
+function Install-Published([string]$before) {
+Install "published-$before" '/i' $Old 0
+$script:published = Get-Listed
 Assert-Answers 'with the published version'
 if (@(Get-ChildItem Cert:\LocalMachine\Root).Count -ne $trusted.Count + 1) { throw 'the published version did not have one certificate trusted' }
 Set-ItemProperty -LiteralPath $key -Name Environment -Type MultiString -Value 'UPGRADE_PROOF=D:\a [b] {c} "d"'
@@ -65,7 +68,9 @@ $null = sc.exe config $Service start= auto
 $null = Disable-ScheduledTask -TaskName $tasks[1]
 Restart-Service $Service
 $script:was = @(Get-Set)
+if (-not ($script:was -match "task .* on=False")) { throw 'no task is switched off, so this proves nothing about it' }
 "BEFORE $published"; $script:was | Where-Object { $_ -notmatch '^(PATH|trusts)' }
+}
 
 # The new package with one more step at its end, which fails.
 $fails = "$env:RUNNER_TEMP\fails.msi"
@@ -87,8 +92,11 @@ foreach ($change in "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Sourc
 $null = $database.Commit()
 foreach ($object in $record, $view, $database, $installer) { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
 
+Install-Published 'fails'
 Install 'fails' '/i' $fails 1603
 Assert-Kept 'after an upgrade that failed' $published
+Install 'published-removal' '/x' $Old 0 @('PURGE=1')
+Install-Published 'good'
 Install 'good' '/i' $New 0
 Assert-Kept 'after a good upgrade' '99.0.0'
 
