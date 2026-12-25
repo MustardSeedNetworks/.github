@@ -7,6 +7,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import sys
 import threading
 from collections import Counter
 from collections.abc import Callable, Iterable
@@ -20,7 +21,13 @@ CODE = re.compile(r"(code=)[A-Za-z0-9-]+")
 SIBLINGS_TTL = 31
 SETUP_LINK = r"https://localhost:{port}/setup#code=[A-Za-z0-9-]+"
 DRY_RUN = "0.0.0-dryrun-"
+# The computer's name after it was changed, as another network may do.
+OTHER_NAME = "other-name"
+# Prints the fingerprint of the certificate a port of this computer serves.
+FINGERPRINT = "import hashlib, ssl; print(hashlib.sha256(ssl.get_server_certificate(('localhost', {port})).encode()).hexdigest())"
 OLD_PROVENANCE, NEW_PROVENANCE = "-slsa-provenance.intoto.jsonl", "-provenance.intoto.jsonl"
+
+REACHABLE = "opened to other computers, its certificate covers the computer's new name"
 
 
 class Known(NamedTuple):
@@ -127,6 +134,10 @@ class Report:
             (not left, f"left behind: {left}"),
             (outcome == "failed", f"the update status says {outcome}")) if not ok]
         self.check(not wrong, f"{name}: {turned_down(old, new)}", "\n".join([*wrong, output[-1500:]]))
+
+    def kept_certificate(self, name: str, old: str, was: str, now: str) -> None:
+        """A new certificate has to be trusted again on every computer, so an upgrade keeps the one there is."""
+        self.check(bool(was) and now == was, f"{name}: {kept_certificate(old)}", f"it served {was or 'none'} and serves {now or 'none'}")
 
     def switchers(self, lists: dict[str, set[str]]) -> None:
         """Checks what each product's app switcher lists, by product name.
@@ -245,6 +256,15 @@ def by_hand(folder: Path) -> bool:
 
 def turned_down(old: str, new: str) -> str:
     return f"{plain(old)} refuses {plain(new)}, whose provenance has a new name, and is left as it was"
+
+
+def fingerprint(port: int) -> str:
+    """Of the certificate a port of this computer serves; a container runs FINGERPRINT itself."""
+    return subprocess.run([sys.executable, "-c", FINGERPRINT.format(port=port)], capture_output=True, text=True, check=False).stdout.strip()
+
+
+def kept_certificate(old: str) -> str:
+    return f"the upgrade from {old} keeps the certificate after the computer's name has changed"
 
 
 def the_package(folder: Path, pattern: str) -> Path:

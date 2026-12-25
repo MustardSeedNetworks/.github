@@ -16,6 +16,7 @@ throwaway repo tree and runs there.
 
 from __future__ import annotations
 
+import importlib.util
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,9 @@ import unittest
 from pathlib import Path
 
 CHECKER = Path(__file__).with_name("check-ci-conformance.py")
+SPEC = importlib.util.spec_from_file_location("conformance", CHECKER)
+CONFORMANCE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(CONFORMANCE)
 
 # A ci.yml that satisfies every rule below. Cases mutate one thing at a time,
 # so a failure names exactly which rule moved.
@@ -488,6 +492,79 @@ class ConformanceChecks(unittest.TestCase):
                                capture_output=True, text=True)
             self.assertIn("pinned at 2 different commits", p.stdout)
             self.assertIn(".github/actions/setup/action.yml:4", p.stdout)
+
+
+    # The end of a real release.yml, shortened.
+    RELEASE = """\
+name: Release
+on:
+  push:
+    tags: ['v*']
+jobs:
+  provenance:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh release upload "$TAG" x
+  # The gate.
+  acceptance:
+    if: ${{ !cancelled() && needs.provenance.result == 'success' }}
+    needs: [provenance]
+    uses: MustardSeedNetworks/.github/.github/workflows/release-gate.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v1.15.0
+    with:
+      product: x
+  publish-release:
+    if: ${{ !cancelled() && needs.acceptance.result == 'success' }}
+    needs: [acceptance]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: MustardSeedNetworks/.github/.github/actions/publish-tested-release@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v1.15.0
+        with:
+          assets: ${{ needs.acceptance.outputs.assets }}
+"""
+    PUBLISH_IF = "    if: ${{ !cancelled() && needs.acceptance.result == 'success' }}\n"
+
+    def release_findings(self, release: str, **others: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / ".github/workflows/release.yml").write_text(release)
+            for name, body in others.items():
+                path = root / {"goreleaser": ".goreleaser.yml", "please": ".github/release-please-config.json",
+                               "other": ".github/workflows/other.yml"}[name]
+                path.write_text(body)
+            return CONFORMANCE.release_gate(root)
+
+    def test_release_through_the_gate_is_accepted(self) -> None:
+        drafts = {"goreleaser": "release:\n  draft: true\n", "please": '{"draft": true}'}
+        self.assertEqual(self.release_findings(self.RELEASE, **drafts), [])
+        block = self.RELEASE.replace("needs: [acceptance]", "needs:\n      - provenance\n      - acceptance")
+        self.assertEqual(self.release_findings(block), [])
+        # Without a condition a job runs only when what it needs has passed.
+        self.assertEqual(self.release_findings(self.RELEASE.replace(self.PUBLISH_IF, "")), [])
+        comment = self.RELEASE + "          # gh release edit --draft=false would skip the comparison\n"
+        self.assertEqual(self.release_findings(comment), [])
+
+    def test_release_around_the_gate_is_rejected(self) -> None:
+        r = self.RELEASE
+        by_hand = "jobs:\n  a:\n    steps:\n      - run: gh release edit v1 --draft=false\n"
+        cases = {
+            "no gate": (r.replace("release-gate.yml", "other.yml"), {}, "0 jobs run the shared release gate"),
+            "no shared publisher": (r.replace("publish-tested-release", "repo-checks"), {}, "0 publish with"),
+            "publishes by itself": (r, {"other": by_hand}, "other.yml:4: publishes a release by itself"),
+            "does not need the gate": (r.replace("needs: [acceptance]", "needs: [provenance]"), {}, "without needing 'acceptance'"),
+            "after a failed gate": (r.replace(self.PUBLISH_IF, "    if: ${{ always() }}\n"), {}, "after a failed release gate"),
+            "or": (r.replace("acceptance.result == 'success' }}", "acceptance.result == 'success' || inputs.x }}"), {},
+                   "after a failed release gate"),
+            "other files": (r.replace("needs.acceptance.outputs.assets", "needs.provenance.outputs.assets"), {},
+                            "does not publish the files that 'acceptance' tested"),
+            "goreleaser publishes": (r, {"goreleaser": "release:\n  draft: false\n"}, ".goreleaser.yml: a release has to start"),
+            "release-please publishes": (r, {"please": "{}"}, "release-please-config.json: a release has to start"),
+        }
+        for name, (release, others, want) in cases.items():
+            with self.subTest(name):
+                found = self.release_findings(release, **others)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(want, found[0])
 
 
 if __name__ == "__main__":

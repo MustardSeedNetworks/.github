@@ -32,13 +32,17 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from common import (
+    OTHER_NAME,
+    REACHABLE,
     SETUP_LINK,
     SIBLINGS_TTL,
     Report,
     browser_result,
     by_hand,
     fetched_packages,
+    fingerprint,
     is_version,
+    kept_certificate,
     last_releases,
     packages_under_test,
     pairs,
@@ -91,6 +95,12 @@ PRODUCTS = [
     Product("niac", "niac-go", 8445, "NiAC", r"NiAC\niac.exe", "NiACSimulator", "NiAC"),
     Product("trellis", "trellis", 8446, "Trellis", r"Trellis\trellisd.exe", "Trellis", "Trellis"),
 ]
+
+# The name of this computer that Go programs ask for, ComputerNamePhysicalDnsHostname.
+COMPUTER_NAME = """import ctypes
+name = ctypes.create_unicode_buffer(256)
+ctypes.windll.kernel32.GetComputerNameExW(5, name, ctypes.byref(ctypes.c_ulong(256)))
+print(name.value)"""
 
 # What an uninstall must give back.
 SNAPSHOT = r"""
@@ -256,17 +266,43 @@ foreach ($try in 1..60) {{
         kept = (DATA / product.data).exists()
         self.check(kept != purge, f"{product.name}: {'a purge removes' if purge else 'an uninstall keeps'} its data")
 
+    def rename(self, name: str) -> str:
+        """Gives this computer another name without the restart Windows asks for, and returns the one it had."""
+        def current() -> str:
+            return subprocess.run([sys.executable, "-c", COMPUTER_NAME], capture_output=True, text=True, check=True).stdout.strip()
+        before = current()
+        self.ps(rf"Set-ItemProperty HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters -Name Hostname -Value '{name}'")
+        if current() != name:
+            raise RuntimeError(f"this computer is still named {current()}")
+        return before
+
+    def reachable(self, product: Product) -> None:
+        """Trellis opened to other computers needs a certificate for this computer's name. It makes one at its start, to be trusted once."""
+        self.ps(rf"""Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\{product.service}' -Name Environment -Type MultiString -Value 'TRELLIS_ADDR=0.0.0.0:{product.port}'
+Restart-Service {product.service}""")
+        self.wait_up(product)
+        trust = subprocess.run([str(PROGRAMS / product.binary), "install-ca"], capture_output=True, text=True, check=False)
+        # The certificate names no list of revoked ones, which this curl asks for.
+        run = subprocess.run(["curl.exe", "-sS", "--ssl-no-revoke", "-o", "NUL", "--max-time", "5", "--resolve", f"{OTHER_NAME}:{product.port}:127.0.0.1",
+                              f"https://{OTHER_NAME}:{product.port}/__version"], capture_output=True, text=True, check=False)
+        self.check(trust.returncode == 0 and run.returncode == 0, f"{product.name}: {REACHABLE}", trust.stdout + trust.stderr + run.stderr)
+
     def upgrade(self, products: list[Product]) -> None:
         for product in products:
             old, new = self.packages[product.name]
             before = self.snapshot()
             self.install(product, old, "previous release")
             self.set_up(product)
-            self.install(product, new, "new release over it")
             was, wanted = self.versions[product.name]
+            certificate, name = fingerprint(product.port), self.rename(OTHER_NAME)
+            self.install(product, new, "new release over it")
+            self.kept_certificate(product.name, was, certificate, fingerprint(product.port))
             now = self.version(product)
             self.check(is_version(now, wanted), f"{product.name}: the upgrade from {was} runs {wanted}", f"{now or 'nothing'} runs")
             self.sign_in(product, "after the upgrade")
+            if product.name == "trellis":
+                self.reachable(product)
+            self.rename(name)
             self.uninstall(product, new, purge=True)
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and a purge")
 
@@ -431,6 +467,7 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], buil
             checks.append("the app switcher opens")
         if product.name not in built:
             checks += [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {old} runs {new}",
+                       kept_certificate(old), *([REACHABLE] if product.name == "trellis" else []),
                        "sign-in works after the upgrade", *purge, "after an upgrade and a purge, the system is as it was before the install"]
         if manual:
             checks += [*previous, turned_down(old, new), "sign-in works after a refused update", *purge,

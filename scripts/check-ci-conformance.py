@@ -41,6 +41,9 @@ Checks
    main commit and filled the Free plan's 20 concurrent jobs. Release Please
    already runs from workflow_run; a sub-daily cron is a second copy.
 10. Every third-party action pins the major policy/tool-pins.txt names.
+11. A release is published only by the shared publish-tested-release action, in
+   a job that needs the release gate to have passed and hands on the files it
+   tested. Until then it is a draft, however it was made.
 
 Exit 0 clean, 1 on any finding.
 """
@@ -680,6 +683,70 @@ def shared_policy_pin(root: Path) -> list[str]:
     return findings
 
 
+def workflow_jobs(workflow: str) -> dict[str, str]:
+    """Each job's key and text, comment lines left out."""
+    _, _, jobs = workflow.partition("\njobs:\n")
+    jobs = "".join(line for line in jobs.splitlines(keepends=True) if not line.lstrip().startswith("#"))
+    parts = re.split(r"^  ([\w-]+):[ \t]*$", jobs, flags=re.M)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def job_needs(job: str) -> list[str]:
+    """What a job needs: `needs: a`, `needs: [a, b]` or a block list."""
+    m = re.search(r"^    needs:[ \t]*(.*(?:\n      - .*)*)$", job, re.M)
+    return re.findall(r"[\w-]+", re.sub(r"^\s+- |#.*$", " ", m.group(1), flags=re.M)) if m else []
+
+
+GATE = "MustardSeedNetworks/.github/.github/workflows/release-gate.yml@"
+PUBLISH = "MustardSeedNetworks/.github/.github/actions/publish-tested-release@"
+
+
+def release_gate(root: Path) -> list[str]:
+    """A product's release goes through the release gate, and only then out.
+
+    The gate installs, updates and removes a release's own files while it is
+    still a draft. It protects nobody if a workflow can publish around it, or
+    if the files that go out are not the ones that were tested.
+    """
+    rel = ".github/workflows/release.yml"
+    if not (root / rel).exists():
+        return []
+    findings = []
+    for path in sorted((root / ".github").glob("**/*.y*ml")):
+        for n, line in enumerate(path.read_text().splitlines(), 1):
+            if "--draft=false" in line and not line.lstrip().startswith("#"):
+                findings.append(f"{path.relative_to(root)}:{n}: publishes a release by itself; "
+                                "only the publish-tested-release action may")
+    for name, draft in ((".goreleaser.yml", r"^  draft:\s*true\s*$"),
+                        (".github/release-please-config.json", r'"draft":\s*true')):
+        config = root / name
+        if config.exists() and not re.search(draft, config.read_text(), re.M):
+            findings.append(f"{name}: a release has to start as a draft, or it is public before it is tested")
+
+    jobs = workflow_jobs((root / rel).read_text())
+    gates = [name for name, job in jobs.items() if f"uses: {GATE}" in job]
+    publishers = [name for name, job in jobs.items() if f"uses: {PUBLISH}" in job]
+    if len(gates) != 1 or len(publishers) != 1:
+        findings.append(f"{rel}: {len(gates)} jobs run the shared release gate and {len(publishers)} publish with "
+                        "publish-tested-release; a release needs one of each")
+        return findings
+    gate, publisher = gates[0], publishers[0]
+    job = jobs[publisher]
+    if gate not in job_needs(job):
+        findings.append(f"{rel}: job '{publisher}' publishes without needing '{gate}', the release gate")
+    # A condition with a status function runs the job after a failed gate too.
+    condition = re.search(r"^    if:.*(?:\n      .*)*", job, re.M)
+    text = condition.group(0) if condition else ""
+    passed = f"needs.{gate}.result == 'success'"
+    if re.search(r"\b(?:always|cancelled|failure)\(\)", text) and (passed not in text or "||" in text):
+        findings.append(f"{rel}: job '{publisher}' can publish after a failed release gate; its condition has to "
+                        f"require {passed}, without an 'or'")
+    if not re.search(rf"^\s+assets:\s*\$\{{\{{\s*needs\.{re.escape(gate)}\.outputs\.assets\s*\}}\}}\s*$", job, re.M):
+        findings.append(f"{rel}: job '{publisher}' does not publish the files that '{gate}' tested; pass "
+                        f"assets: ${{{{ needs.{gate}.outputs.assets }}}}")
+    return findings
+
+
 def main() -> int:
     root = Path.cwd()
     repo = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -716,7 +783,7 @@ def main() -> int:
 
     for check in (composite_setup, govulncheck_advisory, ldflags_parity,
                   main_concurrency, locales_home, actions_budget,
-                  shared_policy_pin):
+                  shared_policy_pin, release_gate):
         for msg in check(root):
             fail(msg)
             findings += 1
