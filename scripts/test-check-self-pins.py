@@ -112,6 +112,10 @@ class SelfPinGate(unittest.TestCase):
         self.assertNotEqual(code, 0, out)
         self.assertIn("pin a concrete tag", out)
 
+    def test_an_empty_base_passes(self) -> None:
+        code, out = self.run_checker(dockerfile=GOOD_DOCKERFILE + "FROM scratch AS disk\n")
+        self.assertEqual(code, 0, out)
+
     def test_floating_version_arg_is_rejected(self) -> None:
         bad = GOOD_DOCKERFILE.replace("GOLANGCI_VERSION=v2.15.0", "GOLANGCI_VERSION=latest")
         code, out = self.run_checker(dockerfile=bad)
