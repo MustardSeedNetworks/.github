@@ -149,6 +149,10 @@
       output could hold the setup code). Each calls the installed product.
       "Fresh or upgrade" is NOT REMOVE~="ALL"; "real uninstall" excludes the
       removal of the old version a major upgrade performs.
+
+      INSTALLFOLDER and DATADIR can be set on msiexec's command line, and a
+      folder's name may hold an apostrophe. So PowerShell gets such a path as a
+      here-string, which ends only at a line that starts with '@.
     -->
     <SetProperty Id="SetupReset" Value="&quot;[#ProductExe]&quot; setup reset" Before="SetupReset" Sequence="execute" />
     <CustomAction Id="SetupReset" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
@@ -179,7 +183,7 @@
          starts an update after the answer; a run that is going on goes on, and
          counts as unfinished. A refusal switches back on those that were. -->
     <SetProperty Id="CheckUpdate" Sequence="execute" Before="CheckUpdate"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$tasks = @(Get-ScheduledTask | Where-Object { $_.Settings.Enabled -and $_.TaskName -in '$(var.UpdateTaskName)', '$(var.BootTaskName)' }); $tasks | Disable-ScheduledTask | Out-Null; $asked = Start-Process '[#ProductExe]' 'update --unfinished' -NoNewWindow -PassThru; if ($asked) { $null = $asked.Handle }; if ($asked -and -not $asked.WaitForExit(120000)) { Write-Output 'The product did not say within two minutes whether an update is unfinished. It was ended, and the uninstall goes on.'; $asked.Kill(); $null = $asked.WaitForExit(10000) } elseif ($asked.ExitCode -in 3, 4) { $tasks | Enable-ScheduledTask | Out-Null; Write-Output 'Nothing was removed. To remove the product and all its data instead, uninstall with PURGE=1.'; exit 1 }; exit 0&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$tasks = @(Get-ScheduledTask | Where-Object { $_.Settings.Enabled -and $_.TaskName -in '$(var.UpdateTaskName)', '$(var.BootTaskName)' }); $tasks | Disable-ScheduledTask | Out-Null; $asked = Start-Process (@'&#10;[#ProductExe]&#10;'@) 'update --unfinished' -NoNewWindow -PassThru; if ($asked) { $null = $asked.Handle }; if ($asked -and -not $asked.WaitForExit(120000)) { Write-Output 'The product did not say within two minutes whether an update is unfinished. It was ended, and the uninstall goes on.'; $asked.Kill(); $null = $asked.WaitForExit(10000) } elseif ($asked.ExitCode -in 3, 4) { $tasks | Enable-ScheduledTask | Out-Null; Write-Output 'Nothing was removed. To remove the product and all its data instead, uninstall with PURGE=1.'; exit 1 }; exit 0&quot;" />
     <CustomAction Id="CheckUpdate" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="check" />
     <!-- For an uninstall that fails after the check. -->
@@ -196,7 +200,7 @@
          system and administrators, so that nobody can change what is in it.
          MoveTo fails where Move-Item would move into a folder already there. -->
     <SetProperty Id="PurgeUpdater" Sequence="execute" Before="PurgeUpdater"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$beside = Split-Path -Parent '[PURGEDIR]'.TrimEnd('\'); $install = '[INSTALLFOLDER]'; $ours = { param($p) $i = Get-Item -LiteralPath $p -Force; $acl = (Get-Acl -LiteralPath $p).Sddl; $i.Attributes -notmatch 'ReparsePoint' -and ($acl -match '^O:(BA|SY)G:\S+?D:P\w*(\(A;\w*;FA;;;(BA|SY)\))+$' -or (-not $i.PSIsContainer -and $acl -match '^O:(BA|SY)')) }; $n = 0; foreach ($f in @(Get-ChildItem -LiteralPath $beside -Force | Where-Object Name -Match '^(\.$(var.UpdaterName)-(rollback|moving|updating|update-.+|taken-.+)|\.\.$(var.UpdaterName)-taken-\w+\.tmp-\w+)$')) { $from = $f.FullName; if (-not (&amp; $ours $from)) { Write-Output ('Left alone, not made by the updater: ' + $from); continue }; $n++; $aside = $install + 'purge' + $n; try { $f.MoveTo($aside) } catch { Write-Output ('Not removed: ' + $from + ': ' + $_); continue }; if (&amp; $ours $aside) { Remove-Item -LiteralPath $aside -Recurse -Force; Write-Output ('Removed ' + $from) } else { (Get-Item -LiteralPath $aside -Force).MoveTo($from) } }&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$beside = Split-Path -Parent (@'&#10;[PURGEDIR]&#10;'@.TrimEnd('\')); $install = @'&#10;[INSTALLFOLDER]&#10;'@; $ours = { param($p) $i = Get-Item -LiteralPath $p -Force; $acl = (Get-Acl -LiteralPath $p).Sddl; $i.Attributes -notmatch 'ReparsePoint' -and ($acl -match '^O:(BA|SY)G:\S+?D:P\w*(\(A;\w*;FA;;;(BA|SY)\))+$' -or (-not $i.PSIsContainer -and $acl -match '^O:(BA|SY)')) }; $n = 0; foreach ($f in @(Get-ChildItem -LiteralPath $beside -Force | Where-Object Name -Match '^(\.$(var.UpdaterName)-(rollback|moving|updating|update-.+|taken-.+)|\.\.$(var.UpdaterName)-taken-\w+\.tmp-\w+)$')) { $from = $f.FullName; if (-not (&amp; $ours $from)) { Write-Output ('Left alone, not made by the updater: ' + $from); continue }; $n++; $aside = $install + 'purge' + $n; try { $f.MoveTo($aside) } catch { Write-Output ('Not removed: ' + $from + ': ' + $_); continue }; if (&amp; $ours $aside) { Remove-Item -LiteralPath $aside -Recurse -Force; Write-Output ('Removed ' + $from) } else { (Get-Item -LiteralPath $aside -Force).MoveTo($from) } }&quot;" />
     <CustomAction Id="PurgeUpdater" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
@@ -218,7 +222,7 @@
          Matched by path, since another product may share the file name. The
          product's own `update` is left alone: it runs this installer. -->
     <SetProperty Id="StopProduct" Sequence="execute" Before="StopProduct"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$exe = '[#ProductExe]'; $running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -notmatch ' update( |$)' }); foreach ($p in $running) { Write-Output ('Stopping ' + $p.CommandLine + ' (pid ' + $p.ProcessId + ')'); Stop-Process -Id $p.ProcessId -Force; Wait-Process -Id $p.ProcessId -Timeout 15 -ErrorAction SilentlyContinue }; Write-Output ('Stopped ' + $running.Count + ' other copies of ' + $exe)&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$exe = @'&#10;[#ProductExe]&#10;'@; $running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -notmatch ' update( |$)' }); foreach ($p in $running) { Write-Output ('Stopping ' + $p.CommandLine + ' (pid ' + $p.ProcessId + ')'); Stop-Process -Id $p.ProcessId -Force; Wait-Process -Id $p.ProcessId -Timeout 15 -ErrorAction SilentlyContinue }; Write-Output ('Stopped ' + $running.Count + ' other copies of ' + $exe)&quot;" />
     <CustomAction Id="StopProduct" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
@@ -227,13 +231,13 @@
          restart, so wait for it first, 15 s in all. An update has renamed its
          own running executable by now, so it does not hold this up. -->
     <SetProperty Id="WaitForFiles" Sequence="execute" Before="WaitForFiles"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$end = (Get-Date).AddSeconds(15); foreach ($f in Get-ChildItem -LiteralPath '[INSTALLFOLDER]' -Filter *.exe -ErrorAction SilentlyContinue) { while ($true) { try { $f.Open('Open', 'ReadWrite', 'None').Close(); break } catch { if ((Get-Date) -gt $end) { Write-Output ($f.Name + ' is still in use'); break }; Start-Sleep -Milliseconds 100 } } }; Write-Output 'Finished waiting for the executables'&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$end = (Get-Date).AddSeconds(15); foreach ($f in Get-ChildItem -LiteralPath (@'&#10;[INSTALLFOLDER]&#10;'@) -Filter *.exe -ErrorAction SilentlyContinue) { while ($true) { try { $f.Open('Open', 'ReadWrite', 'None').Close(); break } catch { if ((Get-Date) -gt $end) { Write-Output ($f.Name + ' is still in use'); break }; Start-Sleep -Milliseconds 100 } } }; Write-Output 'Finished waiting for the executables'&quot;" />
     <CustomAction Id="WaitForFiles" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
     <!-- Two minutes here as well: a program that hangs may not hold the uninstall. -->
     <SetProperty Id="UntrustCert" Sequence="execute" Before="UntrustCert"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$p = Start-Process '[#ProductExe]' 'install-ca --uninstall' -NoNewWindow -PassThru; if ($p -and -not $p.WaitForExit(120000)) { Write-Output 'The product did not remove its certificate within two minutes. It was ended, and the uninstall goes on. If Windows trusted the certificate, delete it in certlm.msc under Trusted Root Certification Authorities.'; $p.Kill(); $null = $p.WaitForExit(10000) }&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$p = Start-Process (@'&#10;[#ProductExe]&#10;'@) 'install-ca --uninstall' -NoNewWindow -PassThru; if ($p -and -not $p.WaitForExit(120000)) { Write-Output 'The product did not remove its certificate within two minutes. It was ended, and the uninstall goes on. If Windows trusted the certificate, delete it in certlm.msc under Trusted Root Certification Authorities.'; $p.Kill(); $null = $p.WaitForExit(10000) }&quot;" />
     <CustomAction Id="UntrustCert" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
@@ -270,7 +274,7 @@
     <CustomAction Id="RemoveUpdateTask" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
     <SetProperty Id="UpdateTaskSetUp" Sequence="execute" Before="UpdateTaskSetUp"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; $a = New-ScheduledTaskAction -Execute '[System64Folder]cmd.exe' -Argument '/d /c if exist \&quot;[#ProductExe].old\&quot; (if exist \&quot;[#ProductExe].old.json\&quot; (\&quot;[#ProductExe].old\&quot; $(var.UpdateTaskArgs)) else \&quot;[#ProductExe]\&quot; $(var.UpdateTaskArgs)) else \&quot;[#ProductExe]\&quot; $(var.UpdateTaskArgs)'; Set-ScheduledTask -TaskName '$(var.UpdateTaskName)' -Action $a -Settings $s | Out-Null&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; $p = @'&#10;[#ProductExe]&#10;'@; $a = New-ScheduledTaskAction -Execute '[System64Folder]cmd.exe' -Argument ('/d /c if exist \&quot;PROGRAM.old\&quot; (if exist \&quot;PROGRAM.old.json\&quot; (\&quot;PROGRAM.old\&quot; $(var.UpdateTaskArgs)) else \&quot;PROGRAM\&quot; $(var.UpdateTaskArgs)) else \&quot;PROGRAM\&quot; $(var.UpdateTaskArgs)'.Replace('PROGRAM', $p)); Set-ScheduledTask -TaskName '$(var.UpdateTaskName)' -Action $a -Settings $s | Out-Null&quot;" />
     <CustomAction Id="UpdateTaskSetUp" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="check" />
 <?endif?>
@@ -285,7 +289,7 @@
     <CustomAction Id="RemoveBootTask" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
     <SetProperty Id="BootTaskSetUp" Sequence="execute" Before="BootTaskSetUp"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; $a = New-ScheduledTaskAction -Execute '[System64Folder]cmd.exe' -Argument '/d /c if exist \&quot;[#ProductExe].old\&quot; (if exist \&quot;[#ProductExe].old.json\&quot; (\&quot;[#ProductExe].old\&quot; $(var.BootTaskArgs)) else \&quot;[#ProductExe]\&quot; $(var.BootTaskArgs)) else \&quot;[#ProductExe]\&quot; $(var.BootTaskArgs)'; Set-ScheduledTask -TaskName '$(var.BootTaskName)' -Action $a -Settings $s | Out-Null&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; $p = @'&#10;[#ProductExe]&#10;'@; $a = New-ScheduledTaskAction -Execute '[System64Folder]cmd.exe' -Argument ('/d /c if exist \&quot;PROGRAM.old\&quot; (if exist \&quot;PROGRAM.old.json\&quot; (\&quot;PROGRAM.old\&quot; $(var.BootTaskArgs)) else \&quot;PROGRAM\&quot; $(var.BootTaskArgs)) else \&quot;PROGRAM\&quot; $(var.BootTaskArgs)'.Replace('PROGRAM', $p)); Set-ScheduledTask -TaskName '$(var.BootTaskName)' -Action $a -Settings $s | Out-Null&quot;" />
     <CustomAction Id="BootTaskSetUp" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="check" />
 <?endif?>
