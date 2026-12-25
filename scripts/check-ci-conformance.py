@@ -45,6 +45,8 @@ Checks
    a job that needs the release gate to have passed and hands on the files it
    tested. Until then it is a draft, however it was made.
 12. A ci.yml that runs the Windows installer check in parts names all of them.
+13. A test that only compiles on Windows is run by a Windows job. The jobs name
+   their packages and tests one by one, so a new one was easily left out.
 
 Exit 0 clean, 1 on any finding.
 """
@@ -52,6 +54,7 @@ Exit 0 clean, 1 on any finding.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -771,6 +774,48 @@ def msi_parts(root: Path) -> list[str]:
     return [f"{rel}: the Windows installer check never runs its part '{part}'" for part in missing]
 
 
+GO_TEST = re.compile(r"\bgo test\b[^\n]*")
+RUN_FLAG = re.compile(r"""\s-run[= ](?:'([^']*)'|"([^"]*)"|(\S+))""")
+
+
+def windows_go_tests(root: Path) -> list[tuple[list[str], str]]:
+    """The packages and the -run pattern of every `go test` on a Windows runner."""
+    commands = []
+    workflows = root / ".github" / "workflows"
+    for path in sorted(workflows.glob("*.y*ml")) if workflows.is_dir() else []:
+        for job in workflow_jobs(path.read_text()).values():
+            text = job
+            if not re.search(r"^    runs-on:.*windows", job, re.M):
+                given = re.search(r"^( +)windows-test-command:.*\n(?:\1 .*\n|\s*\n)*", job + "\n", re.M)
+                text = given.group(0) if given else ""
+            text = re.sub(r"^\s*#.*$", "", text, flags=re.M)
+            for command in GO_TEST.findall(re.sub(r"[\\`]\n\s*", " ", text)):
+                run = RUN_FLAG.search(command)
+                pattern = next((g for g in run.groups() if g is not None), "") if run else ""
+                packages = re.findall(r"(?:^|\s)(\./[^\s'\"]*)", RUN_FLAG.sub(" ", command))
+                commands.append((packages, pattern.split("/")[0]))
+    return commands
+
+
+def windows_only_tests(root: Path) -> list[str]:
+    commands = windows_go_tests(root)
+    findings = []
+    for folder, below, names in os.walk(root):
+        below[:] = sorted(d for d in below if d not in {".git", "node_modules", "vendor", "testdata"})
+        package = "./" + Path(folder).relative_to(root).as_posix()
+        for name in sorted(n for n in names if n.endswith("_test.go")):
+            text = (Path(folder) / name).read_text(errors="replace")
+            if not name.endswith("_windows_test.go") and not re.search(r"^//go:build windows\b(?!.*\|\|)", text, re.M):
+                continue
+            patterns = [run for packages, run in commands for p in packages
+                        if p.rstrip("/") == package or p.endswith("/...") and f"{package}/".startswith(p[:-3])]
+            tests = [t for t in re.findall(r"^func ((?:Test|Fuzz)\w*)\(", text, re.M) if t != "TestMain"]
+            left = [t for t in tests if not any(re.search(run, t) for run in patterns)]
+            if left or not patterns:
+                findings.append(f"{package[2:]}/{name}: no Windows job runs {', '.join(left) or 'the tests of this package'}")
+    return findings
+
+
 def main() -> int:
     root = Path.cwd()
     repo = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -807,7 +852,7 @@ def main() -> int:
 
     for check in (composite_setup, govulncheck_advisory, ldflags_parity,
                   main_concurrency, locales_home, actions_budget,
-                  shared_policy_pin, release_gate, msi_parts):
+                  shared_policy_pin, release_gate, msi_parts, windows_only_tests):
         for msg in check(root):
             fail(msg)
             findings += 1

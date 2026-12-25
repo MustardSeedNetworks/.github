@@ -594,6 +594,42 @@ jobs:
                 self.assertEqual(len(found), 1, found)
                 self.assertIn(want, found[0])
 
+    def windows_findings(self, jobs: str, files: dict[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, text in {".github/workflows/ci.yml": "on: push\njobs:\n" + jobs, **files}.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            return CONFORMANCE.windows_only_tests(root)
+
+    def test_a_windows_only_test_runs_on_windows(self) -> None:
+        def job(command: str, runner: str = "windows-latest") -> str:
+            return f"  a:\n    runs-on: {runner}\n    steps:\n      - run: |\n          {command}\n"
+
+        shared = ("  a:\n    uses: x/ci-backend.yml@v1\n    with:\n      windows-test-command: |\n"
+                  "        go test ./b\n        go test ./x/y -run 'Closed'\n      test-command: {}\n")
+        test = {"x/y/a_windows_test.go": "package y\n\nfunc TestClosed(t *testing.T) {}\n"}
+        tagged = {"x/y/a_test.go": "//go:build windows\n\npackage y\n\nfunc TestClosed(t *testing.T) {}\n"}
+        helper = {"x/y/a_windows_test.go": "package y\n\nfunc help() {}\n"}
+        either = {"x/y/a_test.go": "//go:build windows || linux\n\npackage y\n\nfunc TestClosed(t *testing.T) {}\n"}
+        for name, jobs, files in (("package", job("go test ./x/y"), test), ("tree", job("go test -v ./x/..."), test),
+                                  ("pattern", job("go test ./x/y -run '^(TestOpen|TestClosed)$'"), test),
+                                  ("two lines", job("go test -v \\\n            ./x/y"), test),
+                                  ("compiled", job("go test -c -o y.exe ./x/y"), test),
+                                  ("shared job", shared.format("go test ./..."), test),
+                                  ("tag", job("go test ./x/y"), tagged), ("helper", job("go test ./x/y -run Z"), helper),
+                                  ("other systems too", job("go test ./b"), either)):
+            with self.subTest(name):
+                self.assertEqual(self.windows_findings(jobs, files), [])
+        for name, jobs, files in (("other package", job("go test ./x"), test), ("name alike", job("go test ./x/yz/..."), test),
+                                  ("pattern", job("go test ./x/y -run '^TestOpen$'"), test),
+                                  ("linux", job("go test ./...", "ubuntu-latest"), test),
+                                  ("commented out", job("# go test ./x/y"), test),
+                                  ("shared job", shared.format("go test ./...").replace("Closed", "Open"), test),
+                                  ("tag", job("go test ./b"), tagged), ("helper", job("go test ./b"), helper)):
+            with self.subTest(name):
+                self.assertEqual(len(self.windows_findings(jobs, files)), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
