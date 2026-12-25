@@ -62,12 +62,6 @@
     <!-- NET_FW_PROFILE2_DOMAIN | NET_FW_PROFILE2_PRIVATE: never Public. -->
     <Property Id="FWPROFILE" Value="3" />
 
-    <!-- Where the last install put the data directory, for PURGE. -->
-    <Property Id="PURGEDIR">
-      <RegistrySearch Id="DataDirSearch" Root="HKLM" Key="Software\$(var.Manufacturer)\$(var.ProductName)"
-                      Name="DataDir" Type="raw" Bitness="always64" />
-    </Property>
-
     <!-- The settings an operator gave the service. Replacing an older version
          removes its service and so its settings, before this one is installed;
          AppSearch reads them first. -->
@@ -80,7 +74,9 @@
       <Directory Id="INSTALLFOLDER" Name="$(var.InstallDirName)" />
     </StandardDirectory>
     <StandardDirectory Id="CommonAppDataFolder">
-      <Directory Id="DATADIR" Name="$(var.DataDirName)" />
+      <!-- Not all capitals, so that msiexec's command line cannot move it: the
+           product keeps its data here and nowhere else. -->
+      <Directory Id="DataFolder" Name="$(var.DataDirName)" />
     </StandardDirectory>
 
     <Feature Id="Main" Title="$(var.ProductName)" Level="1">
@@ -119,13 +115,12 @@
       <!-- SYSTEM and Administrators only, nothing inherited, Administrators
            own: what securedir.Ensure requires of the directory the service
            keeps its key, credentials and setup code in. -->
-      <Component Id="DataDir" Directory="DATADIR">
+      <Component Id="DataDir" Directory="DataFolder">
         <CreateFolder>
           <PermissionEx Sddl="O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
         </CreateFolder>
         <RegistryValue Root="HKLM" Key="Software\$(var.Manufacturer)\$(var.ProductName)" Name="DataDir"
-                       Value="[DATADIR]" Type="string" KeyPath="yes" />
-        <util:RemoveFolderEx Property="PURGEDIR" On="uninstall" Condition="PURGE = &quot;1&quot; AND NOT UPGRADINGPRODUCTCODE" />
+                       Value="[DataFolder]" Type="string" KeyPath="yes" />
       </Component>
 
       <Component Id="ServiceEnvironment" Directory="INSTALLFOLDER" Condition="SERVICEENVIRONMENT">
@@ -164,7 +159,7 @@
       "Fresh or upgrade" is NOT REMOVE~="ALL"; "real uninstall" excludes the
       removal of the old version a major upgrade performs.
 
-      INSTALLFOLDER and DATADIR can be set on msiexec's command line, and a
+      INSTALLFOLDER can be set on msiexec's command line, and a
       folder's name may hold an apostrophe. So PowerShell gets such a path as a
       here-string, which ends only at a line that starts with '@.
     -->
@@ -207,14 +202,14 @@
                   Impersonate="no" Return="ignore" />
 
     <!-- The updater keeps copies of the data in folders beside the data
-         directory, which RemoveFolderEx does not reach. Anyone may create a
+         directory, which PurgeData does not reach. Anyone may create a
          folder or a link of such a name under ProgramData, and swap it while
          this runs. So each is moved to where only administrators write, and
          deleted if it is the updater's: no link, and closed to everyone but the
          system and administrators, so that nobody can change what is in it.
          MoveTo fails where Move-Item would move into a folder already there. -->
     <SetProperty Id="PurgeUpdater" Sequence="execute" Before="PurgeUpdater"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$beside = Split-Path -Parent (@'&#10;[PURGEDIR]&#10;'@.TrimEnd('\')); $install = @'&#10;[INSTALLFOLDER]&#10;'@; $ours = { param($p) $i = Get-Item -LiteralPath $p -Force; $acl = (Get-Acl -LiteralPath $p).Sddl; $i.Attributes -notmatch 'ReparsePoint' -and ($acl -match '^O:(BA|SY)G:\S+?D:P\w*(\(A;\w*;FA;;;(BA|SY)\))+$' -or (-not $i.PSIsContainer -and $acl -match '^O:(BA|SY)')) }; $n = 0; foreach ($f in @(Get-ChildItem -LiteralPath $beside -Force | Where-Object Name -Match '^(\.$(var.UpdaterName)-(rollback|moving|updating|update-.+|taken-.+)|\.\.$(var.UpdaterName)-taken-\w+\.tmp-\w+)$')) { $from = $f.FullName; if (-not (&amp; $ours $from)) { Write-Output ('Left alone, not made by the updater: ' + $from); continue }; $n++; $aside = $install + 'purge' + $n; try { $f.MoveTo($aside) } catch { Write-Output ('Not removed: ' + $from + ': ' + $_); continue }; if (&amp; $ours $aside) { Remove-Item -LiteralPath $aside -Recurse -Force; Write-Output ('Removed ' + $from) } else { (Get-Item -LiteralPath $aside -Force).MoveTo($from) } }&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$beside = @'&#10;[CommonAppDataFolder]&#10;'@; $install = @'&#10;[INSTALLFOLDER]&#10;'@; $ours = { param($p) $i = Get-Item -LiteralPath $p -Force; $acl = (Get-Acl -LiteralPath $p).Sddl; $i.Attributes -notmatch 'ReparsePoint' -and ($acl -match '^O:(BA|SY)G:\S+?D:P\w*(\(A;\w*;FA;;;(BA|SY)\))+$' -or (-not $i.PSIsContainer -and $acl -match '^O:(BA|SY)')) }; $n = 0; foreach ($f in @(Get-ChildItem -LiteralPath $beside -Force | Where-Object Name -Match '^(\.$(var.UpdaterName)-(rollback|moving|updating|update-.+|taken-.+)|\.\.$(var.UpdaterName)-taken-\w+\.tmp-\w+)$')) { $from = $f.FullName; if (-not (&amp; $ours $from)) { Write-Output ('Left alone, not made by the updater: ' + $from); continue }; $n++; $aside = $install + 'purge' + $n; try { $f.MoveTo($aside) } catch { Write-Output ('Not removed: ' + $from + ': ' + $_); continue }; if (&amp; $ours $aside) { Remove-Item -LiteralPath $aside -Recurse -Force; Write-Output ('Removed ' + $from) } else { (Get-Item -LiteralPath $aside -Force).MoveTo($from) } }&quot;" />
     <CustomAction Id="PurgeUpdater" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
@@ -229,6 +224,16 @@
     <CustomAction Id="PurgeProfile" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 <?endif?>
+
+    <!-- The data directory goes last, when nothing is left that writes to it. A
+         list of its files made before the service stops, as RemoveFolderEx makes
+         one, misses what the service writes after that, and the next install does
+         not start over the remains of a database. The installer made administrators
+         its owner. rd follows no link in it. A file still in use gets 15 s. -->
+    <SetProperty Id="PurgeData" Sequence="execute" Before="PurgeData"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$dir = @'&#10;[DataFolder]&#10;'@.TrimEnd('\'); $exe = @'&#10;[#ProductExe]&#10;'@; $cmd = '[System64Folder]cmd.exe'; $item = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue; if (-not $item) { Write-Output ('Already gone: ' + $dir); exit }; if ($item.Attributes -match 'ReparsePoint' -or (Get-Acl -LiteralPath $dir).Sddl -notmatch '^O:(BA|SY)') { Write-Output ('Not removed, it is a link or not the installer''s: ' + $dir); exit }; foreach ($p in @(Get-CimInstance Win32_Process)) { $path = '' + $p.ExecutablePath; if ($path -eq $exe -or $path.StartsWith($exe + '.old', 'OrdinalIgnoreCase') -or $path.StartsWith($dir + '\', 'OrdinalIgnoreCase')) { Write-Output ('Stopping ' + $path + ' (pid ' + $p.ProcessId + ')'); Stop-Process -Id $p.ProcessId -Force; Wait-Process -Id $p.ProcessId -Timeout 15 -ErrorAction SilentlyContinue } }; $end = (Get-Date).AddSeconds(15); while ($true) { &amp; $cmd /c rd /s /q $dir 2>&amp;1 | Out-Null; if (-not (Test-Path -LiteralPath $dir)) { Write-Output ('Removed ' + $dir); exit }; if ((Get-Date) -gt $end) { break }; Start-Sleep -Milliseconds 500 }; Write-Output ('Not removed: ' + $dir); Get-ChildItem -LiteralPath $dir -Recurse -Force | ForEach-Object { Write-Output ('Not removed: ' + $_.FullName) }&quot;" />
+    <CustomAction Id="PurgeData" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
 
     <!-- StopServices ends the service; a copy started another way (the
          Start-menu shortcut, a console) still holds the executable and the data
@@ -329,7 +334,7 @@
       <Custom Action="StopProduct" After="StopServices"
               Condition="NOT REMOVE~=&quot;ALL&quot; OR $Binary=2 OR UPGRADINGPRODUCTCODE" />
       <Custom Action="PurgeUpdater" Before="RemoveFiles"
-              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE AND PURGE = &quot;1&quot; AND PURGEDIR" />
+              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE AND PURGE = &quot;1&quot;" />
 <?if $(var.ProfileDirs) != "" ?>
       <Custom Action="PurgeProfile" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE AND PURGE = &quot;1&quot;" />
@@ -348,6 +353,8 @@
               Condition="TRUSTCERT = &quot;1&quot; AND NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="OpenSetup" After="TrustCert"
               Condition="OPENSETUP = &quot;1&quot; AND UILevel &gt;= 5 AND NOT Installed AND NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="PurgeData" Before="InstallFinalize"
+              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE AND PURGE = &quot;1&quot;" />
 <?if $(var.UpdateTaskName) != "" ?>
       <Custom Action="AddUpdateTask" After="InstallServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="UpdateTaskSetUp" After="AddUpdateTask" Condition="NOT REMOVE~=&quot;ALL&quot;" />

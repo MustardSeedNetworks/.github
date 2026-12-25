@@ -6,7 +6,8 @@ description: >-
   checks the service, firewall rule, data-directory ACL, certificate trust
   and first-run link, uninstalls, and fails unless everything it recorded is
   back as it was and the data directory is kept; then repeats with PURGE=1,
-  which must remove the data directory. With helper binaries it runs them
+  which must remove the data directory, with what the service wrote until it
+  stopped, but no other folder. With helper binaries it runs them
   across every uninstall and reinstall, which must still need no reboot; with
   runtime directories it checks their ACL, plants a stale file, a stale
   socket and a wrong-ACL directory before the reinstall, checks the reinstall
