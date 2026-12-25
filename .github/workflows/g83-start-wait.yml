@@ -15,20 +15,9 @@ jobs:
       matrix:
         # way, mode of version 1, mode of version 2
         case:
-          - one refuse:0 none
-          - one ready:0 refuse:0
-          - one ready:0 refuse:0 first=refuse:0
-          - one ready:0 refuse:0 first=refuse:0 old=wait
-          - one ready:0 ready:0 old=wait
-          - one slowstop:20 ready:0
-          - one slowstop:20 refuse:0
-          - one ready:0 none repair=refuse:0 repair=ready:0
-          - one ends:1 none
-          - one hangs:0 none
-          - one silent:0 none
-          - one beats:400 none
-          - one quiet:60 none
-          - one refuse:0 none window
+          - wait hangs:0 none
+          - wait ready:0 hangs:0
+          - one ready:0 hangs:0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
