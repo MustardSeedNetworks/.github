@@ -550,12 +550,12 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
-  windows-msi-self-test:
-    name: Windows MSI self-test
+  windows-msi-package:
+    name: Windows MSI package
     needs: windows-msi-changes
     if: needs.windows-msi-changes.outputs.changed == 'true'
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -664,9 +664,40 @@ jobs:
           icon: trellis/ui/public/favicon.ico
           output: dist/trellis-selftest-newer.msi
 
+      - name: Hand the packages to the tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-msi-self-test
+          path: dist/*.msi
+          if-no-files-found: error
+          retention-days: 1
+
+  # Installing holds the whole machine, so what can run apart has its own.
+  windows-msi-self-test:
+    name: Windows MSI self-test (${{ matrix.part }})
+    needs: windows-msi-package
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [install, unfinished, never, failed-upgrade]
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-msi-self-test
+          path: dist
+
       - name: Install, check, uninstall
+        if: matrix.part != 'failed-upgrade'
         uses: ./.github/actions/windows-msi-smoke
         with:
+          part: ${{ matrix.part }}
           msi: dist/trellis-selftest.msi
           newer-msi: dist/trellis-selftest-newer.msi
           product-name: Trellis
@@ -689,6 +720,7 @@ jobs:
 
       # msiexec's command line can choose the folder.
       - name: Install into a folder whose name needs quoting
+        if: matrix.part == 'install'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -724,10 +756,12 @@ jobs:
 
       # The new service refuses to start over a data folder that Users can change.
       - name: Keep the old version when an upgrade fails
+        if: matrix.part == 'failed-upgrade'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $program = "$env:ProgramFiles\Trellis\trellisd.exe"
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\msi-logs" | Out-Null
           function Install([string]$verb, [string]$msi) {
             $log = "$env:RUNNER_TEMP\msi-logs\failed-upgrade-$([guid]::NewGuid()).log"
             (Start-Process msiexec.exe -Wait -PassThru -ArgumentList $verb, "`"$PWD\$msi`"", '/qn', '/norestart', 'OPENSETUP=0', '/l*v', "`"$log`"").ExitCode
@@ -753,11 +787,12 @@ jobs:
           if ((Install '/i' 'dist\trellis-selftest-newer.msi') -ne 0) { throw 'the upgrade does not install once the folder is right' }
           if ((Get-Service Trellis).Status -ne 'Running') { throw 'the new version does not run' }
 
+      # Also of a good run: only the log tells what a slow install waited for.
       - name: Upload the MSI logs
-        if: failure()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: windows-msi-self-test-logs
+          name: windows-msi-self-test-logs-${{ matrix.part }}
           path: ${{ runner.temp }}/msi-logs
           retention-days: 7
 
@@ -808,6 +843,7 @@ jobs:
       - conformance-self-test
       - conformance-self-test-result
       - windows-msi-changes
+      - windows-msi-package
       - windows-msi-self-test
       - delivery-rules
       - gitleaks

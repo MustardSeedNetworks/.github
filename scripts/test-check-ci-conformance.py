@@ -566,6 +566,34 @@ jobs:
                 self.assertEqual(len(found), 1, found)
                 self.assertIn(want, found[0])
 
+    def msi_findings(self, *jobs: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".github/workflows").mkdir(parents=True)
+            (root / ".github/workflows/ci.yml").write_text("on: push\njobs:\n" + "".join(jobs))
+            return CONFORMANCE.msi_parts(root)
+
+    def test_every_part_of_the_installer_check_runs(self) -> None:
+        def job(name: str, matrix: str, part: str = "          part: ${{ matrix.part }}\n") -> str:
+            return (f"  {name}:\n    strategy:\n      matrix:\n{matrix}    steps:\n      - name: Check\n"
+                    f"        uses: {CONFORMANCE.MSI_SMOKE}{'a' * 40} # v1.0.0\n        with:\n          msi: a.msi\n{part}")
+        both = "        part: [install, unfinished]\n"
+        nightly = ("        part: ${{ fromJSON(github.event_name == 'schedule' && '[\"install\",\"unfinished\",\"never\"]'"
+                   " || '[\"install\",\"unfinished\"]') }}\n")
+        block = "        part:\n          - install\n          - unfinished\n          - never\n"
+        never = job("never", "", "          part: never\n")
+        for name, jobs in {"undivided": [job("a", "", "")], "nightly": [job("a", nightly)], "block": [job("a", block)],
+                           "own job": [job("a", both), never], "not used": ["  a:\n    steps:\n      - run: x\n"]}.items():
+            with self.subTest(name):
+                self.assertEqual(self.msi_findings(*jobs), [])
+        for name, jobs, want in (("two of three", [job("a", both)], "'never'"),
+                                 ("in a comment", [job("a", both + "        # part: never\n")], "'never'"),
+                                 ("one", [never, job("a", "        part: [install]\n")], "'unfinished'")):
+            with self.subTest(name):
+                found = self.msi_findings(*jobs)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(want, found[0])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

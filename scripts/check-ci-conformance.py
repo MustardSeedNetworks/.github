@@ -44,6 +44,7 @@ Checks
 11. A release is published only by the shared publish-tested-release action, in
    a job that needs the release gate to have passed and hands on the files it
    tested. Until then it is a draft, however it was made.
+12. A ci.yml that runs the Windows installer check in parts names all of them.
 
 Exit 0 clean, 1 on any finding.
 """
@@ -747,6 +748,29 @@ def release_gate(root: Path) -> list[str]:
     return findings
 
 
+MSI_SMOKE = "MustardSeedNetworks/.github/.github/actions/windows-msi-smoke@"
+MSI_PARTS = ("install", "unfinished", "never")
+
+
+def msi_parts(root: Path) -> list[str]:
+    """A part that no job names is a check that quietly stopped running."""
+    rel = ".github/workflows/ci.yml"
+    if not (root / rel).exists():
+        return []
+    named: set[str] = set()
+    for job in workflow_jobs((root / rel).read_text()).values():
+        steps = [s for s in re.split(r"^      - ", job, flags=re.M) if MSI_SMOKE in s]
+        if any(not re.search(r"^\s+part:", s, re.M) for s in steps):
+            return []  # runs everything
+        if steps:
+            for line in re.findall(r"^\s+(?:- )?part:(.*(?:\n\s+- [\w-]+[ \t]*$)*)", job, re.M):
+                named.update(re.findall(r"[\w-]+", line.partition(" #")[0]))
+    missing = [part for part in MSI_PARTS if part not in named]
+    if not named or not missing:
+        return []
+    return [f"{rel}: the Windows installer check never runs its part '{part}'" for part in missing]
+
+
 def main() -> int:
     root = Path.cwd()
     repo = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -783,7 +807,7 @@ def main() -> int:
 
     for check in (composite_setup, govulncheck_advisory, ldflags_parity,
                   main_concurrency, locales_home, actions_budget,
-                  shared_policy_pin, release_gate):
+                  shared_policy_pin, release_gate, msi_parts):
         for msg in check(root):
             fail(msg)
             findings += 1

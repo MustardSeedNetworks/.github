@@ -14,9 +14,18 @@ description: >-
   checks every uninstall removes the directories. With a newer MSI it upgrades
   to it, which must keep the environment the operator gave the service, and
   removes an older entry that a cut-off upgrade left beside the newer one,
-  which must leave the newer version running as it was.
+  which must leave the newer version running as it was. Those are three parts,
+  and a caller can give each a job of its own.
 
 inputs:
+  part:
+    description: >-
+      What to run: 'install' (install, uninstall, reinstall, upgrade, repair,
+      purge), 'unfinished' (unfinished and cut-off updates), 'never' (a program
+      that never answers, about five minutes), or 'all'. A caller that splits
+      them has to run all three.
+    required: false
+    default: all
   msi:
     description: 'Path of the MSI.'
     required: true
@@ -85,6 +94,7 @@ runs:
     - name: Install, check, uninstall
       shell: pwsh
       env:
+        PART: ${{ inputs.part }}
         MSI: ${{ inputs.msi }}
         NEWER_MSI: ${{ inputs.newer-msi }}
         PRODUCT: ${{ inputs.product-name }}
