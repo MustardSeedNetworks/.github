@@ -15,26 +15,20 @@ jobs:
       matrix:
         # way, mode of version 1, mode of version 2
         case:
-          - verb refuse:0 none
-          - verb refuse0:0 none
-          - verb refuse:0 none window
-          - verb ends:1 none
-          - verb quiet:60 none
-          - verb quiet:400 none
-          - verb ready:400 none
-          - verb slowstop:20 ready:0
-          - verb ready:0 refuse:0 old=wait
-          - verb ready:0 ready:0 old=wait
-          - verb ready:0 refuse:0 first=refuse:0
-          - verb ready:0 refuse:0 first=quiet:60
-          - verb ready:0 none repair=ready:0 repair=refuse:0
-          - verb ready:0 none gone
-          - verb ready:0 none clm
-          - watch ready:0 none gone
-          - watch ready:0 none clm
-          - stem gone
-          - stem clm
-          - stem none
+          - one refuse:0 none
+          - one ready:0 refuse:0
+          - one ready:0 refuse:0 first=refuse:0
+          - one ready:0 refuse:0 first=refuse:0 old=wait
+          - one ready:0 ready:0 old=wait
+          - one slowstop:20 ready:0
+          - one slowstop:20 refuse:0
+          - one ready:0 none repair=refuse:0 repair=ready:0
+          - one ends:1 none
+          - one hangs:0 none
+          - one silent:0 none
+          - one beats:400 none
+          - one quiet:60 none
+          - one refuse:0 none window
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

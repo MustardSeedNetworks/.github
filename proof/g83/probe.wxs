@@ -26,7 +26,7 @@
           <ServiceConfig DelayedAutoStart="yes" FailureActionsWhen="failedToStopOrReturnedError"
                          OnInstall="yes" OnReinstall="yes" />
         </ServiceInstall>
-<?if $(var.Way) = "watch" ?>
+<?if $(var.Way) = "watch" or $(var.Way) = "one" ?>
         <ServiceControl Id="ServiceControl" Name="StartProbe" Start="install" Stop="both" Remove="uninstall" Wait="no" />
 <?elseif $(var.Way) = "verb" ?>
         <!-- Two rows: the stop is waited for as before, the start is only begun. -->
@@ -48,25 +48,35 @@
     <CustomAction Id="WatchStart" Directory="System64Folder" Execute="deferred" Impersonate="no" Return="check"
                   ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;while ($true) { switch ((Get-Service StartProbe).Status) { 'Running' { exit 0 } 'StartPending' { } default { exit 1 } }; Start-Sleep -Milliseconds 200 }&quot;" />
 <?endif?>
-<?if $(var.Way) = "verb" ?>
+<?if $(var.Way) = "verb" or $(var.Way) = "one" ?>
     <!-- The first writes what the program says to the installer's log and never fails;
          the second asks again, which is answered at once, and shows our text. -->
     <SetProperty Id="LogStart" Sequence="execute" Before="LogStart" Value="&quot;[#ProductExe]&quot; wait" />
     <CustomAction Id="LogStart" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
-    <CustomAction Id="FollowStart" FileRef="ProductExe" ExeCommand="wait" Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="FollowStart" FileRef="ProductExe" ExeCommand="wait now" Execute="deferred" Impersonate="no" Return="check" />
 <?endif?>
 <?if $(var.Way) = "check" ?>
     <!-- Only the one answer that means "I would refuse" ends the install. -->
     <CustomAction Id="AskProduct" Directory="System64Folder" Execute="deferred" Impersonate="no" Return="check"
                   ExeCommand="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$p = Start-Process (@'&#10;[#ProductExe]&#10;'@) check -NoNewWindow -PassThru; $null = $p.Handle; if ($p.WaitForExit(20000) -and $p.ExitCode -eq 3) { exit 1 }; exit 0&quot;" />
 <?endif?>
+<?if $(var.Way) = "one" ?>
+    <SetProperty Id="LetStop" Sequence="execute" Before="LetStop" Value="&quot;[#ProductExe]&quot; stopped" />
+    <CustomAction Id="LetStop" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
+                  Impersonate="no" Return="ignore" />
+<?endif?>
     <InstallExecuteSequence>
+<?if $(var.Way) = "one" ?>
+      <Custom Action="LetStop" After="StopServices" Condition="Installed" />
+      <Custom Action="WaitForFiles" After="LetStop" />
+<?else?>
       <Custom Action="WaitForFiles" After="StopServices" />
+<?endif?>
 <?if $(var.Way) = "watch" ?>
       <Custom Action="WatchStart" After="StartServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
 <?endif?>
-<?if $(var.Way) = "verb" ?>
+<?if $(var.Way) = "verb" or $(var.Way) = "one" ?>
       <Custom Action="LogStart" After="StartServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="FollowStart" After="LogStart" Condition="NOT REMOVE~=&quot;ALL&quot;" />
 <?endif?>

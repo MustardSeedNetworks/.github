@@ -25,7 +25,7 @@ if ($Extra -contains 'gone' -or $Extra -contains 'clm') {
   try { "WINDOWS POWERSHELL: $(& powershell.exe -NoProfile -Command '$ExecutionContext.SessionState.LanguageMode' 2>&1)" } catch { "WINDOWS POWERSHELL: $_" }
 }
 function Show-Log([string]$log) {
-  Select-String -LiteralPath $log -Pattern 'could not start|Action=1,Wait|CustomActionSchedule\(Action=(WatchStart|AskProduct|LogStart|FollowStart)|Quiet|THE REASON|it serves|cannot tell|Error 17|returned actual error' |
+  Select-String -LiteralPath $log -Pattern 'could not start|Action=1,Wait|CustomActionSchedule\(Action=(WatchStart|AskProduct|LogStart|FollowStart)|WixQuietExec:|cannot tell|Error 17|returned actual error' |
     ForEach-Object { '  ' + $_.Line.Substring(0, [Math]::Min(170, $_.Line.Length)) }
 }
 function Install([string]$what, [string[]]$arguments) {
