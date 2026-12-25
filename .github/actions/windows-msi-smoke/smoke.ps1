@@ -27,6 +27,7 @@ function Get-HostState {
         root     = @(Get-ChildItem Cert:\LocalMachine\Root | ForEach-Object Thumbprint | Sort-Object)
         firewall = @(Get-NetFirewallRule | ForEach-Object { "$($_.DisplayName)|$($_.Profile)|$($_.Direction)" } | Sort-Object)
         services = @(Get-Service | ForEach-Object Name | Sort-Object)
+        sources  = @(Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application | ForEach-Object PSChildName | Sort-Object)
         tasks    = @(Get-ScheduledTask | ForEach-Object { "$($_.TaskPath)$($_.TaskName)" } | Sort-Object)
         path     = [Environment]::GetEnvironmentVariable('Path', 'Machine')
         runkey   = @((Get-Item -LiteralPath $runKey).GetValueNames() | Sort-Object)
@@ -44,7 +45,7 @@ function Compare-HostState($before, $after, [string]$when) {
         }
     }
     if ($failed) { throw "$when the host is not as it was before the install" }
-    Write-Host "$when, trust store, firewall, services, tasks, PATH and Run values match the pre-install state."
+    Write-Host "$when, trust store, firewall, services, event sources, tasks, PATH and Run values match the pre-install state."
 }
 
 function Assert-Removed([string]$when) {
@@ -349,22 +350,44 @@ function Get-PendingRenames {
     $names | Where-Object { $_ -and ($_.Contains($installDir) -or $_.Contains($dataDir) -or $_ -match '\\Config\.Msi\\') -and $pendingBefore -notcontains $_ }
 }
 
-function Assert-NoRestart {
+function Get-MsiValue([string]$query) {
     # Windows Installer's objects carry no type information, so PowerShell can
     # only reach their members by name.
     $call = { param($on, $member, $kind, $with) $on.GetType().InvokeMember($member, $kind, $null, $on, $with) }
     $installer = New-Object -ComObject WindowsInstaller.Installer
     $database = & $call $installer 'OpenDatabase' 'InvokeMethod' @($msi, 0)
-    $view = & $call $database 'OpenView' 'InvokeMethod' @("SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'REBOOT'")
+    $view = & $call $database 'OpenView' 'InvokeMethod' @($query)
     & $call $view 'Execute' 'InvokeMethod' $null | Out-Null
     $row = & $call $view 'Fetch' 'InvokeMethod' $null
-    $value = if ($row) { & $call $row 'StringData' 'GetProperty' @(1) }
+    if ($row) { & $call $row 'StringData' 'GetProperty' @(1) }
     & $call $view 'Close' 'InvokeMethod' $null | Out-Null
     # An open database would lock the MSI against the install that follows.
     foreach ($object in $row, $view, $database, $installer) {
         if ($object) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
     }
+}
+
+function Assert-NoRestart {
+    $value = Get-MsiValue "SELECT ``Value`` FROM ``Property`` WHERE ``Property`` = 'REBOOT'"
     if ($value -ne 'ReallySuppress') { throw "the MSI's REBOOT property is '$value'; want ReallySuppress, or a silent run can restart the machine" }
+}
+
+# When the service does not start, the installer's window gives a command that
+# shows the service's last entry in the event log, and names the log's folder.
+function Assert-ReasonIsShown {
+    $text = Get-MsiValue "SELECT ``Message`` FROM ``Error`` WHERE ``Error`` = 1920"
+    $command = @($text -split "`r?`n" | Where-Object { $_ -match 'Get-WinEvent' })
+    if ($command.Count -ne 1) { throw "the MSI's text for a service that does not start has no command: '$text'" }
+    if ($text -notmatch '%ProgramData%\\\S+\\logs' -or
+        -not (Test-Path -LiteralPath ([Environment]::ExpandEnvironmentVariables($Matches[0])) -PathType Container)) {
+        throw "the MSI's text for a service that does not start names no log folder that exists: '$text'"
+    }
+    $reason = "smoke $(New-Guid)"
+    [Diagnostics.EventLog]::WriteEntry($env:SERVICE, $reason, 'Error', 1)
+    foreach ($shell in 'powershell.exe', 'pwsh.exe') {
+        $said = (& $shell -NoProfile -NonInteractive -Command $command[0] | Out-String).Trim()
+        if ($said -ne $reason) { throw "$shell -Command '$($command[0])' says '$said'; want the last entry, '$reason'" }
+    }
 }
 
 function Assert-Installed($before) {
@@ -380,6 +403,8 @@ function Assert-Installed($before) {
         Write-Host $recovery
         throw "Windows does not restart service $env:SERVICE when it stops with an error"
     }
+
+    Assert-ReasonIsShown
 
     $rule = @(Get-NetFirewallRule -DisplayName $ruleName)
     if ($rule.Count -ne 1) { throw "expected one firewall rule '$ruleName', found $($rule.Count)" }
