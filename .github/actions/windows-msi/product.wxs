@@ -237,6 +237,15 @@
     <CustomAction Id="UntrustCert" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
+    <!-- Where an unfinished update keeps the service's settings. What is installed
+         next has its own, and would be taken for the service of that update. Not
+         when a version makes way for another: undoing an update does that too. An
+         uninstall that fails puts everything back but this, so it goes last. -->
+    <SetProperty Id="ForgetUpdate" Sequence="execute" Before="ForgetUpdate"
+                 Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKLM\SOFTWARE\MustardSeedNetworks\$(var.ServiceName)&quot; /f" />
+    <CustomAction Id="ForgetUpdate" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="commit"
+                  Impersonate="no" Return="ignore" />
+
     <SetProperty Id="OpenSetup" Value="&quot;[#ProductExe]&quot; setup link --open --wait 60s" Before="OpenSetup" Sequence="execute" />
     <CustomAction Id="OpenSetup" BinaryRef="Wix4UtilCA_X64" DllEntry="WixSilentExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
@@ -307,6 +316,8 @@
       <Custom Action="TrimServiceEnvironment" After="InstallServices"
               Condition="SERVICEENVIRONMENT AND NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="UntrustCert" Before="RemoveFiles"
+              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="ForgetUpdate" Before="RemoveFiles"
               Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE" />
       <Custom Action="TrustCert" After="StartServices"
               Condition="TRUSTCERT = &quot;1&quot; AND NOT REMOVE~=&quot;ALL&quot;" />

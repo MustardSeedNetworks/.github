@@ -62,6 +62,19 @@ function Assert-Removed([string]$when) {
         if (Test-Path -LiteralPath (Join-Path $dataDir $name)) { throw "$when, runtime directory $name is still there" }
     }
     if (Test-Path -LiteralPath $shortcut) { throw "$when, the Start-menu shortcut $shortcut is still there" }
+    if (Test-Path -LiteralPath $updateRecord) { throw "$when, $updateRecord still names the folder of an update" }
+}
+
+# Where an unfinished update keeps the service's settings. Undoing an update
+# replaces the package, and needs it after that.
+$updateRecord = "HKLM:\SOFTWARE\MustardSeedNetworks\$env:SERVICE"
+function Set-UpdateRecord {
+    New-Item -Path $updateRecord -Force | Out-Null
+    Set-ItemProperty -LiteralPath $updateRecord -Name UpdateFolder -Value (Join-Path $programData 'smoke')
+}
+
+function Assert-UpdateRecord([string]$when) {
+    if (-not (Test-Path -LiteralPath $updateRecord)) { throw "$when, $updateRecord is gone" }
 }
 
 # The service's own environment, where an operator's settings for it live. The
@@ -461,6 +474,7 @@ New-ReplacedBinaries
 $updaterCopy = Join-Path $programData ".$updaterName-rollback"
 New-UpdaterFolder $updaterCopy
 New-ProfileDirs
+Set-UpdateRecord
 Invoke-Msi @('/x', "`"$msi`"") (Join-Path $logs 'uninstall.log')
 Compare-HostState $before (Get-HostState) 'After uninstall'
 Assert-Removed 'After uninstall'
@@ -482,11 +496,13 @@ Set-ItemProperty -LiteralPath $serviceKey -Name Environment -Value $operatorEnvi
 if ($env:NEWER_MSI) {
     Start-Copies
     $msi = (Resolve-Path -LiteralPath $env:NEWER_MSI).Path
+    Set-UpdateRecord
     # An upgrade removes the older version too, and must not purge with it.
     Invoke-Msi @('/i', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'upgrade.log')
     Assert-Installed $before
     Assert-ProfileDirs 'an upgrade with PURGE=1'
     Assert-ServiceEnvironment 'After an upgrade'
+    Assert-UpdateRecord 'After an upgrade'
     Write-Host "The upgrade kept the service's environment."
 }
 Start-Copies
@@ -629,6 +645,7 @@ if ($env:NEWER_MSI) {
     Start-Copies
     New-UpdaterFolder $updaterCopy
     New-ProfileDirs
+    Set-UpdateRecord
     $was = Get-HostState
     $ran = Get-Running
     Invoke-Msi @('/x', "`"$firstMsi`"", 'PURGE=1') (Join-Path $logs 'older-entry.log')
@@ -638,6 +655,7 @@ if ($env:NEWER_MSI) {
     Compare-HostState $was (Get-HostState) 'After removing the older entry'
     if (-not (Test-Path -LiteralPath $updaterCopy)) { throw "removing the older entry took the updater's copies" }
     Assert-ProfileDirs 'removing the older entry'
+    Assert-UpdateRecord 'After removing the older entry'
     Assert-Installed $before
     Write-Host "Removing the older entry left $($runs -join ', ') running."
 
