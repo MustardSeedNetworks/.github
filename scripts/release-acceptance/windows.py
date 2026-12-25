@@ -46,6 +46,7 @@ from common import (
     last_releases,
     packages_under_test,
     pairs,
+    plain,
     prepare_browser,
     turned_down,
     version_in,
@@ -361,6 +362,11 @@ Restart-Service {product.service}""")
             self.check(updated, f"{product.name}: {was} updates itself to {wanted} from {shell}",
                        "" if updated else f"{now or 'nothing'} runs\n{(run.stdout + run.stderr)[-1500:]}{self.service_errors(product)}")
         self.sign_in(product, "after a refused update" if manual else "after it updated itself")
+        if not manual:
+            # Files that only the account which updated can use show when the service opens them again.
+            self.restart(product)
+            if shell == "PowerShell":
+                self.roll_back(product)
         # An updater that replaces the files alone leaves the previous .msi registered.
         code = self.ps(r"Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | "
                                    f"Where-Object DisplayName -EQ '{product.title}' | ForEach-Object PSChildName").stdout.strip()
@@ -368,6 +374,27 @@ Restart-Service {product.service}""")
         self.compare(before, self.snapshot(), f"{product.name}: after an update from {shell} and a purge")
         # The next install starts on a clean system again.
         shutil.rmtree((PROGRAMS / product.binary).parent, ignore_errors=True)
+
+    def roll_back(self, product: Product) -> None:
+        """The new release goes back by hand. No signed release is newer, so only here does its own updater replace anything."""
+        was = self.versions[product.name][0]
+        request = {"action": "rollback", "trigger": "request", "by": "admin", "version": plain(was)}
+        # The updater looks for the request beside its status.
+        status = next((DATA / product.data).rglob("update-status.json"), None)
+        code, output = 1, "there is no update status"
+        if status:
+            request["requestedAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            status.with_name("update-request.json").write_text(json.dumps(request), encoding="utf-8")
+            run = subprocess.run([str(PROGRAMS / product.binary), "update", "--scheduled"], capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", timeout=1200, check=False)
+            code, output = run.returncode, run.stdout + run.stderr
+        self.wait_up(product)
+        now = self.version(product)
+        back = code == 0 and is_version(now, was)
+        self.check(back, f"{product.name}: an update is rolled back to {was}",
+                   "" if back else f"the rollback exited {code}, {now or 'nothing'} runs\n{output[-1500:]}{self.service_errors(product)}")
+        self.sign_in(product, "after an update was rolled back")
+        self.restart(product)
 
     @contextlib.contextmanager
     def blocked(self, program: Path) -> Iterator[None]:
@@ -454,6 +481,7 @@ $id""")
 def required(products: list[Product], versions: dict[str, tuple[str, str]], built: set[str], gate: bool, manual: bool = False) -> list[str]:
     """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
     names = ["After removing everything, the system is as it was before the install"]
+    restarted = ["the service stops", "it stops cleanly", "it is back after a restart", "sign-in works after a restart"]
     for product in products:
         old, new = versions[product.name]
         set_up = ["a default install offers one first-run link", "setup finishes with no certificate warning"]
@@ -461,7 +489,7 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], buil
         purge = ["uninstall and delete the data", "a purge removes its data"]
         checks = ["install the new release", "the new release answers", *set_up, "the Start-menu shortcut opens its page",
                   "opening it again reuses the running service", "the service starts with Windows", "Windows restarts it after it stops with an error",
-                  "the service stops", "it stops cleanly", "it is back after a restart", "sign-in works after a restart",
+                  *restarted,
                   "Windows restarts it after a crash", "uninstall", "an uninstall keeps its data"]
         if len(products) > 1:
             checks.append("the app switcher opens")
@@ -474,9 +502,10 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], buil
                        "after an update from PowerShell and a purge, the system is as it was before the install"]
         elif gate:
             for shell in ("PowerShell", "Git Bash", "Settings"):
-                checks += [*previous, f"{old} updates itself to {new} from {shell}", "sign-in works after it updated itself", *purge,
+                checks += [*previous, f"{old} updates itself to {new} from {shell}", "sign-in works after it updated itself", *restarted, *purge,
                            f"after an update from {shell} and a purge, the system is as it was before the install"]
-            checks += ["Install can be pressed in Settings", *previous, f"the update gets as far as starting {new}",
+            checks += [f"an update is rolled back to {old}", "sign-in works after an update was rolled back", *restarted,
+                       "Install can be pressed in Settings", *previous, f"the update gets as far as starting {new}",
                        f"an update that does not start is undone, and {old} runs again", "sign-in works after an update that was undone"]
         names += [f"{product.name}: {check}" for check in checks]
     return names

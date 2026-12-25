@@ -8,6 +8,14 @@ set -u
 NAME=$1 TO=0.99.0
 HERE=${BASH_SOURCE%/*}
 
+# macOS asks for a password when the last trusted certificate goes, and nobody can
+# answer here. With another one there, a removal goes through as it does once
+# somebody has given the password; certificate.sh has the case without an answer.
+{ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout /dev/null -out /tmp/another.pem -subj "/CN=another" 2>/dev/null &&
+  perl -e 'alarm shift; exec @ARGV or exit 127' 120 security add-trusted-cert -d -r trustRoot \
+    -k /Library/Keychains/System.keychain /tmp/another.pem; } ||
+  { echo "::error::cannot trust another certificate"; exit 1; }
+
 runs() { launchctl print "system/com.$NAME" | awk '$1 == "runs" { print $3 }'; }
 # uninstall <wanted status>: 0 for removed, 1 for refused.
 uninstall() {
@@ -60,8 +68,15 @@ uninstall 1
 
 echo "== the release is there: the update is undone, then everything goes"
 # The refused uninstall loaded the job that finishes an update at boot, which
-# tries once right away.
-for _ in $(seq 120); do pgrep -f "(^|/)$NAME update( |$)" >/dev/null || break; sleep 1; done
+# tries once: right away, or up to 10 seconds later if it ran just before, because
+# launchd spaces the starts of a job. So it is over once none has run for 15 seconds.
+calm=0
+for _ in $(seq 180); do
+  if pgrep -f "(^|/)$NAME update( |$)" >/dev/null; then calm=0; else calm=$((calm + 1)); fi
+  [ "$calm" -lt 15 ] || break
+  sleep 1
+done
+[ "$calm" -ge 15 ] || fail "an update still runs after the refusal"
 mv /tmp/kept "$WORK/$FROM"
 uninstall 0
 [ ! -e "$DATA/update-mixed.json" ] && [ -z "$(attempt)" ] || fail "the update was not finished"
