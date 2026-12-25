@@ -9,6 +9,7 @@ headers advertise are the ones the files declare.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -655,6 +656,32 @@ class CompositeActionPaths(unittest.TestCase):
             with self.subTest(action=action.parent.name):
                 self.assertNotRegex(action.read_text(encoding="utf-8"),
                                     r"\$\{\{\s*github\.action_path\s*\}\}")
+
+
+class WindowsMsiParts(unittest.TestCase):
+    """The installer check's parts have to add up to the whole check."""
+
+    def test_the_parts_cover_every_scenario(self) -> None:
+        script = (ROOT / ".github/actions/windows-msi-smoke/smoke.ps1").read_text(encoding="utf-8")
+        known = re.search(r"PART -notin 'all', (.*)\) \{ throw", script)
+        assert known
+        parts = re.findall(r"'(\w+)'", known.group(1))
+        # What runs lies in the blocks; between them only $msi is set.
+        body = script.partition("$before = Get-HostState\n")[2]
+        block = re.compile(r"^if \(\$env:PART -in 'all', '(\w+)'\) \{\n.*?^\}\n", re.M | re.S)
+        self.assertEqual(sorted(block.findall(body)), sorted(parts))
+        rest = [line for line in block.sub("", body).splitlines() if line and not line.startswith("#")]
+        self.assertEqual(rest, ["$msi = $lastMsi"])
+
+        spec = importlib.util.spec_from_file_location("conformance", ROOT / "scripts/check-ci-conformance.py")
+        assert spec and spec.loader
+        conformance = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(conformance)
+        self.assertEqual(sorted(conformance.MSI_PARTS), sorted(parts))
+
+        matrix = re.search(r"^        part: \[(.*)\]$", (WORKFLOWS / "ci.yml").read_text(encoding="utf-8"), re.M)
+        assert matrix
+        self.assertLessEqual(set(parts), set(matrix.group(1).split(", ")))
 
 
 if __name__ == "__main__":
