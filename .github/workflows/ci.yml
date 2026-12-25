@@ -787,8 +787,9 @@ jobs:
           if ((Install '/i' 'dist\trellis-selftest-newer.msi') -ne 0) { throw 'the upgrade does not install once the folder is right' }
           if ((Get-Service Trellis).Status -ne 'Running') { throw 'the new version does not run' }
 
+      # Also of a good run: only the log tells what a slow install waited for.
       - name: Upload the MSI logs
-        if: failure()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-msi-self-test-logs-${{ matrix.part }}
