@@ -1,11 +1,14 @@
-# Build the fleet CI image (tools/ci-linux) that ci-backend and ci-race run
-# their Linux Go jobs in (support plan G-30).
+# Build the images CI pulls instead of installing or downloading on every run:
+# the fleet CI image (tools/ci-linux) that ci-backend and ci-race run their
+# Linux Go jobs in (support plan G-30), and the hosts of roots' update test
+# (tools/update-hosts).
 #
-# A pull request builds it and runs the smoke test; nothing is pushed. A push
-# to main pushes ghcr.io/mustardseednetworks/ci-linux:<commit> and writes its
-# digest to the run summary. Callers never read the tag: ci-backend.yml and
-# ci-race.yml pin that digest as their `container` default, moved by a PR
-# after this one lands, so a release of this repository names one image.
+# A pull request builds them and runs ci-linux's smoke test; nothing is pushed.
+# A push to main pushes ghcr.io/mustardseednetworks/ci-linux:<commit>, the
+# hosts under a tag of their own in the same package, and writes each digest to
+# the run summary. Callers never read the tag: ci-backend.yml, ci-race.yml and
+# roots' scripts/test-update-kill.sh pin the digest, moved by a PR after this
+# one lands, so a release of this repository names one image.
 #
 # The package must be PUBLIC so product jobs pull it without credentials; the
 # last step checks that with an anonymous read.
@@ -16,12 +19,14 @@ on:
   pull_request:
     paths:
       - tools/ci-linux/**
+      - tools/update-hosts/**
       - test/fixtures/ci-linux/**
       - .github/workflows/ci-image.yml
   push:
     branches: [main]
     paths:
       - tools/ci-linux/**
+      - tools/update-hosts/**
       - test/fixtures/ci-linux/**
       - .github/workflows/ci-image.yml
   workflow_dispatch:
@@ -34,27 +39,42 @@ concurrency:
 
 jobs:
   image:
-    name: Build ci-linux
+    name: Build ${{ matrix.image }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include:
+          - { image: ci-linux, dir: ci-linux }
+          - { image: update-host-ubuntu, dir: update-hosts, target: ubuntu }
+          - { image: update-host-fedora, dir: update-hosts, target: fedora }
+          - { image: update-host-ubuntu-disk, dir: update-hosts, target: ubuntu-disk }
+          - { image: update-host-fedora-disk, dir: update-hosts, target: fedora-disk }
     env:
-      IMAGE: ghcr.io/mustardseednetworks/ci-linux
+      LOCAL: ${{ matrix.image }}:${{ github.sha }}
+      IMAGE: ghcr.io/mustardseednetworks/ci-linux:${{ matrix.target && format('{0}-', matrix.image) || '' }}${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Build
-        run: docker build --pull -t "ci-linux:${GITHUB_SHA}" tools/ci-linux
+        env:
+          DIR: tools/${{ matrix.dir }}
+          TARGET: ${{ matrix.target }}
+        run: docker build --pull --target "$TARGET" -t "$LOCAL" "$DIR"
 
       - name: Smoke test
+        if: ${{ matrix.image == 'ci-linux' }}
         run: >-
           docker run --rm
           -v "$PWD/test/fixtures/ci-linux:/smoke:ro"
-          "ci-linux:${GITHUB_SHA}" /smoke/smoke.sh
+          "$LOCAL" /smoke/smoke.sh
 
       - name: Push
         if: ${{ github.event_name != 'pull_request' }}
@@ -64,9 +84,9 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-          docker tag "ci-linux:${GITHUB_SHA}" "${IMAGE}:${GITHUB_SHA}"
-          docker push "${IMAGE}:${GITHUB_SHA}"
-          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}:${GITHUB_SHA}")
+          docker tag "$LOCAL" "$IMAGE"
+          docker push "$IMAGE"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
           digest=${digest#*@}
           echo "DIGEST=$digest" >>"$GITHUB_ENV"
           docker logout ghcr.io
@@ -75,12 +95,12 @@ jobs:
         if: ${{ github.event_name != 'pull_request' }}
         run: |
           set -euo pipefail
-          got="sha256:$(skopeo inspect --raw --no-creds "docker://${IMAGE}:${GITHUB_SHA}" | sha256sum | cut -d' ' -f1)" || {
-            echo "::error::${IMAGE} is not anonymously readable. Set the package's visibility to Public: https://github.com/orgs/MustardSeedNetworks/packages/container/package/ci-linux -> Package settings."
+          got="sha256:$(skopeo inspect --raw --no-creds "docker://${IMAGE}" | sha256sum | cut -d' ' -f1)" || {
+            echo "::error::${IMAGE%%:*} is not anonymously readable. Set the package's visibility to Public: https://github.com/orgs/MustardSeedNetworks/packages/container/package/ci-linux -> Package settings."
             exit 1
           }
           if [ "$got" != "$DIGEST" ]; then
-            echo "::error::${IMAGE}:${GITHUB_SHA} serves ${got}, expected ${DIGEST}"
+            echo "::error::${IMAGE} serves ${got}, expected ${DIGEST}"
             exit 1
           fi
-          echo "container default for ci-backend/ci-race: \`${IMAGE}:${GITHUB_SHA}@${DIGEST}\`" >>"$GITHUB_STEP_SUMMARY"
+          echo "\`${IMAGE}@${DIGEST}\`" >>"$GITHUB_STEP_SUMMARY"

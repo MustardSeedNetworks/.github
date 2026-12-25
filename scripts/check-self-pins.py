@@ -89,7 +89,10 @@ def check_dockerfile(path: Path, findings: list[str]) -> None:
         if m:
             image = m.group("image")
             _, _, tag = image.rpartition(":")
-            if ":" not in image or tag in FLOATING:
+            # `scratch` is Docker's word for no base at all; it has no versions.
+            if image.startswith("scratch:"):
+                findings.append(f"{path}:{n}: `FROM {image}` — `scratch` takes no tag")
+            elif image != "scratch" and (":" not in image or tag in FLOATING):
                 findings.append(f"{path}:{n}: `FROM {image}` — pin a concrete tag")
 
         m = ARG_VERSION.match(line)
