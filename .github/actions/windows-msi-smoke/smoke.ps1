@@ -27,7 +27,9 @@ foreach ($line in Get-Lines $env:EXTRA_DIRS) {
 function Get-HostState {
     [ordered]@{
         root     = @(Get-ChildItem Cert:\LocalMachine\Root | ForEach-Object Thumbprint | Sort-Object)
-        firewall = @(Get-NetFirewallRule | ForEach-Object { "$($_.DisplayName)|$($_.Profile)|$($_.Direction)" } | Sort-Object)
+        # Not by DisplayName: Windows looks up those of its own apps, and has
+        # not found them all yet on a machine that has just started.
+        firewall = @(Get-NetFirewallRule | ForEach-Object { "$($_.Name)|$($_.Profile)|$($_.Direction)" } | Sort-Object)
         services = @(Get-Service | ForEach-Object Name | Sort-Object)
         sources  = @(Get-ChildItem HKLM:\SYSTEM\CurrentControlSet\Services\EventLog\Application | ForEach-Object PSChildName | Sort-Object)
         tasks    = @(Get-ScheduledTask | ForEach-Object { "$($_.TaskPath)$($_.TaskName)" } | Sort-Object)
@@ -44,6 +46,10 @@ function Compare-HostState($before, $after, [string]$when) {
             $failed = $true
             Write-Host "::error::$when, $key differs from before the install:"
             $diff | Format-Table -AutoSize | Out-String | Write-Host
+            if ($key -eq 'firewall') {
+                $names = $diff.InputObject | ForEach-Object { $_.Split('|')[0] }
+                Get-NetFirewallRule | Where-Object Name -In $names | Format-List Name, DisplayName | Out-String | Write-Host
+            }
         }
     }
     if ($failed) { throw "$when the host is not as it was before the install" }
