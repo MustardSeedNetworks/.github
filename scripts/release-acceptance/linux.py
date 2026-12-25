@@ -515,7 +515,7 @@ exit 1""")
         run = self.sh(f"""f=$(sed -n 's/^PathChanged=//p' /usr/lib/systemd/system/{product.service}-update.path | while read -r f; do
   [ -d "$(dirname "$f")" ] && echo "$f"; done | tail -1)
 systemctl stop {product.service}-update.path
-printf '{{"action":"rollback","trigger":"request","requestedAt":"%s","by":"admin"}}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$f"
+printf '{{"action":"rollback","trigger":"request","requestedAt":"%s","by":"admin","version":"{old}"}}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$f"
 chown --reference="$(dirname "$f")" "$f"; chmod 600 "$f"
 {product.binary} update --scheduled 2>&1; code=$?
 systemctl start {product.service}-update.path; exit $code""", timeout=1200)
