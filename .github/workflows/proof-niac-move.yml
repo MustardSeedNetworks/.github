@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [finish_cut]
+        part: [stays, stays_system]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/niac-go
-          ref: 99e8f931c5d6d99270d12bbc2ddf82a28571ad2b
+          ref: 01c5ca9f4859fa726f15e06f62ed4d88e41bc2b9
           path: new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: 9320fca2bcb33172df7d0a560b58aa1b9affb444 # the installer that removes the older version first
+          ref: c9e753a35c3b23facbd437c4254d2376d61ab961 # v1.40.0
           path: fixed
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -194,7 +194,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/niac-go
-          ref: 99e8f931c5d6d99270d12bbc2ddf82a28571ad2b
+          ref: 01c5ca9f4859fa726f15e06f62ed4d88e41bc2b9
           path: new
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
