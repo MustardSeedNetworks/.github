@@ -12,6 +12,9 @@ $logs = Join-Path $env:RUNNER_TEMP 'msi-logs'
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
 $runKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run'
 $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) "$env:PRODUCT.lnk"
+# What an uninstall that could not remove everything writes, and the next one that
+# can takes away.
+$leftFile = Join-Path $env:ProgramFiles "$env:PRODUCT - left after removal.txt"
 
 function Get-Lines([string]$value) {
     @($value -split "`r?`n" | ForEach-Object Trim | Where-Object { $_ })
@@ -71,6 +74,7 @@ function Assert-Removed([string]$when) {
         if (Test-Path -LiteralPath (Join-Path $dataDir $name)) { throw "$when, runtime directory $name is still there" }
     }
     if (Test-Path -LiteralPath $shortcut) { throw "$when, the Start-menu shortcut $shortcut is still there" }
+    if (Get-ChildItem $env:ProgramFiles -Force -Filter "$env:PRODUCT-setup-*") { throw "$when, the installer left its own folder" }
     if (Test-Path -LiteralPath $updateRecord) { throw "$when, $updateRecord still names the folder of an update" }
 }
 
@@ -338,7 +342,9 @@ function Assert-RuntimeDirs {
 # 3010 means a file in use waits for a restart: the MSI must stop what holds it
 # instead, so only 0 passes. No /norestart here: the MSI itself must never
 # restart the machine, and Assert-NoRestart checks that it says so.
-function Invoke-Msi([string[]]$arguments, [string]$log) {
+# $left is what an uninstall has to leave: it ends with 1603 then, and its message
+# names the file that says what that is.
+function Invoke-Msi([string[]]$arguments, [string]$log, [string[]]$left = @()) {
     $all = $arguments + @('/qn', '/l*v', "`"$log`"")
     $p = Start-Process -FilePath msiexec.exe -ArgumentList $all -Wait -PassThru
     # 1601: Windows Installer's service could not be reached, so nothing of the package has run.
@@ -347,7 +353,20 @@ function Invoke-Msi([string[]]$arguments, [string]$log) {
         $p = Start-Process -FilePath msiexec.exe -ArgumentList $all -Wait -PassThru
     }
     $pending = @(Get-PendingRenames)
-    if ($p.ExitCode -eq 0 -and -not $pending) { return }
+    $want = if ($left) { 1603 } else { 0 }
+    if ($p.ExitCode -eq $want -and -not $pending) {
+        if (-not $left) {
+            if (Test-Path -LiteralPath $leftFile) { throw "$leftFile is there after ${log}: $(Get-Content -Raw -LiteralPath $leftFile)" }
+            return
+        }
+        $said = Get-Content -Raw -LiteralPath $leftFile
+        if ($said -notmatch "^$([regex]::Escape($env:PRODUCT)) \d+\.\d+\.\d+ was removed on \d{4}-") { throw "$leftFile does not say first that the product is removed: $said" }
+        foreach ($text in $left) { if (-not $said.Contains($text)) { throw "$leftFile does not say '$text': $said" } }
+        foreach ($text in "$env:PRODUCT is removed, but something of it stayed", $leftFile) {
+            if (-not (Select-String -LiteralPath $log -SimpleMatch $text -Quiet)) { throw "the installer's message does not say '$text'" }
+        }
+        return
+    }
     Get-Content -LiteralPath $log -Tail 80 | Write-Host
     # 1903 and 1904 name what waits for the restart, 1603 what held it.
     $held = @(Select-String -LiteralPath $log -Pattern 'Info 190[34]\.', 'Info 1603\.', 'other copies of', 'Stopping ', 'RESTART MANAGER: ' |
@@ -556,7 +575,7 @@ function Test-Purge {
 
     # Nobody can move the data directory. An install that names another folder goes
     # as always, and nothing happens to that folder, not even in a purge. A file
-    # that another program holds does not fail the uninstall, which says what it left.
+    # that another program holds stays, and the uninstall says so.
     $elsewhere = Join-Path $env:RUNNER_TEMP 'not-the-products'
     New-Item -ItemType File -Path (Join-Path $elsewhere 'keep.txt') -Force | Out-Null
     $access = (Get-Acl -LiteralPath $elsewhere).Sddl
@@ -564,7 +583,7 @@ function Test-Purge {
     Assert-Installed $before
     $heldFile = Join-Path $dataDir 'held.txt'
     $held = [IO.File]::Open($heldFile, 'Create', 'ReadWrite', 'None')
-    try { Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'held.log') } finally { $held.Dispose() }
+    try { Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'held.log') "$dataDir could not be removed" } finally { $held.Dispose() }
     $names = @(Get-ChildItem -LiteralPath $elsewhere -Recurse -Force | ForEach-Object Name)
     if (($names -join ' ') -ne 'keep.txt' -or (Get-Acl -LiteralPath $elsewhere).Sddl -ne $access) { throw "the installer used $elsewhere, which DATADIR named: $($names -join ', ')" }
     # With the start of the line, since the log holds the text of the command too.
@@ -573,15 +592,16 @@ function Test-Purge {
     if (($left -join ' ') -ne $heldFile) { throw "PURGE=1 left more than the file in use: $($left -join ', ')" }
     Remove-Item -LiteralPath $dataDir, $elsewhere -Recurse -Force
 
-    # A link in the place of the data directory leads to what is not the product's.
-    # Windows Installer may remove the link itself.
+    # A link in the place of the data directory leads to what may not be the product's.
     Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'linked-install.log')
     Stop-Service $env:SERVICE
     $moved = "$dataDir-moved"
     Move-Item -LiteralPath $dataDir -Destination $moved
     New-Item -ItemType File -Path (Join-Path $moved 'keep.txt') | Out-Null
     New-Item -ItemType Junction -Path $dataDir -Target $moved | Out-Null
-    Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'linked.log')
+    icacls.exe $dataDir /setowner '*S-1-5-32-544' /L | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "icacls could not change the owner of the link at $dataDir" }
+    Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'linked.log') "$dataDir was not removed, because it leads to $moved"
     if (-not (Test-Path -LiteralPath (Join-Path $moved 'keep.txt'))) { throw "PURGE=1 deleted through a link in the place of $dataDir" }
     if (Test-Path -LiteralPath $dataDir) { (Get-Item -LiteralPath $dataDir -Force).Delete() }
     Remove-Data $moved
@@ -593,7 +613,7 @@ function Test-Purge {
     if ($LASTEXITCODE -ne 0) { throw "icacls could not change the owner of $dataDir" }
     Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'owned.log')
     if (-not (Test-Path -LiteralPath $dataDir)) { throw "PURGE=1 deleted $dataDir, which somebody else owned" }
-    if (-not (Select-String -LiteralPath (Join-Path $logs 'owned.log') -SimpleMatch "QuietExec:  Not removed, it is a link or not the installer's: $dataDir" -Quiet)) { throw "owned.log does not say that $dataDir stayed" }
+    if (-not (Select-String -LiteralPath (Join-Path $logs 'owned.log') -SimpleMatch "QuietExec:  Left alone, not the product's: $dataDir" -Quiet)) { throw "owned.log does not say that $dataDir stayed" }
     Remove-Data $dataDir
     Write-Host "PURGE=1 removes what was written until the service stopped, names a file in use, and leaves other folders alone."
 }
@@ -675,8 +695,8 @@ if ($env:PART -in 'all', 'install') {
     # replaces its own, so the test takes back what it planted.
     foreach ($name in $runtimeDirs.Keys) { Remove-Item -LiteralPath (Join-Path $dataDir $name 'stale.sock') -Force }
     Start-Copies
-    # One of a similar name is not the updater's, and neither is a link: anyone may
-    # make one here, to a folder that is not theirs.
+    # One of a similar name is not the updater's. Anyone may make a link here, to a
+    # folder that is not theirs, so only the link goes.
     $notOurs = Join-Path $programData ".$updaterName-notes"
     New-UpdaterFolder $notOurs
     New-UpdaterFolder (Join-Path $programData ".$updaterName-update-smoke")
@@ -689,7 +709,7 @@ if ($env:PART -in 'all', 'install') {
     Set-Acl -LiteralPath $halfMark -AclObject $acl
     $linked = Join-Path $programData ".$updaterName-update-link"
     New-Item -ItemType Junction -Path $linked -Target $notOurs | Out-Null
-    # Nor is one that others may write to, though administrators own it.
+    # One that others may write to stays, though administrators own it.
     $shared = Join-Path $programData ".$updaterName-update-shared"
     New-UpdaterFolder $shared
     $acl = Get-Acl -LiteralPath $shared
@@ -703,7 +723,7 @@ if ($env:PART -in 'all', 'install') {
     }
     # And one in the data itself.
     New-Item -ItemType Junction -Path (Join-Path $dataDir 'link') -Target $notOurs | Out-Null
-    Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log')
+    Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log') "$shared was not removed"
     Assert-Purged 'After a purge' (Join-Path $logs 'purge.log')
     Compare-HostState $before (Get-HostState) 'After a purge'
     Assert-Removed 'After a purge'
@@ -720,10 +740,9 @@ if ($env:PART -in 'all', 'install') {
     }
     if (Test-Path -LiteralPath $serviceKey) { throw "the uninstall left $serviceKey behind" }
     $left = @(Get-ChildItem -LiteralPath $programData -Force -Filter ".$updaterName-*" | ForEach-Object Name)
-    if (($left -join ' ') -ne ".$updaterName-notes .$updaterName-update-link .$updaterName-update-shared") { throw "PURGE=1 left the updater's copies of the data, or took too much: '$($left -join ' ')'" }
+    if (($left -join ' ') -ne ".$updaterName-notes .$updaterName-update-shared") { throw "PURGE=1 left the updater's copies of the data, or took too much: '$($left -join ' ')'" }
     if (Test-Path -LiteralPath $halfMark) { throw "PURGE=1 left $halfMark behind" }
     if (-not (Test-Path -LiteralPath (Join-Path $notOurs 'copy.db'))) { throw "PURGE=1 deleted through a link" }
-    (Get-Item -LiteralPath $linked -Force).Delete()
     Remove-Item -LiteralPath $shared -Recurse -Force
     Remove-Item -LiteralPath $notOurs -Recurse -Force
     Write-Host "PURGE=1 removed $dataDir and the updater's copies of it."
@@ -734,16 +753,17 @@ if ($env:PART -in 'all', 'install') {
 $msi = $lastMsi
 if ($env:PART -in 'all', 'never') {
     # A program that never answers must not hold an uninstall for good.
-    # Its certificate is not trusted here, because it could not take that back.
+    # Its certificate is not trusted here, because it could not take that back. Only
+    # the product knows that, so the uninstall says where to look.
     Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'never-install.log')
     Set-Unfinished 'never'
     $log = Join-Path $logs 'never.log'
     $took = [Diagnostics.Stopwatch]::StartNew()
-    Invoke-Msi @('/x', "`"$msi`"") $log
+    Invoke-Msi @('/x', "`"$msi`"") $log 'certlm.msc'
     Compare-HostState $before (Get-HostState) 'After a program that never answers'
     Assert-Removed 'After a program that never answers'
-    foreach ($line in 'did not say within two minutes', 'did not remove its certificate within two minutes') {
-        if (-not (Select-String -LiteralPath $log -SimpleMatch $line -Quiet)) { throw "never.log does not say '$line'" }
+    foreach ($line in 'The product did not say whether an update is unfinished', 'Windows may still trust a certificate') {
+        if (-not (Select-String -LiteralPath $log -Pattern "QuietExec:  $line.*it did not finish in time" -Quiet)) { throw "never.log does not say '$line'" }
     }
     Write-Host "A program that never answers was ended, and the uninstall went on: $([int]$took.Elapsed.TotalSeconds) seconds."
 }

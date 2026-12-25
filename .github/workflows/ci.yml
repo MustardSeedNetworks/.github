@@ -547,7 +547,7 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --name-only "$BASE" HEAD -- .github/actions/windows-msi .github/actions/windows-msi-smoke .github/workflows/ci.yml | grep -q .; then
+          if git diff --name-only "$BASE" HEAD -- .github/actions/windows-msi .github/actions/windows-msi-smoke scripts/test-windows-msi-upgrade.ps1 .github/workflows/ci.yml | grep -q .; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -593,7 +593,7 @@ jobs:
           product-name: Trellis
           version: 0.0.1
           upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
-          go-module: trellis
+          go-module: .github/actions/windows-msi-smoke/helper
           binary: dist/trellisd.exe
           binary-name: trellisd.exe
           install-dir-name: Trellis
@@ -624,7 +624,7 @@ jobs:
           product-name: Trellis
           version: 0.0.2
           upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
-          go-module: trellis
+          go-module: .github/actions/windows-msi-smoke/helper
           binary: dist/trellisd.exe
           binary-name: trellisd.exe
           install-dir-name: Trellis
@@ -664,9 +664,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [install, unfinished, never, failed-upgrade]
+        part: [install, unfinished, never, failed-upgrade, cut-off-upgrade]
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: ${{ endsWith(matrix.part, '-upgrade') && 40 || 20 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -679,7 +679,7 @@ jobs:
           path: dist
 
       - name: Install, check, uninstall
-        if: matrix.part != 'failed-upgrade'
+        if: "!endsWith(matrix.part, '-upgrade')"
         uses: ./.github/actions/windows-msi-smoke
         with:
           part: ${{ matrix.part }}
@@ -739,38 +739,12 @@ jobs:
           if (Test-Path -LiteralPath $folder) { throw "the uninstall left $folder" }
           if (Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -EQ 'CN=trellisd') { throw 'the uninstall left the certificate trusted' }
 
-      # The new service refuses to start over a data folder that Users can change.
-      - name: Keep the old version when an upgrade fails
-        if: matrix.part == 'failed-upgrade'
+      - name: Upgrade a service that an operator has set up
+        if: endsWith(matrix.part, '-upgrade')
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $program = "$env:ProgramFiles\Trellis\trellisd.exe"
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\msi-logs" | Out-Null
-          function Install([string]$verb, [string]$msi) {
-            $log = "$env:RUNNER_TEMP\msi-logs\failed-upgrade-$([guid]::NewGuid()).log"
-            (Start-Process msiexec.exe -Wait -PassThru -ArgumentList $verb, "`"$PWD\$msi`"", '/qn', '/norestart', 'OPENSETUP=0', '/l*v', "`"$log`"").ExitCode
-          }
-          function Get-Listed {
-            Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
-              Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'Trellis' } | ForEach-Object DisplayVersion
-          }
-          if ((Install '/i' 'dist\trellis-selftest.msi') -ne 0) { throw 'the old version does not install' }
-          $old = Get-Listed
-          icacls "$env:ProgramData\Trellis\data" /grant '*S-1-5-32-545:(OI)(CI)F'
-          $status = Install '/i' 'dist\trellis-selftest-newer.msi'
-          if ($status -ne 1603) { throw "the upgrade ended with $status, want 1603" }
-          if (-not (Test-Path -LiteralPath $program)) { throw 'the program is gone' }
-          if (-not (Get-Service Trellis -ErrorAction SilentlyContinue)) { throw 'the service is gone' }
-          if ((Get-Listed) -ne $old) { throw "Windows lists '$(Get-Listed)', want '$old'" }
-          icacls "$env:ProgramData\Trellis\data" /remove '*S-1-5-32-545'
-          Start-Service Trellis
-          for ($try = 1; ; $try++) {
-            try { $null = Invoke-WebRequest https://localhost:8446/__version -SkipCertificateCheck -TimeoutSec 5; break }
-            catch { if ($try -eq 30) { throw "the old version does not run: $_" }; Start-Sleep 2 }
-          }
-          if ((Install '/i' 'dist\trellis-selftest-newer.msi') -ne 0) { throw 'the upgrade does not install once the folder is right' }
-          if ((Get-Service Trellis).Status -ne 'Running') { throw 'the new version does not run' }
+        env:
+          PART: ${{ matrix.part }}
+        run: ./scripts/test-windows-msi-upgrade.ps1 -Part $env:PART
 
       # Also of a good run: only the log tells what a slow install waited for.
       - name: Upload the MSI logs

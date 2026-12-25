@@ -20,7 +20,7 @@ description: >-
 #
 # The other steps are one small program inside the MSI, roots' cmd/msihelper. It is
 # built here from the roots version in the product's go.mod, so the job needs the
-# product's checkout and Go.
+# product's checkout.
 
 inputs:
   product-name:
@@ -170,6 +170,12 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ inputs.go-module }}/go.mod
+        cache: false
+
     - name: Install WiX
       shell: pwsh
       env:
