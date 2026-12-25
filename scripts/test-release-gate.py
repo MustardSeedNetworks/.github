@@ -86,6 +86,24 @@ class Judgement(unittest.TestCase):
             run.check(False, "stem: an update that was cut off is rolled back to 0.54.0", f"{first}\n{said}")
             self.assertEqual(result(run, [])[0], failed, first)
 
+    def test_a_certificate_is_kept_only_when_both_are_known(self) -> None:
+        for was, now, failures in (("a", "a", 0), ("a", "b", 1), ("a", "", 1), ("", "", 1)):
+            run = report()
+            run.kept_certificate("stem", "0.54.0", was, now)
+            self.assertEqual(result(run, [])[0], failures, (was, now))
+
+    def test_every_upgrade_requires_the_same_certificate(self) -> None:
+        kept = ": the upgrade from v1.0.0 keeps the certificate after the computer's name has changed"
+        for product in ("seed", "stem", "niac", "trellis"):
+            versions = {product: ("v1.0.0", "v1.1.0")}
+            for script in (windows, macos):
+                one = [p for p in script.PRODUCTS if p.name == product]
+                names = windows.required(one, versions, set(), True) if script is windows else macos.required(one, versions, True)
+                self.assertIn(product + kept, names)
+            names = linux.required("ubuntu", [p for p in linux.PRODUCTS if p.name == product], {product: ("v1.0.0", "v1.1.0", "v0.9.0")}, True)
+            self.assertIn(product + kept, names)
+            self.assertIn(product + kept.replace("v1.0.0", "v0.9.0"), names)
+
     def test_a_required_check_that_did_not_run_fails(self) -> None:
         run = report()
         run.check(True, "stem: sign-in works after a restart")
@@ -160,7 +178,7 @@ class Judgement(unittest.TestCase):
     def test_a_fault_of_the_previous_release_does_not_excuse_the_older_one(self) -> None:
         stem = [p for p in linux.PRODUCTS if p.name == "stem"]
         names = [name for name in linux.required("ubuntu", stem, {"stem": ("v0.54.0", "v0.55.0", "v0.53.0")}, True) if "v0.53.0" in name]
-        self.assertEqual(len(names), 10)
+        self.assertEqual(len(names), 11)
         for name in names:
             run = Report("ubuntu", {"stem": ("v0.54.0", "v0.55.0", "v0.53.0")})
             run.check(False, name, "0.55.0 runs, update marks before the power cut: none\nstem update: there is no update to roll back")

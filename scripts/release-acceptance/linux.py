@@ -29,7 +29,10 @@ from pathlib import Path
 from common import (
     BROWSER_FILES,
     DRY_RUN,
+    FINGERPRINT,
     HERE,
+    OTHER_NAME,
+    REACHABLE,
     SETUP_LINK,
     SIBLINGS_TTL,
     Report,
@@ -37,6 +40,7 @@ from common import (
     by_hand,
     download,
     is_version,
+    kept_certificate,
     last_releases,
     pairs,
     plain,
@@ -230,6 +234,19 @@ class Acceptance(Report):
         self.check(run.returncode == 0 and self.sh(verified).returncode == 0,
                    f"{product.name}: no certificate warning once the certificate is trusted", run.stdout + run.stderr)
 
+    def fingerprint(self, product: Product) -> str:
+        return self.sh(f'python3 -c "{FINGERPRINT.format(port=product.port)}"').stdout.strip()
+
+    def reachable(self, product: Product) -> None:
+        """Trellis opened to other computers needs a certificate for this computer's name. It makes one at its start, to be trusted once."""
+        self.sh(f"""mkdir -p /etc/systemd/system/{product.service}.service.d
+printf '[Service]\\nEnvironment=TRELLIS_ADDR=0.0.0.0:{product.port}\\n' > /etc/systemd/system/{product.service}.service.d/reachable.conf
+systemctl daemon-reload; systemctl restart {product.service}""")
+        self.wait_up(product)
+        trust = self.sh(f"{product.binary} install-ca")
+        run = self.sh(f"curl -sS -o /dev/null --max-time 5 --resolve {OTHER_NAME}:{product.port}:127.0.0.1 https://{OTHER_NAME}:{product.port}/__version")
+        self.check(trust.returncode == 0 and run.returncode == 0, f"{product.name}: {REACHABLE}", trust.stdout + trust.stderr + run.stderr)
+
     def trust_in_browsers(self, product: Product) -> None:
         for engine in ("chromium", "firefox"):
             got = self.browser(mode="trust", engine=engine, origin=f"https://localhost:{product.port}")
@@ -375,8 +392,12 @@ class Acceptance(Report):
             marked = self.mark(product)
             settings = f"find {product.data} -name update.json -exec cat {{}} +"
             chosen = self.sh(settings).stdout
+            certificate = self.fingerprint(product)
+            if self.sh(f"echo {OTHER_NAME} > /proc/sys/kernel/hostname").returncode:
+                raise RuntimeError("the container cannot be given another name")
             output = self.install([product], 1)
             self.wait_up(product)
+            self.kept_certificate(product.name, old, certificate, self.fingerprint(product))
             version = self.version(product)
             self.check(is_version(version, new), f"{product.name}: the upgrade from {old} runs {new}", f"{version or 'nothing'} runs")
             self.check("/setup#code=" not in output, f"{product.name}: the upgrade from {old} offers no new setup link")
@@ -386,6 +407,8 @@ class Acceptance(Report):
             self.check(now == chosen if chosen else not now or json.loads(now).get("mode") == "off",
                        f"{product.name}: the upgrade from {old} keeps the choice about updates", f"was {chosen or 'none'}, is {now or 'none'}")
             self.sign_in(product, f"after the upgrade from {old}")
+            if product.name == "trellis" and start == 0:
+                self.reachable(product)
 
     def update_itself(self, releases: str, manual: bool) -> None:
         """The previous release installs the new one with its own updater, and undoes it when it does not start."""
@@ -518,13 +541,15 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
             checks.append("the uninstall says where the data is")
         if distro == "ubuntu":
             checks.append("a purge removes its data")
+        if product.name == "trellis":
+            checks.append(REACHABLE)
         if product.name == "niac":
             checks += ["a scenario is saved in the browser", "a backup as root is refused and names the command to run",
                        "a backup as the service's account holds that scenario"]
         for start in (old, older):
             checks += [*(f"{check} ({start})" for check in first_run), f"the upgrade from {start} runs {new}",
                        f"the upgrade from {start} offers no new setup link", f"the upgrade from {start} keeps its data, settings and logs",
-                       f"the upgrade from {start} keeps the choice about updates",
+                       f"the upgrade from {start} keeps the choice about updates", kept_certificate(start),
                        f"sign-in works after the upgrade from {start}"]
         if manual:
             checks += [*first_run, turned_down(old, new), "a refused update keeps its data, settings and logs", "sign-in works after a refused update"]

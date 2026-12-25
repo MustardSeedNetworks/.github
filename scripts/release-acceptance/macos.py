@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from common import (
+    OTHER_NAME,
     SETUP_LINK,
     SIBLINGS_TTL,
     Crasher,
@@ -34,7 +35,9 @@ from common import (
     browser_result,
     by_hand,
     fetched_packages,
+    fingerprint,
     is_version,
+    kept_certificate,
     last_releases,
     packages_under_test,
     pairs,
@@ -212,8 +215,13 @@ class Acceptance(Report):
             before = self.snapshot()
             self.install(product, old, "previous release")
             self.set_up(product)
-            self.install(product, new, "new release over it")
             was, wanted = self.versions[product.name]
+            certificate, name = fingerprint(product.port), self.sh("hostname").stdout.strip()
+            if self.sh(f"sudo scutil --set HostName {OTHER_NAME}; hostname").stdout.strip() != OTHER_NAME:
+                raise RuntimeError("this Mac cannot be given another name")
+            self.install(product, new, "new release over it")
+            self.kept_certificate(product.name, was, certificate, fingerprint(product.port))
+            self.sh(f"sudo scutil --set HostName '{name}'")
             now = self.version(product)
             self.check(is_version(now, wanted), f"{product.name}: the upgrade from {was} runs {wanted}", f"{now or 'nothing'} runs")
             self.sign_in(product, "after the upgrade")
@@ -321,7 +329,7 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], gate
         purge = "uninstall --purge" if product.service else "uninstall"
         set_up = ["a default install offers one first-run link", "setup finishes in the browser from that link"]
         previous = ["install the previous release", "the previous release answers", *set_up]
-        checks = [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {old} runs {new}",
+        checks = [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {old} runs {new}", kept_certificate(old),
                   "sign-in works after the upgrade", "the installed certificate gives no warning", purge,
                   "after an upgrade and an uninstall, the system is as it was before the install",
                   "install the new release", "the new release answers", *set_up, "the installed certificate gives no warning",
