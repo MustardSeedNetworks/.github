@@ -50,8 +50,11 @@ func (service) Execute(_ []string, requests <-chan svc.ChangeRequest, status cha
 	status <- svc.Status{State: svc.StartPending}
 	switch kind {
 	case "refuse":
-		note("refused")
+		note("refused, code 1")
 		return true, 1
+	case "refuse0": // as roots' operator stop: stopped, no failure
+		note("refused, code 0")
+		return false, 0
 	case "quiet": // as roots winservice: pending once, no hint, no checkpoint
 		time.Sleep(wait)
 	case "pending": // pending, with a checkpoint that grows
@@ -62,12 +65,21 @@ func (service) Execute(_ []string, requests <-chan svc.ChangeRequest, status cha
 	}
 	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
 	note("running")
-	ready := make(<-chan time.Time)
-	if kind == "ready" {
+	var ready, over <-chan time.Time
+	switch kind {
+	case "ready":
 		ready = time.After(wait)
+	case "ends", "ends0": // it finds only now that it cannot run
+		over = time.After(wait)
 	}
 	for {
 		select {
+		case <-over:
+			note("ended by itself")
+			if kind == "ends0" {
+				return false, 0
+			}
+			return true, 1
 		case <-ready:
 			note("ready")
 		case req := <-requests:
