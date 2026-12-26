@@ -142,13 +142,21 @@ $password = ConvertTo-SecureString $secret -AsPlainText -Force
 $null = New-LocalUser ordinary -Password $password
 Add-LocalGroupMember -SID S-1-5-32-545 -Member ordinary -ErrorAction SilentlyContinue
 $ordinary = [pscredential]::new("$env:COMPUTERNAME\ordinary", $password)
-# As a user's own profile is: nobody else but administrators.
-icacls.exe $work /inheritance:r /grant '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' 'ordinary:(OI)(CI)F' | Out-Null
+# As C:\Users is: administrators own it, and everybody has a folder in it that nobody else but administrators can use.
+icacls.exe $work /inheritance:r /grant '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' 'ordinary:RX' 'ordinary:(OI)(IO)RX' | Out-Null
+$null = New-Item -ItemType Directory "$work\administrator", "$work\ordinary user"
+icacls.exe "$work\ordinary user" /grant 'ordinary:(OI)(CI)F' | Out-Null
+icacls.exe "$work\ordinary user" /setowner ordinary | Out-Null
 Set-Content "$work\settings.cmd" "@echo off`nset PROGRAM=$program`nset DIR=%~1`n$start"
 Set-Content "$work\bare.cmd" "@echo off`n`"$program`" $bare"
 $null = New-Item -ItemType Junction "$work\junction" -Target $data
+foreach ($path in $work, "$work\administrator", "$work\junction") { icacls.exe $path /setowner '*S-1-5-32-544' /L | Out-Null }
 $short = Join-Path (New-Object -ComObject Scripting.FileSystemObject).GetFolder($env:ProgramData).ShortPath (Split-Path $data -Leaf)
 if ($short -like "$env:ProgramData*") { throw 'this drive has no short names, so that case shows nothing' }
+# The cases below say nothing about a folder that changes by itself.
+$still = Get-Tree
+Start-Sleep 5
+if ((Get-Tree) -cne $still) { throw 'the data folder changes while nothing runs' }
 $as = @{ administrator = @{}; 'ordinary user' = @{ Credential = $ordinary; LoadUserProfile = $true } }
 try {
   foreach ($case in $cases) {
@@ -158,11 +166,14 @@ try {
       "the service's folder" { 'settings.cmd', $data }
       'a junction to it' { 'settings.cmd', "$work\junction" }
       'its short name' { 'settings.cmd', $short }
-      'a folder of its own' { 'settings.cmd', "$work\own" }
+      'a folder of its own' { 'settings.cmd', "$work\$who\own" }
     }
+    # Start-Process gives another user this one's environment, and with it this one's home. Administrators come first.
+    if ($who -eq 'ordinary user') { foreach ($name in 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA') { Set-Item "env:$name" "$work\$who" } }
     if ($folder -eq 'a folder of its own') { $null = New-Item -ItemType Directory $dir; icacls.exe $dir /setowner ordinary | Out-Null }
     $before, $answers, $user = (Get-Tree), $false, $as[$who]
-    $run = Start-Process cmd.exe -ArgumentList '/c', "$work\$file $dir > $work\said.txt 2>&1" -WorkingDirectory $work -PassThru @user
+    $said = "$work\$who\said.txt"
+    $run = Start-Process cmd.exe -ArgumentList '/c', "`"`"$work\$file`" `"$dir`" > `"$said`" 2>&1`"" -WorkingDirectory "$work\$who" -PassThru @user
     $null = $run.Handle
     foreach ($try in 1..30) {
       Start-Sleep 1
@@ -173,7 +184,7 @@ try {
     Get-Process ([IO.Path]::GetFileNameWithoutExtension($program)) -ErrorAction SilentlyContinue | Stop-Process -Force
     $null = $run.WaitForExit(20000)
     @{ who = $who; folder = $folder; answers = $answers; refused = $ended -and $run.ExitCode -ne 0; unchanged = (Get-Tree) -ceq $before
-       said = "$(Get-Content "$work\said.txt" -Tail 5)" } | ConvertTo-Json -Compress
+       said = "$(Get-Content $said -Tail 5)" } | ConvertTo-Json -Compress -EscapeHandling EscapeNonAscii
   }
 } finally {
   [IO.Directory]::Delete("$work\junction")
@@ -188,9 +199,14 @@ SERVICE_FOLDER = [(who, folder) for who in ("administrator", "ordinary user")
                   for folder in ("the default folder", "the service's folder", "a junction to it", "its short name")]
 
 
-def hand_start(who: str, folder: str) -> str:
-    begins = "starts" if (who, folder) == OWN_FOLDER else "does not start"
-    return f"by hand, beside the service, it {begins} for the {who} on {folder}"
+def starts(product: Product, case: tuple[str, str]) -> bool:
+    # Without settings, Stem keeps its files in the folder it is started from for a user who is no administrator.
+    return case == OWN_FOLDER or product.name == "stem" and case == ("ordinary user", "the default folder")
+
+
+def hand_start(product: Product, case: tuple[str, str]) -> str:
+    begins = "starts, and the service's files stay unchanged," if starts(product, case) else "does not start"
+    return f"by hand, beside the service, it {begins} for the {case[0]} on {case[1]}"
 
 
 AFTER_HAND_START = "the service starts after that, with the same certificate"
@@ -329,7 +345,7 @@ foreach ($try in 1..60) {{
 
     def start_by_hand(self, product: Product) -> None:
         """A start by hand leaves the installed service's files alone, whoever starts it, and the service starts after it."""
-        served = fingerprint(product.port)
+        served, begun = fingerprint(product.port), time.monotonic()
         self.ps(f"Stop-Service {product.service} -ErrorAction Stop")
         cases = ", ".join(f"@('{who}', '{folder.replace(chr(39), chr(39) * 2)}')" for who, folder in (*SERVICE_FOLDER, OWN_FOLDER))
         run = self.ps(f"$program = '{PROGRAMS / product.binary}'; $data = '{DATA / product.data}'; $port = {product.port}; $bare = '{BARE[product.name]}'\n"
@@ -338,11 +354,12 @@ foreach ($try in 1..60) {{
             if line.startswith("{"):
                 got = json.loads(line)
                 case = (got["who"], got["folder"])
-                right = got["answers"] if case == OWN_FOLDER else got["refused"] and f"Start-Service {product.service}" in got["said"]
-                self.check(right and got["unchanged"], f"{product.name}: {hand_start(*case)}", line)
+                right = got["answers"] if starts(product, case) else got["refused"] and f"Start-Service {product.service}" in got["said"]
+                self.check(right and got["unchanged"], f"{product.name}: {hand_start(product, case)}", line)
         started = self.ps(f"Start-Service {product.service} -ErrorAction Stop")
-        up = self.wait_up(product)
+        up = started.returncode == 0 and self.wait_up(product)
         self.check(up and fingerprint(product.port) == served, f"{product.name}: {AFTER_HAND_START}", run.stderr[-1500:] + started.stderr)
+        print(f"      {product.name} took {time.monotonic() - begun:.0f} seconds to be started by hand", flush=True)
 
     def listed(self, product: Product) -> set[str]:
         """The products its app switcher lists."""
@@ -544,7 +561,7 @@ $id""")
                    "" if undone else f"the update exited {run.returncode}, {now or 'nothing'} runs\n{output}{self.service_errors(product)}")
         self.sign_in(product, "after an update that was undone")
 
-    def clean_install(self, products: list[Product]) -> None:
+    def clean_install(self, products: list[Product], under_release: set[str]) -> None:
         before = self.snapshot()
         for product in products:
             self.install(product, self.packages[product.name][1], "new release")
@@ -557,7 +574,8 @@ $id""")
             self.service(product)
             self.restart(product)
             self.crash(product)
-            self.start_by_hand(product)
+            if product.name in under_release:
+                self.start_by_hand(product)
         gone, kept = products[-1], products[:-1]
         self.uninstall(gone, self.packages[gone.name][1], purge=False)
         if len(kept) > 1:
@@ -582,7 +600,9 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], buil
         checks = ["install the new release", "the new release answers", *set_up, "the Start-menu shortcut opens its page",
                   "opening it again reuses the running service", "the service starts with Windows", "Windows restarts it after it stops with an error",
                   *restarted,
-                  "Windows restarts it after a crash", *(hand_start(*case) for case in (*SERVICE_FOLDER, OWN_FOLDER)), AFTER_HAND_START, "uninstall", "an uninstall keeps its data"]
+                  "Windows restarts it after a crash", "uninstall", "an uninstall keeps its data"]
+        if gate or product.name in built:
+            checks += [*(hand_start(product, case) for case in (*SERVICE_FOLDER, OWN_FOLDER)), AFTER_HAND_START]
         if len(products) > 1:
             checks.append("the app switcher opens")
         if product.name not in built:
@@ -633,7 +653,8 @@ def main() -> int:
         run.update_itself(products[0], args.releases, "PowerShell")
         run.update_itself(products[0], args.releases, "Git Bash")
         run.update_itself(products[0], args.releases, "Settings")
-    run.clean_install(products)
+    # The published releases beside it may be older than what a start by hand has to leave alone.
+    run.clean_install(products, {p.name for p in products} if args.releases else set(builds))
     if args.releases and not manual:
         run.undo(products[0], args.releases)
     return 1 if run.finish(required(products, run.versions, set(builds), bool(args.releases), manual)) else 0
