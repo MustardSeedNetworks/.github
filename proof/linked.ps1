@@ -9,10 +9,10 @@ $folder = "$env:ProgramData\$Data"
 $moved = "$env:SystemDrive\moved-$Data"
 $logs = "$env:RUNNER_TEMP\msi-logs"
 
-function Install([string]$what, [string]$verb, [string]$msi, [string[]]$more = @()) {
-  $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList (@($verb, "`"$msi`"", '/qn', '/norestart', 'OPENSETUP=0', 'TRUSTCERT=0', '/l*v', "`"$logs\$Product-$what.log`"") + $more)
+function Install([string]$what, [string]$verb, [string]$msi, [int]$want = 0) {
+  $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList @($verb, "`"$msi`"", '/qn', '/norestart', 'OPENSETUP=0', 'TRUSTCERT=0', '/l*v', "`"$logs\$Product-$what.log`"")
   "RESULT $what exit=$($process.ExitCode)"
-  if ($process.ExitCode) { throw "$what ended with $($process.ExitCode)" }
+  if ($process.ExitCode -ne $want) { throw "$what ended with $($process.ExitCode)" }
 }
 function New-Link {
   $null = New-Item -ItemType Junction -Path $folder -Target $moved
@@ -32,7 +32,8 @@ Stop-Service $Service
 Move-Item -LiteralPath $folder -Destination $moved
 Set-Content "$moved\marker.txt" 'moved'
 New-Link
-"LINK $Product runs on data behind an administrator's link: $(Test-Runs)"
+$ran = Test-Runs
+"LINK $Product runs on data behind an administrator's link: $ran"
 Install 'linked-upgrade' '/i' $New
 $there = [bool](Get-Item -LiteralPath $folder -Force).LinkType
 "LINK $Product after the upgrade from the published package: the link is $(if ($there) { 'there' } else { 'gone' }), the data are $(if (Test-Path "$folder\marker.txt") { 'seen' } else { 'not seen' }), $moved is $(if (Test-Path "$moved\marker.txt") { 'whole' } else { 'gone' })"
@@ -42,8 +43,13 @@ if (-not $there) {
   New-Link
   $runs = Test-Runs
   "LINK $Product after the repair: runs $runs, the data are $(if (Test-Path "$folder\marker.txt") { 'seen' } else { 'not seen' })"
-  if (-not $runs -or -not (Test-Path "$folder\marker.txt")) { throw 'the repair does not work' }
+  if ($runs -ne $ran -or -not (Test-Path "$folder\marker.txt")) { throw 'the repair does not work' }
 }
-Install 'linked-removal' '/x' $New
+# The product does not read its record of trusted certificates behind a link, so the
+# removal says what to look at.
+Install 'linked-removal' '/x' $New 1603
+$left = "$env:ProgramFiles\$Product - left after removal.txt"
+Get-Content -LiteralPath $left
+if (-not (Get-Content -Raw -LiteralPath $left).Contains('certlm.msc')) { throw 'the removal does not say what stayed' }
 if (-not (Get-Item -LiteralPath $folder -Force).LinkType -or -not (Test-Path "$folder\marker.txt")) { throw 'the new package removed the link or the data' }
 "OK $Product"
