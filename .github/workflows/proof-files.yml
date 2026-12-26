@@ -2,7 +2,7 @@ name: Proof of files after an upgrade
 
 on:
   push:
-    branches: [proof/parked] # ran at d3a832a
+    branches: [proof/files-without-owner]
 
 permissions:
   actions: read
@@ -85,9 +85,11 @@ jobs:
           port: '8446'
           npcap: 'true'
           extra-binaries: |
+            dist/trellis-scanhelper.exe=trellis-scanhelper.exe
             dist/same.exe=same.exe
             dist/lower.exe=lower.exe
             dist/higher.exe=higher.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
           output: dist/today-0.0.1.msi
 
       - name: Build today-0.0.2
@@ -107,9 +109,11 @@ jobs:
           port: '8446'
           npcap: 'true'
           extra-binaries: |
+            dist/trellis-scanhelper.exe=trellis-scanhelper.exe
             dist/same.exe=same.exe
             dist/lower/lower.exe=lower.exe
             dist/higher/higher.exe=higher.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
           output: dist/today-0.0.2.msi
 
       - name: Build own-0.0.1
@@ -129,9 +133,11 @@ jobs:
           port: '8446'
           npcap: 'true'
           extra-binaries: |
+            dist/trellis-scanhelper.exe=trellis-scanhelper.exe
             dist/same.exe=same.exe
             dist/lower.exe=lower.exe
             dist/higher.exe=higher.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
           output: dist/own-0.0.1.msi
 
       - name: Build own-0.0.2
@@ -151,9 +157,11 @@ jobs:
           port: '8446'
           npcap: 'true'
           extra-binaries: |
+            dist/trellis-scanhelper.exe=trellis-scanhelper.exe
             dist/same.exe=same.exe
             dist/lower/lower.exe=lower.exe
             dist/higher/higher.exe=higher.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
           output: dist/own-0.0.2.msi
 
       - name: Upgrade and look at the files

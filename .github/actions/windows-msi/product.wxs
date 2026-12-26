@@ -171,18 +171,18 @@
       Windows looks for older versions first of all. An upgrade that was cut off had taken
       its older version off the record by then, and InstallInitialize puts it back when it
       undoes that upgrade: too late to be replaced, so it would stay beside this one.
-      The next try finds it. To look for it later instead does not work: with a window
-      Windows then never looks at all.
+      CheckUndone compares what is there with what Windows found. The next try finds it.
+      To look for it later instead does not work: with a window Windows then never looks
+      at all.
     -->
-<?define FoundNone = NOT Installed AND NOT WIX_UPGRADE_DETECTED ?>
     <!-- An ignored failure only leaves a line in the log. -->
-    <SetProperty Action="SayUnknown" Id="HelperFailed" Sequence="execute" Before="CheckVersions" Condition="$(var.FoundNone)"
+    <SetProperty Action="SayUnknown" Id="HelperFailed" Sequence="execute" Before="CheckVersions" Condition="NOT Installed"
                  Value="Not every installed version could be read, so an older one may stay beside this one." />
     <CustomAction Id="CheckVersions" BinaryRef="Helper" ExeCommand="CheckVersions" Execute="immediate" Return="ignore" />
-    <SetProperty Action="SayUndone" Id="HelperFailed" Sequence="execute" Before="CheckUndone" Condition="$(var.FoundNone)"
+    <SetProperty Action="SayUndone" Id="HelperFailed" Sequence="execute" Before="CheckUndone" Condition="NOT Installed"
                  Value="Windows has just undone an earlier upgrade that was interrupted. Start this installer again to finish." />
-    <CustomAction Id="CheckUndone" BinaryRef="Helper" ExeCommand="CheckUndone" Execute="immediate" Return="check" />
-    <SetProperty Action="SayFailed" Id="HelperFailed" Sequence="execute" After="CheckUndone" Condition="$(var.FoundNone)"
+    <CustomAction Id="CheckUndone" BinaryRef="Helper" ExeCommand="CheckUndone &quot;[WIX_UPGRADE_DETECTED]&quot;" Execute="immediate" Return="check" />
+    <SetProperty Action="SayFailed" Id="HelperFailed" Sequence="execute" After="CheckUndone" Condition="NOT Installed"
                  Value="$(var.HelperFailed)" />
     <CustomAction Id="Place" BinaryRef="Helper" ExeCommand="Place" Execute="deferred" Impersonate="no" Return="check" />
     <!-- An uninstall goes on without it, and Report says so. -->
@@ -266,8 +266,8 @@
       <!-- An install that goes on after one that was cut off (RESUME) fails with that one:
            Windows undoes both, the later one first. So the helper's folder and the noted
            settings stay for the earlier one. -->
-      <Custom Action="CheckVersions" After="InstallInitialize" Condition="$(var.FoundNone)" />
-      <Custom Action="CheckUndone" After="CheckVersions" Condition="$(var.FoundNone)" />
+      <Custom Action="CheckVersions" After="InstallInitialize" Condition="NOT Installed" />
+      <Custom Action="CheckUndone" After="CheckVersions" Condition="NOT Installed" />
       <Custom Action="DropOnUndo" After="SayFailed" Condition="NOT RESUME" />
       <Custom Action="Place" After="DropOnUndo" Condition="$(var.Installing)" />
       <Custom Action="FindProgram" After="Place" Condition="$(var.Installing)" />

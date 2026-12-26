@@ -2,7 +2,7 @@ name: Proof that the cases notice a break
 
 on:
   push:
-    branches: [proof/parked] # ran at 214b872
+    branches: [proof/files-without-owner]
 
 permissions:
   actions: read
@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        broken: [program-goes, shared-codes]
+        broken: [shared-codes]
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -134,7 +134,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {part: unfinished, broken: program-goes}
           - {part: cut-off-removal, broken: shared-codes}
     runs-on: windows-latest
     timeout-minutes: 15
@@ -207,6 +206,15 @@ jobs:
           Install '/x', $msi
           if (Test-Path -LiteralPath $folder) { throw "the uninstall left $folder" }
           if (Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -EQ 'CN=trellisd') { throw 'the uninstall left the certificate trusted' }
+
+      - name: Only the later of the two cases
+        shell: python
+        run: |
+          path = "scripts/test-windows-msi-upgrade.ps1"
+          was = "Test-Case 'cut off before the older version gives up its files' {"
+          with open(path, encoding="utf-8", newline="") as f: text = f.read()
+          assert text.count(was) == 1
+          with open(path, "w", encoding="utf-8", newline="") as f: f.write(text.replace(was, "$null = {"))
 
       - name: Upgrade a service that an operator has set up
         if: contains(matrix.part, '-')

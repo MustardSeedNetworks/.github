@@ -2,7 +2,7 @@ name: Proof stop after an undone upgrade
 
 on:
   push:
-    branches: [proof/files-without-owner]
+    branches: [proof/parked]
 
 permissions:
   actions: read
@@ -224,7 +224,7 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        case: [as-today, stop-shown, others-shown]
+        case: [stop, stop-over-today, others, as-today, stop-shown, others-shown, unreadable]
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
@@ -252,7 +252,6 @@ jobs:
   # The tests that exist, with new packages alone and over one with shared codes.
   existing:
     name: ${{ matrix.part }}, old with ${{ matrix.old }} codes
-    if: false # not in this run
     needs: windows-msi-package
     strategy:
       fail-fast: false
@@ -316,7 +315,6 @@ jobs:
   # The new package with the programs of each product's latest release, over that release.
   released:
     name: Over the released ${{ matrix.name }}
-    if: false # not in this run
     strategy:
       fail-fast: false
       matrix:
@@ -393,7 +391,6 @@ jobs:
   # By hand from the released version to B, cut off late; then B updates itself to C.
   updater:
     name: B updates itself after the cut
-    if: false # not in this run
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -415,7 +412,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          ROOTS: ROOTS_SHA
+          ROOTS: 6569c254c32b4f91f80a8f7a3a0e39894b97e2b3
           GOPROXY: https://proxy.golang.org,direct
           GONOSUMDB: github.com/MustardSeedNetworks/roots
         run: |
