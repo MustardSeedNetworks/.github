@@ -477,6 +477,7 @@ function Assert-Installed($before) {
     Assert-RuntimeDirs
     Assert-Shortcut
     Assert-ArpIcon
+    if (-not (Test-Path -LiteralPath (Join-Path $installDir 'LICENSE'))) { throw "$installDir has no LICENSE" }
 
     foreach ($name in @($env:UPDATE_TASK, $env:BOOT_TASK) | Where-Object { $_ }) {
         $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue

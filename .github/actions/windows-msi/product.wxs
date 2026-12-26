@@ -7,7 +7,7 @@
 
   Variables (all required; windows-msi.yml validates them):
     ProductName, Manufacturer, Version (x.y.z), UpgradeCode (a GUID that never
-    changes for the product), BinaryName, BinarySource, HelperSource (roots'
+    changes for the product), BinaryName, BinarySource, LicenseSource, HelperSource (roots'
     cmd/msihelper), HelperFolder (the one it makes for itself), InstallDirName,
     DataDirName, ServiceName, ServiceDisplayName, ServiceDescription, Port,
     Npcap (yes|no), NpcapScript (path, used when Npcap=yes), NpcapVersion,
@@ -86,6 +86,7 @@
     <Feature Id="Main" Title="$(var.ProductName)" Level="1">
       <Component Id="Binary" Guid="$(var.ComponentCodes)-000000000001" Directory="INSTALLFOLDER">
         <File Id="ProductExe" Name="$(var.BinaryName)" Source="$(var.BinarySource)" KeyPath="yes" />
+        <File Id="License" Name="LICENSE" Source="$(var.LicenseSource)" />
         <ServiceInstall Name="$(var.ServiceName)" DisplayName="$(var.ServiceDisplayName)"
                         Description="$(var.ServiceDescription)" Arguments="service run" Type="ownProcess"
                         Start="auto" ErrorControl="normal" Account="LocalSystem" Vital="yes">

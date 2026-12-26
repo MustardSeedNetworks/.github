@@ -598,6 +598,7 @@ jobs:
           version: 0.0.1
           upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
           go-module: .github/actions/windows-msi-smoke/helper
+          license: trellis/LICENSE
           binary: dist/trellisd.exe
           binary-name: trellisd.exe
           install-dir-name: Trellis
@@ -626,6 +627,7 @@ jobs:
           version: 0.0.2
           upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
           go-module: .github/actions/windows-msi-smoke/helper
+          license: trellis/LICENSE
           binary: dist/trellisd.exe
           binary-name: trellisd.exe
           install-dir-name: Trellis

@@ -39,6 +39,10 @@ inputs:
   binary:
     description: 'Path to the product''s Windows executable.'
     required: true
+  license:
+    description: 'Path to the product''s license file, installed as LICENSE beside the executable.'
+    required: false
+    default: 'LICENSE'
   go-module:
     description: 'Folder of the product''s go.mod, which names the roots version that the installer''s own program is built from.'
     required: false
@@ -191,6 +195,7 @@ runs:
         UPGRADE_CODE: ${{ inputs.upgrade-code }}
         BINARY: ${{ inputs.binary }}
         BINARY_NAME: ${{ inputs.binary-name }}
+        LICENSE_FILE: ${{ inputs.license }}
         INSTALL_DIR: ${{ inputs.install-dir-name }}
         DATA_DIR: ${{ inputs.data-dir-name }}
         SERVICE: ${{ inputs.service-name }}
@@ -229,6 +234,7 @@ runs:
           if ($value -notmatch '^[A-Za-z0-9][A-Za-z0-9 ._-]*$') { throw "$name '$value' is not a plain name" }
         }
         if (-not (Test-Path -LiteralPath $env:BINARY -PathType Leaf)) { throw "binary '$env:BINARY' not found" }
+        if (-not (Test-Path -LiteralPath $env:LICENSE_FILE -PathType Leaf)) { throw "license '$env:LICENSE_FILE' not found" }
 
         # What the helper knows is fixed here: it takes no names from the command line.
         $product = [ordered]@{
@@ -275,6 +281,7 @@ runs:
           '-d', "HelperSource=$helper",
           '-d', "HelperFolder=$env:PRODUCT-setup-$version",
           '-d', "BinarySource=$((Resolve-Path -LiteralPath $env:BINARY).Path)",
+          '-d', "LicenseSource=$((Resolve-Path -LiteralPath $env:LICENSE_FILE).Path)",
           '-d', "InstallDirName=$env:INSTALL_DIR",
           '-d', "DataDirName=$env:DATA_DIR",
           '-d', "ServiceName=$env:SERVICE",
