@@ -755,16 +755,16 @@ if ($env:PART -in 'all', 'install') {
         }
     }
 
-    # A folder in the data directory's place goes whoever owns it, because the name is
-    # the product's.
+    # Anyone can make a folder of that name, so one that somebody else owns stays.
     Test-Case 'PURGE=1 with a data directory that somebody else owns' {
         Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'owned-install.log')
         Stop-Service $env:SERVICE
         icacls.exe $dataDir /setowner '*S-1-5-32-545' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "icacls could not change the owner of $dataDir" }
         Set-Unfinished 'fails'
-        Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'owned.log') 'certlm.msc'
-        Assert-Purged 'After a purge of what somebody else owns' (Join-Path $logs 'owned.log')
+        Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'owned.log') "$dataDir belongs to BUILTIN\Users, so it was left", 'certlm.msc'
+        if (-not (Get-ChildItem -LiteralPath $dataDir -Force)) { throw "PURGE=1 deleted what is in $dataDir, which somebody else owned" }
+        Remove-Data $dataDir
     }
 }
 

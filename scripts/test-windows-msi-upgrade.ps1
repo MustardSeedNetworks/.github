@@ -384,6 +384,17 @@ if ($Part -eq 'cut-off-upgrade') {
     }
   }
 
+  # A second download has another name. Windows refuses it once and puts the older
+  # version back, and then takes it.
+  Test-Case 'cut off, then installed from a file of another name' {
+    Reset-Older
+    Stop-Upgrade $late
+    Install '/i' $new 1603
+    Assert-Upgrade 'after a file of another name was refused' '0.0.1' 'Running'
+    Install '/i' $new 0
+    Assert-Upgrade 'after the file of another name was tried again' '0.0.2' 'Running'
+  }
+
   # An environment that somebody set after the cut is the newer choice. The rest is
   # still what was noted.
   Test-Case 'an environment set after the cut' {
