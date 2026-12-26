@@ -224,7 +224,7 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        case: [as-today, stop-shown, others-shown] # the others: 0ba77a0
+        case: [as-today, others, others-shown] # the others: 0ba77a0, c679d19
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
@@ -252,12 +252,11 @@ jobs:
   # The tests that exist, with new packages alone and over one with shared codes.
   existing:
     name: ${{ matrix.part }}, old with ${{ matrix.old }} codes
-    if: false # d516fe7
     needs: windows-msi-package
     strategy:
       fail-fast: false
       matrix:
-        part: [cut-off-removal] # the others: 0ba77a0
+        part: [failed-upgrade, cut-off-upgrade] # the others: 0ba77a0, d516fe7
         old: [shared, stop]
       max-parallel: 4
     runs-on: windows-latest

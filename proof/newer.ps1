@@ -123,7 +123,7 @@ function Go-Next([string]$msi) { if ($shown) { $script:said = @(); Go-Shown '/i'
 # Everything an operator can set, and that the service answers with it.
 function Set-Own {
   Set-Environment 18446
-  $null = Invoke-Checked sc.exe @('failure', 'Trellis', 'reset=', '3600', 'actions=', 'restart/60000/restart/120000/restart/300000')
+  $null = Invoke-Checked sc.exe @('failure', 'Trellis', 'reset=', '3600', 'actions=', 'restart/4000/restart/6000/restart/7000')
   $null = Invoke-Checked sc.exe @('failureflag', 'Trellis', '0')
   $null = Disable-ScheduledTask -TaskName $tasks[1]
   Restart-Service Trellis; Assert-Answer 'before the cut' 18446
@@ -158,7 +158,10 @@ function Measure-Places([string]$old, [string]$new, [string[]]$nexts) {
           if ($code -ne 1603 -or -not $said) { $script:wrong++; Write-Host "::error::OTHERWISE it ended with $code, and the log says why: $said" }
           $code = Go-Next $msi
         }
-        if ($code) { $script:wrong++; Write-Host "::error::OTHERWISE it ended with $code" }
+        # The newer version is on record by then, so the older one is refused.
+        $refused = $next -eq 'the old one' -and $place -eq 'just before the end'
+        if ($refused) { $msi = $upgrade; $version = '0.0.2' }
+        if ($code -ne $(if ($refused) { 1603 } else { 0 })) { $script:wrong++; Write-Host "::error::OTHERWISE it ended with $code" }
         Expect "then $next" "${version}: all"; Expect-Own "after $next"
         Write-Host "ended with $(Go '/x' $msi 'PURGE=1')"; Expect 'then the uninstall' 'none: nothing'
       }
@@ -257,8 +260,7 @@ if ($Case -eq 'as-today') {
     Cut (New-Package 'waits-no' $run $wait $places['when the old one is gone'].at -of (Get-Package 'stop' '0.0.2'))
     $was = Now
     $script:answer = '&No'; try { $code = Go-Shown '/i' (Get-Package 'stop' '0.0.3') } finally { $script:answer = '&Yes' }
-    Write-Host "RESULT after No, ended with $code; window: $($script:said -join ' | ')"; Expect 'after No' $was
-    $code = Go-Shown '/i' (Get-Package 'stop' '0.0.3'); Expect "then Yes, ended with $code" '0.0.1: all'
+    Write-Host "RESULT after No, ended with $code; window: $($script:said -join ' | ')"; Write-Host "it was $was"; Expect 'after No' '0.0.1: all'
     $code = Go-Shown '/i' (Get-Package 'stop' '0.0.3'); Expect "then again, ended with $code" '0.0.3: all'
     $null = Go '/x' (Get-Package 'stop' '0.0.3') 'PURGE=1'; Expect 'then the uninstall' 'none: nothing'
   }

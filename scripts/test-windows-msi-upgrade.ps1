@@ -222,7 +222,7 @@ function Reset-Older([string]$start = 'auto', [string]$status = 'Running', [stri
   Install '/i' $package 0
   $packaged = Get-Settings
   Set-Environment 18446
-  $null = Invoke-Checked sc.exe @('failure', 'Trellis', 'reset=', '3600', 'actions=', 'restart/60000/restart/120000/restart/300000')
+  $null = Invoke-Checked sc.exe @('failure', 'Trellis', 'reset=', '3600', 'actions=', 'restart/4000/restart/6000/restart/7000')
   $null = Invoke-Checked sc.exe @('failureflag', 'Trellis', '0')
   $null = Disable-ScheduledTask -TaskName $tasks[1]
   Restart-Service Trellis
