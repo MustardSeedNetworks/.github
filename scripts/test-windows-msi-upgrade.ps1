@@ -137,7 +137,7 @@ function Install([string]$verb, [string]$msi, [int]$want, [string[]]$more = @())
     throw "msiexec $verb $msi ended with $($process.ExitCode), want $want"
   }
   $text = Get-Content -Raw -LiteralPath $script:log
-  if ($text -notmatch 'InstallFinalize') { throw "$script:log cannot be read, so it proves nothing" }
+  if ($text -notmatch 'MainEngineThread is returning') { throw "$script:log cannot be read, so it proves nothing" }
   if ($text -match '127\.0\.0\.1:1844|\[b\] \{c\}') { throw "$script:log shows the environment" }
 }
 # An upgrade during which the service must never run without its settings.
@@ -226,12 +226,14 @@ function Assert-LeftOff([string]$when) {
 if ($Part -eq 'failed-upgrade') {
   $failsEarly = New-Package 'fails-before-the-new-one-is-there' 19 'The self-test ends this upgrade.' $atTheEnd
   $failsLate = New-Package 'fails-after-the-new-one-runs' $run "$env:SystemRoot\System32\cmd.exe /c exit 1" $atTheEnd
+  # Without Get-Acl, whose module Windows PowerShell does not always find here.
   Set-Content "$work\deny.ps1" @"
-`$ErrorActionPreference = 'Stop'
-`$acl = Get-Acl -LiteralPath '$kept'
+trap { Set-Content '$logs\deny.txt' `$_; exit 1 }
+`$key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('$($kept.Substring(6))', 'ReadWriteSubTree', 'ReadPermissions, ChangePermissions')
+`$acl = `$key.GetAccessControl('Access')
 `$system = New-Object Security.Principal.SecurityIdentifier 'S-1-5-18'
 `$acl.AddAccessRule((New-Object Security.AccessControl.RegistryAccessRule `$system, 'ReadKey', 'Deny'))
-Set-Acl -LiteralPath '$kept' -AclObject `$acl
+`$key.SetAccessControl(`$acl)
 "@
   $cannotRead = New-Package 'cannot-read-the-notes' $run "$powershell -NoProfile -ExecutionPolicy Bypass -File `"$work\deny.ps1`"" $afterRemoval
 
