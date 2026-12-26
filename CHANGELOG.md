@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.42.0](https://github.com/MustardSeedNetworks/.github/compare/v1.41.0...v1.42.0) (2026-12-26)
+
+
+### Features
+
+* **ci:** cancel merge queue runs that a newer attempt has overtaken ([#625](https://github.com/MustardSeedNetworks/.github/issues/625)) ([0a744a0](https://github.com/MustardSeedNetworks/.github/commit/0a744a092317c2257f30e23d6b668f149ba19a95))
+* **conformance:** refuse Windows tests that never run ([#627](https://github.com/MustardSeedNetworks/.github/issues/627)) ([89d55d6](https://github.com/MustardSeedNetworks/.github/commit/89d55d68a8dbfbfd907dca6efe6540f9783aa74f))
+
+
+### Bug Fixes
+
+* **acceptance:** expect niac's backup to work as root ([#632](https://github.com/MustardSeedNetworks/.github/issues/632)) ([3b75edb](https://github.com/MustardSeedNetworks/.github/commit/3b75edbec3ad91f3e975c2fffd06a5e2a4b8a760))
+* **windows-msi-smoke:** give the update record a folder that is there ([#633](https://github.com/MustardSeedNetworks/.github/issues/633)) ([6c61298](https://github.com/MustardSeedNetworks/.github/commit/6c61298cf38b1410a72fd031999ffc38e4a023ba))
+* **windows-msi:** wait for the killed installer service, repeat once on 1601 ([#629](https://github.com/MustardSeedNetworks/.github/issues/629)) ([18ff247](https://github.com/MustardSeedNetworks/.github/commit/18ff2473f00f5242baab855b8ad4de4b84e4d8f9))
+
 ## [1.41.0](https://github.com/MustardSeedNetworks/.github/compare/v1.40.0...v1.41.0) (2026-12-25)
 
 
