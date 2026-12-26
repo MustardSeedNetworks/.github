@@ -1,4 +1,4 @@
-name: Proof own component codes
+name: Proof look for older versions later
 
 on:
   push:
@@ -97,8 +97,36 @@ jobs:
           icon: trellis/ui/public/favicon.ico
           output: dist/shared-0.0.2.msi
 
+      - name: Build shared-0.0.3
+        uses: ./proof/shared-action
+        with:
+          product-name: Trellis
+          version: 0.0.3
+          upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
+          go-module: .github/actions/windows-msi-smoke/helper
+          binary: dist/trellisd.exe
+          binary-name: trellisd.exe
+          install-dir-name: Trellis
+          data-dir-name: Trellis
+          service-name: Trellis
+          service-display-name: Trellis
+          service-description: Trellis Wi-Fi survey service (windows-msi self-test)
+          port: '8446'
+          # `--version` stands in for the product's own update verbs.
+          update-task-name: Trellis Update
+          update-task-args: --version
+          boot-task-name: Trellis Update after start
+          boot-task-args: --version
+          extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
+          run-key-name: TrellisScanHelper
+          run-key-target: trellis-scanhelper.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          shortcut-args: open
+          icon: trellis/ui/public/favicon.ico
+          output: dist/shared-0.0.3.msi
+
       - name: Build own-0.0.1
-        uses: ./.github/actions/windows-msi
+        uses: ./proof/own-action
         with:
           product-name: Trellis
           version: 0.0.1
@@ -126,7 +154,7 @@ jobs:
           output: dist/own-0.0.1.msi
 
       - name: Build own-0.0.2
-        uses: ./.github/actions/windows-msi
+        uses: ./proof/own-action
         with:
           product-name: Trellis
           version: 0.0.2
@@ -154,7 +182,7 @@ jobs:
           output: dist/own-0.0.2.msi
 
       - name: Build own-0.0.3
-        uses: ./.github/actions/windows-msi
+        uses: ./proof/own-action
         with:
           product-name: Trellis
           version: 0.0.3
@@ -181,7 +209,35 @@ jobs:
           icon: trellis/ui/public/favicon.ico
           output: dist/own-0.0.3.msi
 
-      - name: Build own-0.0.2-rebuilt
+      - name: Build late-0.0.1
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: Trellis
+          version: 0.0.1
+          upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
+          go-module: .github/actions/windows-msi-smoke/helper
+          binary: dist/trellisd.exe
+          binary-name: trellisd.exe
+          install-dir-name: Trellis
+          data-dir-name: Trellis
+          service-name: Trellis
+          service-display-name: Trellis
+          service-description: Trellis Wi-Fi survey service (windows-msi self-test)
+          port: '8446'
+          # `--version` stands in for the product's own update verbs.
+          update-task-name: Trellis Update
+          update-task-args: --version
+          boot-task-name: Trellis Update after start
+          boot-task-args: --version
+          extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
+          run-key-name: TrellisScanHelper
+          run-key-target: trellis-scanhelper.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          shortcut-args: open
+          icon: trellis/ui/public/favicon.ico
+          output: dist/late-0.0.1.msi
+
+      - name: Build late-0.0.2
         uses: ./.github/actions/windows-msi
         with:
           product-name: Trellis
@@ -207,7 +263,35 @@ jobs:
           extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
           shortcut-args: open
           icon: trellis/ui/public/favicon.ico
-          output: dist/own-0.0.2-rebuilt.msi
+          output: dist/late-0.0.2.msi
+
+      - name: Build late-0.0.3
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: Trellis
+          version: 0.0.3
+          upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
+          go-module: .github/actions/windows-msi-smoke/helper
+          binary: dist/trellisd.exe
+          binary-name: trellisd.exe
+          install-dir-name: Trellis
+          data-dir-name: Trellis
+          service-name: Trellis
+          service-display-name: Trellis
+          service-description: Trellis Wi-Fi survey service (windows-msi self-test)
+          port: '8446'
+          # `--version` stands in for the product's own update verbs.
+          update-task-name: Trellis Update
+          update-task-args: --version
+          boot-task-name: Trellis Update after start
+          boot-task-args: --version
+          extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
+          run-key-name: TrellisScanHelper
+          run-key-target: trellis-scanhelper.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          shortcut-args: open
+          icon: trellis/ui/public/favicon.ico
+          output: dist/late-0.0.3.msi
 
       - name: Hand the packages to the tests
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -217,15 +301,16 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  codes:
-    name: Codes (${{ matrix.case }})
+  newer:
+    name: Newer (${{ matrix.case }})
     needs: windows-msi-package
     strategy:
       fail-fast: false
+      max-parallel: 5
       matrix:
-        case: [gap, points, two]
+        case: [today, own, late, late-over-today, others, as-today]
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -236,15 +321,15 @@ jobs:
           path: dist
       - name: Measure
         shell: pwsh
-        timeout-minutes: 40
+        timeout-minutes: 45
         env:
           CASE: ${{ matrix.case }}
-        run: ./proof/codes.ps1 -Case $env:CASE
+        run: ./proof/newer.ps1 -Case $env:CASE
       - name: Upload the logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: codes-${{ matrix.case }}
+          name: newer-${{ matrix.case }}
           path: ${{ runner.temp }}/msi-logs
           retention-days: 7
 
@@ -258,7 +343,7 @@ jobs:
       fail-fast: false
       matrix:
         part: [install, unfinished, failed-upgrade, cut-off-upgrade, cut-off-removal]
-        old: [shared, own]
+        old: [shared, late]
       max-parallel: 4
     runs-on: windows-latest
     timeout-minutes: 30
@@ -276,7 +361,7 @@ jobs:
           OLD: ${{ matrix.old }}
         run: |
           Copy-Item "dist/$env:OLD-0.0.1.msi" dist/trellis-selftest.msi
-          Copy-Item dist/own-0.0.2.msi dist/trellis-selftest-newer.msi
+          Copy-Item dist/late-0.0.2.msi dist/trellis-selftest-newer.msi
       - name: Install, check, uninstall
         if: "!contains(matrix.part, '-')"
         uses: ./.github/actions/windows-msi-smoke
@@ -312,56 +397,3 @@ jobs:
           name: existing-${{ matrix.part }}-${{ matrix.old }}
           path: ${{ runner.temp }}/msi-logs
           retention-days: 7
-
-  # The self-test itself, with an older package that waits in the gap: it has to fail and say why.
-  shows:
-    name: The self-test says why
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-packages
-          path: dist
-          repository: MustardSeedNetworks/trellis
-          run-id: 51960207886
-          github-token: ${{ github.token }}
-      - name: Make the package that waits, and cut in the gap as before
-        shell: pwsh
-        run: |
-          ./proof/loop.ps1 -Part held -Times 0
-          $test = '.github/actions/windows-msi-smoke/smoke.ps1'
-          $text = Get-Content -Raw $test
-          $work = "$env:RUNNER_TEMP\loop"
-          $changes = [ordered]@{
-            '            $upgrade = Start-Process msiexec.exe' = "            `$null = New-Item '$work\hold' -Force`n            `$upgrade = Start-Process msiexec.exe"
-            '            while ((Test-Path -LiteralPath $binary) -and -not $upgrade.HasExited) { Start-Sleep -Milliseconds 5 }' = "            while (-not (Test-Path '$work\waiting') -and -not `$upgrade.HasExited) { Start-Sleep -Milliseconds 5 }`n            Remove-Item '$work\hold'"
-          }
-          foreach ($was in $changes.Keys) {
-            if (-not $text.Contains($was)) { throw "the self-test has no '$was'" }
-            $text = $text.Replace($was, $changes[$was])
-          }
-          Set-Content $test $text
-          "WAITS=$env:RUNNER_TEMP\loop\older-that-waits.msi" >> $env:GITHUB_ENV
-      - uses: ./.github/actions/windows-msi-smoke
-        with:
-          part: unfinished
-          msi: ${{ env.WAITS }}
-          newer-msi: dist/trellisd-newer.msi
-          product-name: Trellis
-          binary-name: trellisd.exe
-          install-dir-name: Trellis
-          data-dir-name: Trellis
-          service-name: Trellis
-          port: '8446'
-          update-task-name: Trellis Update
-          boot-task-name: Trellis Update after start
-          extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
-          run-key-name: TrellisScanHelper
-          run-key-target: trellis-scanhelper.exe
-          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
-          shortcut-args: open
-          icon: 'true'

@@ -37,8 +37,18 @@
          default it would be gone before the new one is tried. -->
     <!-- After the helper has noted the service's settings, which go with the older
          version, and still inside what a failed upgrade undoes. -->
-    <MajorUpgrade Schedule="afterInstallExecute"
-                  DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <!-- MajorUpgrade would look for other versions first of all. If an earlier upgrade was
+         cut off, its older version is off the record until InstallInitialize undoes that
+         upgrade, and would stay beside this one. So this looks after that, and only once:
+         Windows skips it there if the UI sequence has done it. -->
+    <Upgrade Id="$(var.UpgradeCode)">
+      <UpgradeVersion Maximum="$(var.Version)" IncludeMaximum="no" Property="WIX_UPGRADE_DETECTED" />
+      <UpgradeVersion Minimum="$(var.Version)" IncludeMinimum="no" OnlyDetect="yes" Property="WIX_DOWNGRADE_DETECTED" />
+    </Upgrade>
+    <InstallUISequence>
+      <FindRelatedProducts Suppress="yes" />
+    </InstallUISequence>
+    <CustomAction Id="RefuseOlder" Error="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <!-- Windows' own words for a service that does not start ask only whether
          one may start services. A refused start puts its reason in the event log,
@@ -247,7 +257,9 @@
       <!-- An install that goes on after one that was cut off (RESUME) fails with that one:
            Windows undoes both, the later one first. So the helper's folder and the noted
            settings stay for the earlier one. -->
-      <Custom Action="DropOnUndo" After="InstallInitialize" Condition="NOT RESUME" />
+      <FindRelatedProducts After="InstallInitialize" />
+      <Custom Action="RefuseOlder" After="FindRelatedProducts" Condition="WIX_DOWNGRADE_DETECTED" />
+      <Custom Action="DropOnUndo" After="RefuseOlder" Condition="NOT RESUME" />
       <Custom Action="Place" After="DropOnUndo" Condition="$(var.Installing)" />
       <Custom Action="FindProgram" After="Place" Condition="$(var.Installing)" />
       <Custom Action="ForgetServiceAtEnd" After="FindProgram" Condition="$(var.Installing)" />
@@ -259,6 +271,7 @@
       <Custom Action="KeepService" After="UndoResumedOnUndo" Condition="$(var.Installing)" />
       <!-- These steps run now, before the older version is removed. -->
       <InstallExecute After="KeepService" Condition="$(var.Installing)" />
+      <RemoveExistingProducts After="InstallExecute" />
 
       <!-- An uninstall runs in one go, and takes the product off the record first. One
            that is cut off before ProcessComponents leaves its files with an owner that
