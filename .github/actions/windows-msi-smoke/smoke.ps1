@@ -646,13 +646,24 @@ if ($env:PART -in 'all', 'install') {
     if ($env:NEWER_MSI) {
         Start-Copies
         $msi = $lastMsi
+        # The product drops a record whose folder is not there, and the new package
+        # asks it for the service's settings before the service is registered again.
+        $settingsFolder = Join-Path $programData 'smoke'
+        New-UpdaterFolder $settingsFolder
+        $settings = Join-Path $settingsFolder 'service.json'
+        @{ environment = $operatorEnvironment } | ConvertTo-Json | Set-Content -LiteralPath $settings
+        $acl = Get-Acl -LiteralPath $settings
+        $acl.SetOwner([Security.Principal.SecurityIdentifier]'S-1-5-32-544')
+        Set-Acl -LiteralPath $settings -AclObject $acl
         Set-UpdateRecord
         # An upgrade removes the older version too, and must not purge with it.
         Invoke-Msi @('/i', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'upgrade.log')
+        Assert-UpdateRecord 'After an upgrade'
+        # The rest has no update to finish.
+        Remove-Item -LiteralPath $updateRecord, $settingsFolder -Recurse -Force
         Assert-Installed $before
         Assert-ProfileDirs 'an upgrade with PURGE=1'
         Assert-ServiceEnvironment 'After an upgrade'
-        Assert-UpdateRecord 'After an upgrade'
         Write-Host "The upgrade kept the service's environment."
     }
     Start-Copies
