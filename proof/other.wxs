@@ -1,0 +1,8 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Other Product" Manufacturer="Self Test" Version="1.0.0" UpgradeCode="0A0C5C3C-52E7-4B0B-9E0B-6C1D8E0F7A11" Scope="perMachine">
+    <StandardDirectory Id="ProgramFiles64Folder"><Directory Id="OTHER" Name="OtherProduct" /></StandardDirectory>
+    <Feature Id="Main">
+      <Component Directory="OTHER"><RegistryValue Root="HKLM" Key="Software\OtherProduct" Name="There" Value="1" Type="integer" KeyPath="yes" /></Component>
+    </Feature>
+  </Package>
+</Wix>
