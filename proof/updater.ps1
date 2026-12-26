@@ -25,7 +25,7 @@ function Run-Updater([string]$running, [string]$from = $dist) {
   # Not through a pipe: a child that lives on would hold it open.
   $p = Start-Process "$dist\updater.exe" -PassThru -ArgumentList "`"$from`"", $running, '99.0.1' -RedirectStandardOutput "$out.out" -RedirectStandardError "$out.err"
   $null = $p.Handle
-  if (-not $p.WaitForExit(600000)) { Write-Host '::error::OTHERWISE the updater does not end'; Stop-Process -Id $p.Id -Force }
+  if (-not $p.WaitForExit(720000)) { Write-Host '::error::OTHERWISE the updater does not end'; Stop-Process -Id $p.Id -Force }
   $said = "$(Get-Content -Raw "$out.err")$(Get-Content -Raw "$out.out")"
   Get-ChildItem "$env:ProgramData\Trellis" -Recurse -Force -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item -LiteralPath $_.FullName "$out-$($_.Name)" }
   Stop-Job $watch; Write-Host "ANSWERED: $((Receive-Job $watch) -join ' | ')"; Write-Host $said

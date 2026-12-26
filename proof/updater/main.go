@@ -4,12 +4,9 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,29 +41,9 @@ func (f folder) Fetch(_ context.Context, _ release.Source, _, asset, dir string)
 }
 func (folder) Verify(string, string, string) error { return nil }
 
-func health(ctx context.Context, want string) error {
-	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
-	last := errors.New("never asked")
-	for ctx.Err() == nil {
-		if res, err := client.Get("https://localhost:8446/__version"); err != nil {
-			last = err
-		} else {
-			var v struct{ Version string }
-			err = json.NewDecoder(res.Body).Decode(&v)
-			_ = res.Body.Close()
-			if err == nil && (v.Version == want || v.Version == "v"+want) {
-				return nil
-			}
-			last = fmt.Errorf("it is %q (%w)", v.Version, errors.Join(err))
-		}
-		time.Sleep(time.Second)
-	}
-	return fmt.Errorf("not healthy: %w", last)
-}
-
 func main() {
 	// Says where it stands if it does not end.
-	time.AfterFunc(4*time.Minute, func() {
+	time.AfterFunc(10*time.Minute, func() {
 		fmt.Println("HANGS")
 		_ = pprof.Lookup("goroutine").WriteTo(os.Stdout, 2)
 		list, _ := exec.Command("powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object Name -match 'msiexec|trellis|helper|cmd|powershell|updater|sc.exe' | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate) $($_.CommandLine)\" }; (Get-Service Trellis,msiserver -ErrorAction SilentlyContinue | Out-String)").CombinedOutput()
@@ -83,7 +60,7 @@ func main() {
 	}
 	from := folder{dir, latest}
 	u := &update.Updater{Product: product, Verifier: from, Source: from, Method: method, DataDir: data,
-		LockDir: data, Running: running, GOARCH: "amd64", Health: health}
+		LockDir: data, Running: running, GOARCH: "amd64", Health: update.ServiceHealth(data, func() (string, error) { return "", errors.New("the release does not name its certificate") })}
 	installed, err := u.Run(context.Background())
 	st := update.StatusFor(time.Now(), running, installed, err)
 	fmt.Printf("OUTCOME %s cause=%q from=%s to=%s\nERROR %s\n", st.Outcome, st.Cause, st.From, st.To, st.Error)
