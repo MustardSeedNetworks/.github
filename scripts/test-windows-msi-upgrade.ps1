@@ -178,15 +178,15 @@ function Assert-Answer([string]$when, [int]$port) {
   }
 }
 function Test-Noted { (Test-Path -LiteralPath $kept) -and (Get-Item -LiteralPath $kept).GetValueNames() -contains 'Trellis' }
-function Assert-Upgrade([string]$when, [string]$version, [string]$status, [int]$port = 18446) {
+function Assert-Upgrade([string]$when, [string]$version, [string]$status, [int]$port = 18446, [switch]$NotesStay) {
   if ((Get-Listed) -ne $version) { throw "$when, Windows lists '$(Get-Listed)', want '$version'" }
   try { (Get-Service Trellis).WaitForStatus($status, '00:00:30') } catch { throw "$when, the service is $((Get-Service Trellis).Status), want $status" }
   Start-Sleep 3
   if ((Get-Service Trellis).Status -ne $status) { throw "$when, the service did not stay $status" }
   $differ = Compare-Object $script:settings (Get-Settings)
   if ($differ) { throw "$when, the service has other settings: $($differ | Out-String)" }
-  if (Test-Noted) { throw "$when, the noted settings are still there" }
-  if (Get-ChildItem $env:ProgramFiles -Force -Filter 'Trellis-setup-*') { throw "$when, the installer left its own folder" }
+  if ((Test-Noted) -ne $NotesStay) { throw "$when, the noted settings are $(if ($NotesStay) { 'gone' } else { 'still there' })" }
+  if (-not $NotesStay -and (Get-ChildItem $env:ProgramFiles -Force -Filter 'Trellis-setup-*')) { throw "$when, the installer left its own folder" }
   if ($status -eq 'Running') { Assert-Answer $when $port }
   Write-Host "OK $when"
 }
@@ -381,7 +381,8 @@ if ($Part -eq 'cut-off-upgrade') {
         $null = New-Item $fail
         try { Install-Over $again 1603 } finally { Remove-Item -LiteralPath $fail }
       } else { Install-Over $failsLate 1603 }
-      Assert-Upgrade "after an upgrade was cut off $where and the next one failed" '0.0.1' 'Running'
+      # Windows does not go on with a rollback, so the notes then stay for the next try.
+      Assert-Upgrade "after an upgrade was cut off $where and the next one failed" '0.0.1' 'Running' -NotesStay:($where -eq 'in the rollback')
       Install-Over $new 0
       Assert-Upgrade "after an upgrade was cut off $where and the one after the next was good" '0.0.2' 'Running'
     }
@@ -411,6 +412,11 @@ if ($Part -eq 'cut-off-upgrade') {
     Install-Over $failsLate 1603
     Assert-Upgrade 'before the install that is told to go on' '0.0.1' 'Running'
     if (-not (Test-Path -LiteralPath $kept)) { $null = New-Item $kept -Force }
+    $notes = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($kept.Substring(6), 'ReadWriteSubTree', 'ChangePermissions, TakeOwnership')
+    $rights = [Security.AccessControl.RegistrySecurity]::new()
+    $rights.SetSecurityDescriptorSddlForm('O:BAD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)')
+    $notes.SetAccessControl($rights)
+    $notes.Dispose()
     Set-ItemProperty -LiteralPath $kept -Name Trellis -Type $kind -Value $noted
     Install '/i' $failsLate 1603 'RESUME=1'
     if (-not (Test-Noted)) { throw 'the notes are gone, so this proves nothing' }

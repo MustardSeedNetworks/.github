@@ -163,6 +163,7 @@
     <!-- An uninstall goes on without it, and Report says so. -->
     <CustomAction Id="PlaceToRemove" BinaryRef="Helper" ExeCommand="Place" Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="DropOnUndo" BinaryRef="Helper" ExeCommand="Drop" Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="FinishInstallAtEnd" BinaryRef="Helper" ExeCommand="FinishInstall" Execute="commit" Impersonate="no" Return="ignore" />
     <CustomAction Id="FinishAtEnd" BinaryRef="Helper" ExeCommand="Finish" Execute="commit" Impersonate="no" Return="ignore" />
     <CustomAction Id="Report" BinaryRef="Helper" ExeCommand="Report" Execute="immediate" Return="check" />
 <?define Helper = [ProgramFiles64Folder]$(var.HelperFolder)\helper.exe ?>
@@ -240,7 +241,8 @@
       <Custom Action="FindProgram" After="Place" Condition="$(var.Installing)" />
       <Custom Action="ForgetServiceAtEnd" After="FindProgram" Condition="$(var.Installing)" />
       <Custom Action="DiscardSettingsAtEnd" After="ForgetServiceAtEnd" Condition="$(var.Uninstalling)" />
-      <Custom Action="FinishAtEnd" After="DiscardSettingsAtEnd" />
+      <Custom Action="FinishInstallAtEnd" After="DiscardSettingsAtEnd" Condition="$(var.Installing)" />
+      <Custom Action="FinishAtEnd" After="FinishInstallAtEnd" Condition="NOT ($(var.Installing))" />
       <Custom Action="UndoServiceOnUndo" After="FinishAtEnd" Condition="NOT RESUME AND ($(var.Installing))" />
       <Custom Action="UndoResumedOnUndo" After="UndoServiceOnUndo" Condition="RESUME AND ($(var.Installing))" />
       <Custom Action="KeepService" After="UndoResumedOnUndo" Condition="$(var.Installing)" />

@@ -751,7 +751,8 @@ class WindowsMsiOrder(unittest.TestCase):
         self.assert_order("DropOnUndo", "Place", "FindProgram", "UndoServiceOnUndo", "UndoResumedOnUndo", "KeepService", "InstallExecute", "StopServices")
         self.assert_order("MsiConfigureServices", "UnwriteServiceOnUndo", "WriteService", "StartServices", "TrustCert", "OpenSetup",
                           "SettleService", "InstallFinalize")
-        self.assert_order("ForgetServiceAtEnd", "FinishAtEnd")
+        self.assert_order("ForgetServiceAtEnd", "FinishInstallAtEnd")
+        self.assert_order("DiscardSettingsAtEnd", "FinishAtEnd")
         text = (ROOT / ".github/actions/windows-msi/product.wxs").read_text(encoding="utf-8")
         self.assertIn('<MajorUpgrade Schedule="afterInstallExecute"', text)
 
