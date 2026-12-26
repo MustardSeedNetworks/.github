@@ -256,6 +256,13 @@ runs:
           -ExtraBinaries $env:EXTRA_BINARIES -RunKeyName $env:RUN_KEY_NAME -RunKeyTarget $env:RUN_KEY_TARGET `
           -ExtraDirs $env:EXTRA_DIRS -ShortcutArgs $env:SHORTCUT_ARGS -Icon $env:ICON
 
+        # The same for every build of one version, and never those of another.
+        $hash = [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$($env:UPGRADE_CODE.Trim('{}').ToUpperInvariant())/$version"))
+        $hash[6] = ($hash[6] -band 0x0f) -bor 0x80 # a GUID of one's own making: version 8, variant 1
+        $hash[8] = ($hash[8] -band 0x3f) -bor 0x80
+        $hex = [Convert]::ToHexString($hash)
+        $codes = $hex.Substring(0, 8), $hex.Substring(8, 4), $hex.Substring(12, 4), $hex.Substring(16, 4) -join '-'
+
         $arguments = @(
           'build', (Join-Path $env:GITHUB_ACTION_PATH 'product.wxs'), $extras, '-arch', 'x64',
           '-ext', 'WixToolset.Util.wixext', '-ext', 'WixToolset.Firewall.wixext',
@@ -263,6 +270,7 @@ runs:
           '-d', "Manufacturer=$env:MANUFACTURER",
           '-d', "Version=$version",
           '-d', "UpgradeCode=$env:UPGRADE_CODE",
+          '-d', "ComponentCodes=$codes",
           '-d', "BinaryName=$env:BINARY_NAME",
           '-d', "HelperSource=$helper",
           '-d', "HelperFolder=$env:PRODUCT-setup-$version",
