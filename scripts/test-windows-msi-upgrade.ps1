@@ -316,9 +316,12 @@ trap { Set-Content '$logs\deny.txt' `$_; exit 1 }
       Assert-LeftOff 'when the settings could not be put back'
       $why = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $from; Level = 2 } -ErrorAction SilentlyContinue | Where-Object Message -Match 'Trellis.*settings'
       if (-not $why) { throw 'the event log does not say why the service is off' }
-      $acl = Get-Acl -LiteralPath $kept
-      $acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)')
-      Set-Acl -LiteralPath $kept -AclObject $acl
+      # Set-Acl cannot open such a key.
+      $locked = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($kept.Substring(6), 'ReadWriteSubTree', 'ReadPermissions, ChangePermissions')
+      $acl = $locked.GetAccessControl('Access')
+      $acl.SetSecurityDescriptorSddlForm('D:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)', 'Access')
+      $locked.SetAccessControl($acl)
+      $locked.Dispose()
       if ($next -eq $new) {
         Install-Over $next 0
         Assert-Upgrade 'after a good upgrade that followed' '0.0.2' 'Running'
