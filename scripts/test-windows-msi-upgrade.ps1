@@ -35,8 +35,9 @@ function Invoke-Checked([string]$program, [string[]]$arguments) {
   $said
 }
 
-# A copy of a package, the newer one if none is named, with one more action.
-function New-Package([string]$name, [int]$type, [string]$command, [scriptblock]$place, [string]$of = $new, [string]$condition = '1', [string]$also) {
+# A copy of a package, the newer one if none is named, with one more action. Windows takes
+# it for the same package, unless it gets codes of its own: a product code and a package code.
+function New-Package([string]$name, [int]$type, [string]$command, [scriptblock]$place, [string]$of = $new, [string]$condition = '1', [string[]]$also, [string]$codes) {
   $msi = "$work\$name.msi"
   Copy-Item -LiteralPath $of -Destination $msi
   $installer = New-Object -ComObject WindowsInstaller.Installer
@@ -51,6 +52,13 @@ function New-Package([string]$name, [int]$type, [string]$command, [scriptblock]$
     $null = $view.Close()
     foreach ($object in $record, $view) { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
   }
+  if ($codes) {
+    $also += "UPDATE ``Property`` SET ``Value`` = '$codes' WHERE ``Property`` = 'ProductCode'"
+    $summary = $database.GetType().InvokeMember('SummaryInformation', 'GetProperty', $null, $database, 1)
+    $null = $summary.GetType().InvokeMember('Property', 'SetProperty', $null, $summary, @(9, $codes))
+    $null = $summary.Persist()
+    $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($summary)
+  }
   $at = & $place $sequence
   $source = if ($type -eq 19) { '' } else { 'TARGETDIR' }
   foreach ($change in @($also | Where-Object { $_ }) + @("INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('SelfTest', $type, '$source', '$command')",
@@ -63,6 +71,20 @@ function New-Package([string]$name, [int]$type, [string]$command, [scriptblock]$
   $null = $database.Commit()
   foreach ($object in $database, $installer) { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
   $msi
+}
+# The changes that give a package the component codes of $msi.
+function Get-CodesOf([string]$msi) {
+  $installer = New-Object -ComObject WindowsInstaller.Installer
+  $database = $installer.OpenDatabase($msi, 0)
+  $view = $database.OpenView('SELECT `Component`, `ComponentId` FROM `Component`')
+  $null = $view.Execute()
+  while ($record = $view.Fetch()) {
+    $name, $code = 1, 2 | ForEach-Object { $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, $_) }
+    if ($code) { "UPDATE ``Component`` SET ``ComponentId`` = '$code' WHERE ``Component`` = '$name'" }
+    $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($record)
+  }
+  $null = $view.Close()
+  foreach ($object in $view, $database, $installer) { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
 }
 # Programs that the installer runs as the system account, and, with 256, only when it
 # undoes the install.
@@ -594,10 +616,24 @@ if ($Part -eq 'cut-off-removal') {
     Assert-Upgrade 'after a cut before the older version gave up its files' '0.0.2' 'Running'
     Assert-RemovesAll 'after a cut before the older version gave up its files'
   }
+  # The packages released until 2026-12 have the same component codes in every version. The
+  # same cut between two of them leaves files that no uninstall of theirs removes. The next
+  # version has to take them over and remove them.
+  $shared = New-Package 'has-the-codes-of-the-older-one' 19 'never' $atTheEnd -condition '0' -codes '{0A6B7C1E-52D9-4F3B-9E84-1D7C3A9F2B60}' -also (@(Get-CodesOf $old) +
+    "UPDATE ``Property`` SET ``Value`` = '0.0.1' WHERE ``Property`` = 'ProductVersion'")
+  Test-Case 'files without an owner' {
+    Stop-Removal $orphans $shared $false
+    Install '/i' $shared 0
+    Assert-Upgrade 'after a cut between two versions with the same codes' '0.0.1' 'Running'
+    Install '/i' $new 0
+    if (-not (Select-String -LiteralPath $script:log -Pattern 'Disallowing uninstallation of component' -Quiet)) { throw 'the upgrade found no files that are still owned, so this proves nothing' }
+    Assert-Upgrade 'after the next version was installed over files without an owner' '0.0.2' 'Running'
+    Assert-RemovesAll 'after the next version was installed over files without an owner'
+  }
 
   # Windows undoes the cut-off upgrade only after the newer installer has looked for older
   # versions, so that has to stop. The next try finds the older version.
-  $other = New-Package 'an-upgrade-of-its-own' $run $wait $afterRemoval -also "UPDATE ``Property`` SET ``Value`` = '{0A6B7C1E-52D9-4F3B-9E84-1D7C3A9F2B60}' WHERE ``Property`` = 'ProductCode'"
+  $other = New-Package 'an-upgrade-of-its-own' $run $wait $afterRemoval -codes '{B2C41D7E-9A05-4E6B-8F13-52C7D0E8A146}'
   Test-Case 'cut off, then a newer installer' {
     Stop-Removal $old $other $false
     Install '/i' $new 1603

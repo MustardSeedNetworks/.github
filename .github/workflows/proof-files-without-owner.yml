@@ -2,7 +2,7 @@ name: Proof stop after an undone upgrade
 
 on:
   push:
-    branches: [proof/files-without-owner]
+    branches: [proof/parked]
 
 permissions:
   actions: read
