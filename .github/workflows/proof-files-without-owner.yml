@@ -2,7 +2,7 @@ name: Proof stop after an undone upgrade
 
 on:
   push:
-    branches: [proof/parked]
+    branches: [proof/files-without-owner]
 
 permissions:
   actions: read
@@ -224,7 +224,7 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        case: [stop, stop-over-today, others, as-today, stop-shown, others-shown, unreadable]
+        case: [as-today] # the others: 0ba77a0
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
@@ -256,7 +256,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [install, unfinished, failed-upgrade, cut-off-upgrade, cut-off-removal]
+        part: [cut-off-removal] # the others: 0ba77a0
         old: [shared, stop]
       max-parallel: 4
     runs-on: windows-latest
@@ -315,6 +315,7 @@ jobs:
   # The new package with the programs of each product's latest release, over that release.
   released:
     name: Over the released ${{ matrix.name }}
+    if: false # 0ba77a0
     strategy:
       fail-fast: false
       matrix:
@@ -392,7 +393,7 @@ jobs:
   updater:
     name: B updates itself after the cut
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -412,22 +413,19 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          ROOTS: 58c8e877ef18dece9a055cbe974099022c171afb
           GOPROXY: https://proxy.golang.org,direct
           GONOSUMDB: github.com/MustardSeedNetworks/roots
         run: |
           $ErrorActionPreference = 'Stop'
-          $null = New-Item -ItemType Directory -Force dist, trellis/cmd/undoneproof
-          Copy-Item proof/updater/main.go trellis/cmd/undoneproof/main.go
+          $null = New-Item -ItemType Directory -Force dist
           Push-Location trellis
-          go get "github.com/MustardSeedNetworks/roots@$env:ROOTS"; if ($LASTEXITCODE) { throw 'go get' }
           foreach ($v in '99.0.0', '99.0.1') {
             $flag = "-X github.com/MustardSeedNetworks/trellis/internal/version.Version=v$v"
             go build -trimpath -ldflags $flag -o "../dist/$v/trellisd.exe" ./cmd/trellisd; if ($LASTEXITCODE) { throw 'trellisd' }
             go build -trimpath -ldflags "$flag -H=windowsgui" -o "../dist/$v/trellis-scanhelper.exe" ./cmd/trellis-scanhelper; if ($LASTEXITCODE) { throw 'scanhelper' }
           }
-          go build -o ../dist/updater.exe ./cmd/undoneproof; if ($LASTEXITCODE) { throw 'updater' }
           Pop-Location
+          go build -C proof/updater -o ../../dist/updater.exe .; if ($LASTEXITCODE) { throw 'updater' }
           $version = (gh release view -R MustardSeedNetworks/trellis --json tagName --jq .tagName).TrimStart('v')
           gh release download "v$version" -R MustardSeedNetworks/trellis -p "trellisd-$version-windows-amd64.msi" -D dist; if ($LASTEXITCODE) { throw 'download' }
           Move-Item "dist/trellisd-$version-windows-amd64.msi" dist/released.msi
@@ -484,7 +482,7 @@ jobs:
           output: dist/trellisd-99.0.1-windows-amd64.msi
       - name: Cut, update, update
         shell: pwsh
-        timeout-minutes: 35
+        timeout-minutes: 55
         run: ./proof/updater.ps1
       - name: Upload the logs
         if: ${{ !cancelled() }}

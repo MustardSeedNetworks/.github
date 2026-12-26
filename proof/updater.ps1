@@ -18,14 +18,15 @@ function Show-State {
   Get-ChildItem $data -Force | ForEach-Object Name | Sort-Object | Join-String -Separator ' ' | ForEach-Object { "DATA $_" } | Write-Host
   Get-ChildItem "$env:ProgramData\Trellis" -Force -Recurse -Depth 2 -ErrorAction SilentlyContinue | Where-Object FullName -notlike "$data\*" | ForEach-Object { "BESIDE $($_.FullName)" } | Write-Host
 }
-function Run-Updater([string]$running) {
+function Run-Updater([string]$running, [string]$from = $dist) {
   # Which version answers while the updater works.
   $watch = Start-ThreadJob { $was = ''; while ($true) { try { $v = (Invoke-RestMethod https://localhost:8446/__version -SkipCertificateCheck -TimeoutSec 2).version } catch { $v = 'nothing' }; if ($v -ne $was) { "$(Get-Date -Format HH:mm:ss.f) $v"; $was = $v }; Start-Sleep -Milliseconds 100 } }
-  $said = & "$dist\updater.exe" $dist $running 99.0.1 2>&1 | Out-String
+  $said = & "$dist\updater.exe" $from $running 99.0.1 2>&1 | Out-String
   Stop-Job $watch; Write-Host "ANSWERED: $((Receive-Job $watch) -join ' | ')"; Write-Host $said
   $said
 }
 
+$script:i = 0
 $waits = New-Package 'waits-late' $run $wait $atTheEnd -of $b
 Check 'A installs' ((Go '/i' $a) -eq 0) (Get-Listed)
 Check 'A answers' ((Wait-Version $env:RELEASED).TrimStart('v') -eq $env:RELEASED) (Get-Version)
@@ -52,4 +53,40 @@ Check 'with the data' ((Get-Content "$data\note.txt") -eq 'from B') (Get-Content
 Check 'nothing is held' (-not (Test-Path "$data\update-undone.json")) ''
 Show-State
 Check 'the uninstall' ((Go '/x' $c 'PURGE=1') -eq 0 -and -not (Get-Listed) -and -not (Test-Path "$env:ProgramFiles\Trellis\trellisd.exe")) (Get-Listed)
+
+# The update itself is cut off, as by a power cut. The next runs try the same version again,
+# and it may not stay held for something that was not its fault.
+foreach ($place in 'when the older version is gone', 'just before the end') {
+  Write-Host "== the update is cut off $place"
+  $script:i++; $cut = "$PWD\cut-$($script:i)"; $null = New-Item -ItemType Directory $cut
+  Copy-Item $b $cut
+  Copy-Item (New-Package "waits-c-$($script:i)" $run $wait $(if ($place -like 'when*') { $afterRemoval } else { $atTheEnd }) -of $c) "$cut\$(Split-Path $c -Leaf)"
+  Check 'B installs' ((Go '/i' $b) -eq 0) (Get-Listed)
+  Check 'B answers' ((Wait-Version '99.0.0').TrimStart('v') -eq '99.0.0') (Get-Version)
+  Set-Content "$data\note.txt" 'from B'
+  Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue; $null = New-Item $hold -Force
+  $updater = Start-Process "$dist\updater.exe" -PassThru -ArgumentList "`"$cut`"", '99.0.0', '99.0.1' -RedirectStandardError "$logs\cut-$($script:i).err" -RedirectStandardOutput "$logs\cut-$($script:i).out"
+  $end = (Get-Date).AddMinutes(5)
+  while (-not (Test-Path -LiteralPath $marker) -and -not $updater.HasExited -and (Get-Date) -lt $end) { Start-Sleep -Milliseconds 100 }
+  Check 'it got to the cut' (Test-Path -LiteralPath $marker) "updater ended: $($updater.HasExited)"
+  if (-not $updater.HasExited) { Stop-Process -Id $updater.Id -Force }
+  Get-Process msiexec | Stop-Process -Force
+  Remove-Item -LiteralPath $hold
+  if (Test-Path -LiteralPath $marker) { Get-Process -Id ([int](Get-Content $marker)) -ErrorAction SilentlyContinue | Stop-Process -Force }
+  (Get-Service msiserver).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+  Write-Host "on record after the cut: '$(Get-Listed)'"; Show-State
+  foreach ($try in 1..3) {
+    # Like the task after a start: the program that is there, or the one moved aside.
+    $exe = "$env:ProgramFiles\Trellis\trellisd.exe"
+    $is = if ((Test-Path $exe) -and ((& $exe version | Out-String) -match '99\.0\.1')) { '99.0.1' } else { '99.0.0' }
+    $said = Run-Updater $is $cut
+    Write-Host "RESULT try $try after the cut, run by ${is}: $(($said -split "`r?`n" | Where-Object { $_ -match '^(OUTCOME|ERROR)' }) -join ' '); answers $(Get-Version), listed '$(Get-Listed)', held $(Test-Path "$data\update-undone.json")"
+    if ((Get-Version).TrimStart('v') -eq '99.0.1' -and (Get-Listed) -eq '99.0.1') { break }
+  }
+  Check 'C is there in the end' ((Wait-Version '99.0.1').TrimStart('v') -eq '99.0.1' -and (Get-Listed) -eq '99.0.1') "try $try, $(Get-Version), listed $(Get-Listed)"
+  Check 'with the data' ((Get-Content "$data\note.txt") -eq 'from B') (Get-Content "$data\note.txt")
+  Check 'nothing is held' (-not (Test-Path "$data\update-undone.json")) ''
+  Check 'the uninstall' ((Go '/x' $c 'PURGE=1') -eq 0 -and -not (Get-Listed)) (Get-Listed)
+  Clear-Product
+}
 if ($wrong) { exit 1 }

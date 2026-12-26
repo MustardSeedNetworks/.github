@@ -16,8 +16,15 @@ import (
 
 	"github.com/MustardSeedNetworks/roots/pkg/release"
 	"github.com/MustardSeedNetworks/roots/pkg/update"
-	"github.com/MustardSeedNetworks/trellis/internal/updatepolicy"
 )
+
+// product is Trellis's updatepolicy.Product. That does not build with this roots yet.
+var product = update.Product{
+	Name: "trellisd", Repository: "MustardSeedNetworks/trellis", LaunchdLabel: "net.mustardseed.trellis",
+	DarwinBinary: "/Applications/Trellis.app/Contents/MacOS/trellisd", WindowsService: "Trellis", WindowsTask: "Trellis Update",
+	KeepOnRollback: []string{"auth", "setup", "recovery", "capture-adapters", "capture-adapter-selected"},
+	WindowsPackage: update.WindowsPackage{UpgradeCode: "6B0C1C5E-3D0F-4B7A-9E52-7C1F0A84D2B6", InstallDir: "Trellis"},
+}
 
 type folder struct{ dir, latest string }
 
@@ -59,13 +66,13 @@ func main() {
 	dir, running, latest := os.Args[1], os.Args[2], os.Args[3]
 	exe := filepath.Join(os.Getenv("ProgramFiles"), "Trellis", "trellisd.exe")
 	data := filepath.Join(os.Getenv("ProgramData"), "Trellis", "data")
-	method, err := update.Detect(context.Background(), update.ExecRunner, updatepolicy.Product(), "windows", exe, running)
+	method, err := update.Detect(context.Background(), update.ExecRunner, product, "windows", exe, running)
 	if err != nil {
 		fmt.Println("DETECT", err)
 		os.Exit(2)
 	}
 	from := folder{dir, latest}
-	u := &update.Updater{Product: updatepolicy.Product(), Verifier: from, Source: from, Method: method, DataDir: data,
+	u := &update.Updater{Product: product, Verifier: from, Source: from, Method: method, DataDir: data,
 		LockDir: data, Running: running, GOARCH: "amd64", Health: health}
 	installed, err := u.Run(context.Background())
 	st := update.StatusFor(time.Now(), running, installed, err)

@@ -228,6 +228,24 @@ if ($Case -eq 'as-today') {
       $null = Go '/x' (Get-Package 'stop' '0.0.2') 'PURGE=1'; Expect 'then the uninstall' 'none: nothing'
     }
   }
+  # On a new computer Windows has found nothing, and the step gets "" for it. Without the
+  # quotes it would get one argument too few and end every new install.
+  Measure-Case 'an empty list without its quotes' {
+    $bare = New-Package 'without-quotes' 19 'never' $atTheEnd -condition '0' -of (Get-Package 'stop' '0.0.1') -also "UPDATE ``CustomAction`` SET ``Target`` = 'CheckUndone [WIX_UPGRADE_DETECTED]' WHERE ``Action`` = 'CheckUndone'"
+    $code = Go '/i' $bare; Expect "a new install without the quotes, ended with $code" 'none: nothing'
+    if ($code -ne 1603) { $script:wrong++; Write-Host '::error::OTHERWISE it did not fail' }
+    $code = Go '/i' (Get-Package 'stop' '0.0.1'); Expect "a new install with them, ended with $code" '0.0.1: all'
+    $null = Go '/x' (Get-Package 'stop' '0.0.1') 'PURGE=1'
+  }
+  # Two older versions, as an earlier installer could leave them: both are found and replaced.
+  Measure-Case 'two older versions on record' {
+    $beside = New-Package 'beside' 19 'never' $atTheEnd -condition '0' -of (Get-Package 'stop' '0.0.2') -also 'DELETE FROM `Upgrade`', "DELETE FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'CheckUndone'"
+    $null = Go '/i' (Get-Package 'stop' '0.0.1'); $null = Go '/i' $beside; Expect 'both' '0.0.1+0.0.2: all'
+    $code = Go '/i' (Get-Package 'stop' '0.0.3'); Expect "then a newer one, ended with $code" '0.0.3: all'
+    $list = Get-ChildItem $logs -Filter "$Case-$($script:n)-*" | Select-String -Pattern 'WIX_UPGRADE_DETECTED property.*\{.*\};\{' | Select-Object -First 1
+    if ($list) { Write-Host "RESULT $($list.Line)" } else { $script:wrong++; Write-Host '::error::OTHERWISE the list does not have both' }
+    $null = Go '/x' (Get-Package 'stop' '0.0.3') 'PURGE=1'; Expect 'then the uninstall' 'none: nothing'
+  }
   # Whoever answers No gets no install, and can start it again and answer Yes.
   Measure-Case 'cut, then a newer one with a window, and No' {
     $null = Go '/i' (Get-Package 'stop' '0.0.1')
