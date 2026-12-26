@@ -339,7 +339,13 @@ function Assert-RuntimeDirs {
 # instead, so only 0 passes. No /norestart here: the MSI itself must never
 # restart the machine, and Assert-NoRestart checks that it says so.
 function Invoke-Msi([string[]]$arguments, [string]$log) {
-    $p = Start-Process -FilePath msiexec.exe -ArgumentList ($arguments + @('/qn', '/l*v', "`"$log`"")) -Wait -PassThru
+    $all = $arguments + @('/qn', '/l*v', "`"$log`"")
+    $p = Start-Process -FilePath msiexec.exe -ArgumentList $all -Wait -PassThru
+    # 1601: Windows Installer's service could not be reached, so nothing of the package has run.
+    if ($p.ExitCode -eq 1601) {
+        Write-Host "::warning::msiexec $($arguments -join ' ') exited 1601: Windows Installer's service did not answer. Repeating it once."
+        $p = Start-Process -FilePath msiexec.exe -ArgumentList $all -Wait -PassThru
+    }
     $pending = @(Get-PendingRenames)
     if ($p.ExitCode -eq 0 -and -not $pending) { return }
     Get-Content -LiteralPath $log -Tail 80 | Write-Host
@@ -763,6 +769,9 @@ if ($env:PART -in 'all', 'unfinished') {
         while ((Get-Entries) -and -not $upgrade.HasExited) { Start-Sleep -Milliseconds 10 }
         Get-Process msiexec -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
         Get-Process msiexec -ErrorAction SilentlyContinue | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
+        # Windows may still list the service as running after its process is gone. An
+        # install that started in that gap once waited two minutes, then exited 1601.
+        (Get-Service msiserver).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
         if (Get-Entries) { throw "the upgrade was not cut off between the two versions: '$((Get-Entries) -join ', ')' on record" }
         Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'by-hand.log')
         $entries = Get-Entries
