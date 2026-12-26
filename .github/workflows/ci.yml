@@ -147,6 +147,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/repo-checks/test-check-banned-vocabulary.py
+          python3 scripts/repo-checks/test-check-built-in-licenses.py
           python3 scripts/repo-checks/test-check-component-variants.py
           python3 scripts/repo-checks/test-check-output-escaping.py
           python3 scripts/repo-checks/test-check-playwright-pin.py
