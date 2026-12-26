@@ -269,7 +269,7 @@ jobs:
           $text = Get-Content -Raw $file
           $changed = $text.Replace('if !strings.EqualFold(real, s.data) {', 'if real == "" {')
           if ($changed -eq $text) { throw 'the comparison is not there' }
-          Set-Content -NoNewline $file $changed
+          [IO.File]::WriteAllText((Resolve-Path $file).Path, $changed)
           go test -count=1 -run Purge ./internal/msihelper | Tee-Object -Variable said
           if ($LASTEXITCODE -eq 0) { throw 'the tests pass without the comparison' }
           if (-not ($said -match '^\s*--- FAIL')) { throw 'no test failed, so this proves nothing' }
