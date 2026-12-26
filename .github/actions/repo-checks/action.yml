@@ -20,13 +20,13 @@ inputs:
       package-reachability, types-drift, untracked-todo,
       govulncheck, npm-audit, npm-deps, json-casing, openapi-drift, schema-drift,
       token-discipline, release-notes (the
-      pending-release gate), release-go.
+      pending-release gate), release-go, glibc.
       package-reachability, types-drift, openapi-drift, schema-drift, govulncheck and release-go need Go (and
       types-drift Node) set up by the calling job.
     required: true
   args:
     description: >-
-      Arguments for a single check, such as `dist` for release-go or a tag
+      Arguments for a single check, such as `dist` for release-go and glibc, or a tag
       for release-notes. With args, `checks` must name exactly one check.
     required: false
     default: ''
