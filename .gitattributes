@@ -1,0 +1,4 @@
+# A product's shared-check.sh fetches these with git, on Windows too, where Bash
+# cannot read a script with CRLF.
+*.sh text eol=lf
+*.py text eol=lf
