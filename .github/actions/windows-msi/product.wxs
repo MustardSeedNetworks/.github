@@ -254,9 +254,10 @@
     <CustomAction Id="WaitForFiles" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
-    <!-- Two minutes here as well: a program that hangs may not hold the uninstall. -->
+    <!-- Two minutes here as well: a program that hangs may not hold the uninstall.
+         Nor may one that fails, but the log says so. Without its handle there is no exit code. -->
     <SetProperty Id="UntrustCert" Sequence="execute" Before="UntrustCert"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$p = Start-Process (@'&#10;[#ProductExe]&#10;'@) 'install-ca --uninstall' -NoNewWindow -PassThru; if ($p -and -not $p.WaitForExit(120000)) { Write-Output 'The product did not remove its certificate within two minutes. It was ended, and the uninstall goes on. If Windows trusted the certificate, delete it in certlm.msc under Trusted Root Certification Authorities.'; $p.Kill(); $null = $p.WaitForExit(10000) }&quot;" />
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$p = Start-Process (@'&#10;[#ProductExe]&#10;'@) 'install-ca --uninstall' -NoNewWindow -PassThru; $null = $p.Handle; if ($p -and -not $p.WaitForExit(120000)) { Write-Output 'The product did not remove its certificate within two minutes. It was ended, and the uninstall goes on. If Windows trusted the certificate, delete it in certlm.msc under Trusted Root Certification Authorities.'; $p.Kill(); $null = $p.WaitForExit(10000) } elseif (-not $p -or $p.ExitCode) { Write-Output ('The product did not remove its certificate (exit code ' + $p.ExitCode + '), and the uninstall goes on. What it said is above. If Windows trusted the certificate, delete it in certlm.msc under Trusted Root Certification Authorities.') }&quot;" />
     <CustomAction Id="UntrustCert" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
