@@ -1,5 +1,30 @@
 # Changelog
 
+## [2.1.0](https://github.com/MustardSeedNetworks/.github/compare/v2.0.0...v2.1.0) (2026-12-26)
+
+
+### Features
+
+* **release-acceptance:** start the packages on every supported Linux ([#656](https://github.com/MustardSeedNetworks/.github/issues/656)) ([0efa073](https://github.com/MustardSeedNetworks/.github/commit/0efa0735131f943d7f855c5061087bf524f663f0))
+* **repo-checks:** notice a Go test that skips itself in every job ([#652](https://github.com/MustardSeedNetworks/.github/issues/652)) ([784e901](https://github.com/MustardSeedNetworks/.github/commit/784e901fb250733b17a64d165ac30f95608bb1a4))
+
+
+### Bug Fixes
+
+* **windows-msi-smoke:** show the installer logs when a case fails ([#647](https://github.com/MustardSeedNetworks/.github/issues/647)) ([291517d](https://github.com/MustardSeedNetworks/.github/commit/291517dba42072fa54c089ce6e711930dd59b21d)), closes [#646](https://github.com/MustardSeedNetworks/.github/issues/646)
+* **windows-msi:** give each version component codes of its own ([#650](https://github.com/MustardSeedNetworks/.github/issues/650)) ([3740010](https://github.com/MustardSeedNetworks/.github/commit/37400108edc41af526886a3a24d9cd586992582e))
+* **windows-msi:** install the product's license beside its program ([#654](https://github.com/MustardSeedNetworks/.github/issues/654)) ([6e14dbe](https://github.com/MustardSeedNetworks/.github/commit/6e14dbed4b32ba57ceb1ac771adb42dbe50760d8))
+
+
+### Tests
+
+* **acceptance:** check that the update timer repeats after an upgrade ([#649](https://github.com/MustardSeedNetworks/.github/issues/649)) ([1a71531](https://github.com/MustardSeedNetworks/.github/commit/1a71531e5234b22dacdecce239cabae22f394040))
+
+
+### Miscellaneous
+
+* **deps:** pin the shared actions to v2.0.0 ([#644](https://github.com/MustardSeedNetworks/.github/issues/644)) ([ba14eeb](https://github.com/MustardSeedNetworks/.github/commit/ba14eeb74f392424df51a2904b0c6d2920baecfa))
+
 ## [2.0.0](https://github.com/MustardSeedNetworks/.github/compare/v1.42.0...v2.0.0) (2026-12-26)
 
 
