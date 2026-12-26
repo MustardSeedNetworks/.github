@@ -1,0 +1,38 @@
+name: The per-system test must be able to fail
+
+on:
+  push:
+    branches: [proof/linux-systems]
+
+permissions:
+  contents: read
+
+jobs:
+  red:
+    name: Red (${{ matrix.fault }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [none, does-not-start, another-version]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FAULT: ${{ matrix.fault }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Break it
+        run: |
+          case "$FAULT" in
+            does-not-start) sed -i 's/^        self.start()$/&\n        self.sh("systemctl mask stem.service")/' scripts/release-acceptance/systems.py ;;
+            another-version) sed -i 's/wanted = plain(.*/wanted = "0.1.0"/' scripts/release-acceptance/systems.py ;;
+          esac
+          git diff
+      - name: Install and start the packages
+        run: |
+          code=0
+          python3 scripts/release-acceptance/systems.py --system debian-13 --product seed --product stem || code=$?
+          echo "exit $code"
+          if [ "$FAULT" = none ]; then [ $code = 0 ]; else [ $code != 0 ]; fi
