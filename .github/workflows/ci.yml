@@ -115,6 +115,9 @@ jobs:
       - name: Run the release PR freshness tests
         run: python3 scripts/test-release-pr-freshness.py
 
+      - name: Test the stop for overtaken queue runs
+        run: python3 scripts/test-cancel-overtaken-queue-runs.py
+
       # ci-backend's cross-GOOS lint must leave out exactly the packages that
       # need cgo; this runs its real step against a small module (Go comes
       # with the runner image).
