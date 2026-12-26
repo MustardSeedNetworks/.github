@@ -88,6 +88,8 @@ function Test-Case([string]$name, [scriptblock]$case) {
 }
 function Clear-Product {
   Get-Process msiexec -ErrorAction SilentlyContinue | Stop-Process -Force
+  # What was cut off would be undone by the next install, in the middle of its case.
+  Remove-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Installer\InProgress' -Recurse -Force -ErrorAction SilentlyContinue
   Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
     Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'Trellis' } |
     ForEach-Object { Start-Process msiexec.exe -Wait -ArgumentList '/x', $_.PSChildName, 'PURGE=1', '/qn', '/norestart' }
@@ -383,6 +385,41 @@ if ($Part -eq 'cut-off-upgrade') {
       Install-Over $new 0
       Assert-Upgrade "after an upgrade was cut off $where and the one after the next was good" '0.0.2' 'Running'
     }
+  }
+
+  Test-Case 'cut off twice, then failed twice' {
+    Reset-Older
+    Stop-Upgrade $late
+    Stop-Install $cuts[$late]
+    $null = New-Item $fail
+    try {
+      foreach ($try in 'third', 'fourth') {
+        Install-Over $cuts[$late] 1603
+        Assert-Upgrade "after the $try try, with two cut off before" '0.0.1' 'Running'
+      }
+    } finally { Remove-Item -LiteralPath $fail }
+    Install-Over $new 0
+    Assert-Upgrade 'after the fifth try, which was good' '0.0.2' 'Running'
+  }
+
+  # Windows can say that it goes on with an install when there is none to undo. The
+  # notes of an earlier try stay then, but only until the next good upgrade.
+  Test-Case 'told to go on, with nothing cut off' {
+    Reset-Older
+    Stop-Upgrade 'before the new version is there'
+    $noted, $kind = (Get-Item -LiteralPath $kept).GetValue('Trellis'), (Get-Item -LiteralPath $kept).GetValueKind('Trellis')
+    Install-Over $failsLate 1603
+    Assert-Upgrade 'before the install that is told to go on' '0.0.1' 'Running'
+    if (-not (Test-Path -LiteralPath $kept)) { $null = New-Item $kept -Force }
+    Set-ItemProperty -LiteralPath $kept -Name Trellis -Type $kind -Value $noted
+    Install '/i' $failsLate 1603 'RESUME=1'
+    if (-not (Test-Noted)) { throw 'the notes are gone, so this proves nothing' }
+    if ((Get-Listed) -ne '0.0.1') { throw "Windows lists '$(Get-Listed)', want '0.0.1'" }
+    $differ = Compare-Object $script:settings (Get-Settings)
+    if ($differ) { throw "the older version has other settings: $($differ | Out-String)" }
+    Assert-Answer 'after an install that was told to go on' 18446
+    Install-Over $new 0
+    Assert-Upgrade 'after an install that was told to go on, and a good one' '0.0.2' 'Running'
   }
 
   # A second download has another name. Windows refuses it once and puts the older

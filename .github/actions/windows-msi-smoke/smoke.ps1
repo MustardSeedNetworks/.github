@@ -729,7 +729,7 @@ if ($env:PART -in 'all', 'install') {
     }
 
     # A link in the place of the data directory leads to what may not be the product's.
-    # Only one that an administrator made is worth a message.
+    # It stays, whoever made it, and the message says where it leads.
     foreach ($owner in 'S-1-5-32-545', 'S-1-5-32-544') {
         Test-Case "PURGE=1 with a link of $owner in the place of the data" {
             Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs "linked-install-$owner.log")
@@ -743,14 +743,7 @@ if ($env:PART -in 'all', 'install') {
             if ($LASTEXITCODE -ne 0) { throw "icacls could not change the owner of the link at $dataDir" }
             if ((Get-Acl -LiteralPath $moved).Sddl -ne $access) { throw "icacls changed $moved and not the link to it" }
             $log = Join-Path $logs "linked-$owner.log"
-            if ($owner -eq 'S-1-5-32-544') {
-                Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') $log "$dataDir was not removed", "it leads to $moved"
-            } else {
-                Set-Unfinished 'fails'
-                Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') $log 'certlm.msc'
-                if ((Get-Content -Raw -LiteralPath $leftFile).Contains("$dataDir was not removed")) { throw "$leftFile tells the user to look at a link that is not the product's" }
-                if (-not (Select-String -LiteralPath $log -SimpleMatch "QuietExec:  Left alone, not the product's: $dataDir" -Quiet)) { throw "$log does not say that the link at $dataDir was left alone" }
-            }
+            Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') $log "$dataDir was not removed", "it leads to $moved"
             if (-not (Test-Path -LiteralPath (Join-Path $moved 'keep.txt'))) { throw "PURGE=1 deleted through a link in the place of $dataDir" }
             if (-not (Test-Path -LiteralPath $dataDir)) { throw "PURGE=1 removed the link at $dataDir" }
             (Get-Item -LiteralPath $dataDir -Force).Delete()
