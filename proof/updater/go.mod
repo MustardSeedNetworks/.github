@@ -2,7 +2,7 @@ module undoneproof
 
 go 1.27.5
 
-require github.com/MustardSeedNetworks/roots v0.80.1-0.20261226183313-637f8dd7ab34
+require github.com/MustardSeedNetworks/roots v0.80.1-0.20261226200748-3207773896bd
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
