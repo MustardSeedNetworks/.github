@@ -2,7 +2,7 @@ name: Proof that the cases notice a break
 
 on:
   push:
-    branches: [proof/files-without-owner]
+    branches: [proof/parked] # ran at 214b872
 
 permissions:
   actions: read
