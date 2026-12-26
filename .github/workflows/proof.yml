@@ -336,6 +336,34 @@ jobs:
           shortcut-args: open
           output: dist/newer.msi
 
+      - name: Build one more, for an upgrade between two with this installer
+        if: matrix.product == 'Seed'
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: ${{ matrix.product }}
+          version: 99.0.1
+          upgrade-code: ${{ matrix.code }}
+          go-module: .github/actions/windows-msi-smoke/helper
+          binary: dist/${{ matrix.exe }}
+          binary-name: ${{ matrix.exe }}
+          install-dir-name: ${{ matrix.product }}
+          data-dir-name: ${{ matrix.data }}
+          service-name: ${{ matrix.service }}
+          service-display-name: ${{ matrix.display }}
+          service-description: ${{ matrix.description }}
+          port: ${{ matrix.port }}
+          npcap: ${{ matrix.npcap }}
+          update-task-name: ${{ matrix.product }} Update
+          update-task-args: update --scheduled
+          boot-task-name: ${{ matrix.product }} Update after start
+          boot-task-args: update --settle
+          extra-binaries: ${{ matrix.extra }}
+          run-key-name: ${{ matrix.run }}
+          run-key-target: ${{ matrix.target }}
+          extra-dirs: ${{ matrix.dirs }}
+          shortcut-args: open
+          output: dist/newest.msi
+
       - name: Upgrade
         shell: pwsh
         env:
@@ -354,7 +382,7 @@ jobs:
           PRODUCT: ${{ matrix.product }}
           SERVICE: ${{ matrix.service }}
           DATA: ${{ matrix.data }}
-        run: ./proof/linked.ps1 -Old "$PWD\dist\$env:MSI" -New "$PWD\dist\newer.msi" -Product $env:PRODUCT -Service $env:SERVICE -Data $env:DATA
+        run: ./proof/linked.ps1 -Old "$PWD\dist\$env:MSI" -New "$PWD\dist\newer.msi" -Newest "$PWD\dist\newest.msi" -Product $env:PRODUCT -Service $env:SERVICE -Data $env:DATA
 
       - name: Upload the MSI logs
         if: ${{ !cancelled() }}

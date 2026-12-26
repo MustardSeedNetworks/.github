@@ -3,7 +3,7 @@
   place of the data folder, says whether the link is still there, and if it is not,
   repairs it as the troubleshooting page would say. For a throwaway runner only.
 #>
-param([string]$Old, [string]$New, [string]$Product, [string]$Service, [string]$Data)
+param([string]$Old, [string]$New, [string]$Newest, [string]$Product, [string]$Service, [string]$Data)
 $ErrorActionPreference = 'Stop'
 $folder = "$env:ProgramData\$Data"
 $moved = "$env:SystemDrive\moved-$Data"
@@ -34,6 +34,7 @@ Set-Content "$moved\marker.txt" 'moved'
 New-Link
 $ran = Test-Runs
 "LINK $Product runs on data behind an administrator's link: $ran"
+if (-not $ran) { Get-WinEvent -LogName Application -MaxEvents 60 | Where-Object Message -Match $Service | Select-Object -First 4 | ForEach-Object { "EVENT $($_.Message)" } }
 Install 'linked-upgrade' '/i' $New
 $there = [bool](Get-Item -LiteralPath $folder -Force).LinkType
 "LINK $Product after the upgrade from the published package: the link is $(if ($there) { 'there' } else { 'gone' }), the data are $(if (Test-Path "$folder\marker.txt") { 'seen' } else { 'not seen' }), $moved is $(if (Test-Path "$moved\marker.txt") { 'whole' } else { 'gone' })"
@@ -44,6 +45,14 @@ if (-not $there) {
   $runs = Test-Runs
   "LINK $Product after the repair: runs $runs, the data are $(if (Test-Path "$folder\marker.txt") { 'seen' } else { 'not seen' })"
   if ($runs -ne $ran -or -not (Test-Path "$folder\marker.txt")) { throw 'the repair does not work' }
+}
+if (Test-Path -LiteralPath $Newest) {
+  Install 'linked-second-upgrade' '/i' $Newest
+  if (-not (Get-Item -LiteralPath $folder -Force).LinkType -or -not (Test-Path "$folder\marker.txt")) { throw 'an upgrade between two packages with this installer removed the link or the data' }
+  Start-Sleep 15
+  if ((Get-Service $Service).Status -ne 'Running') { throw 'the service does not run after the second upgrade' }
+  "LINK $Product after an upgrade between two packages with this installer: the link is there, the data are seen, the service runs"
+  $New = $Newest
 }
 # The product does not read its record of trusted certificates behind a link, so the
 # removal says what to look at.
