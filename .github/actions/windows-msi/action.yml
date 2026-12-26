@@ -244,7 +244,7 @@ runs:
         $said
         if ($said -match 'no required module provides package|does not contain package') {
           $has = go list -C $env:GO_MODULE -m -f '{{.Version}}' github.com/MustardSeedNetworks/roots
-          throw "$env:PRODUCT needs github.com/MustardSeedNetworks/roots v0.81.0 or newer for this version of the windows-msi action, and its go.mod has '$has'. Raise roots in the same change, or before it."
+          throw "$env:PRODUCT needs github.com/MustardSeedNetworks/roots v0.80.0 or newer for this version of the windows-msi action, and its go.mod has '$has'. Raise roots in the same change, or before it."
         }
         if ($status -ne 0) { throw "the installer's own program does not build ($status)" }
         # It refuses names that are not plain, and folders that are not the product's.

@@ -1,0 +1,177 @@
+name: Proof of files after an upgrade
+
+on:
+  push:
+    branches: [proof/parked]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  files:
+    name: Files after an upgrade
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: fix/component-codes
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/trellis
+          ref: main
+          path: trellis
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: main
+          path: today
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: proof/files-without-owner
+          path: proof-branch
+
+      - name: Collect programs with a version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $null = New-Item -ItemType Directory -Force dist\lower, dist\higher
+          $windows = "$env:SystemRoot\System32\whoami.exe"
+          $git = "$env:ProgramFiles\Git\cmd\git.exe"
+          Copy-Item $windows dist\same.exe
+          Copy-Item $windows dist\lower.exe
+          Copy-Item $git dist\lower\lower.exe
+          Copy-Item $git dist\higher.exe
+          Copy-Item $windows dist\higher\higher.exe
+          foreach ($file in $windows, $git) { "$file $((Get-Item $file).VersionInfo.FileVersion)" }
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: trellis/go.mod
+          cache: false
+
+      - name: Build Trellis for Windows
+        shell: pwsh
+        working-directory: trellis
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go build -trimpath -o ..\dist\trellisd.exe ./cmd/trellisd
+          if ($LASTEXITCODE -ne 0) { throw "go build trellisd failed ($LASTEXITCODE)" }
+          go build -trimpath -ldflags "-H=windowsgui" -o ..\dist\trellis-scanhelper.exe ./cmd/trellis-scanhelper
+          if ($LASTEXITCODE -ne 0) { throw "go build trellis-scanhelper failed ($LASTEXITCODE)" }
+
+      - name: Build today-0.0.1
+        uses: ./today/.github/actions/windows-msi
+        with:
+          product-name: Trellis
+          version: 0.0.1
+          upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
+          go-module: today/.github/actions/windows-msi-smoke/helper
+          binary: dist/trellisd.exe
+          binary-name: trellisd.exe
+          install-dir-name: Trellis
+          data-dir-name: Trellis
+          service-name: Trellis
+          service-display-name: Trellis
+          service-description: Trellis Wi-Fi survey service (windows-msi self-test)
+          port: '8446'
+          npcap: 'true'
+          extra-binaries: |
+            dist/trellis-scanhelper.exe=trellis-scanhelper.exe
+            dist/same.exe=same.exe
+            dist/lower.exe=lower.exe
+            dist/higher.exe=higher.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          output: dist/today-0.0.1.msi
+
+      - name: Build today-0.0.2
+        uses: ./today/.github/actions/windows-msi
+        with:
+          product-name: Trellis
+          version: 0.0.2
+          upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
+          go-module: today/.github/actions/windows-msi-smoke/helper
+          binary: dist/trellisd.exe
+          binary-name: trellisd.exe
+          install-dir-name: Trellis
+          data-dir-name: Trellis
+          service-name: Trellis
+          service-display-name: Trellis
+          service-description: Trellis Wi-Fi survey service (windows-msi self-test)
+          port: '8446'
+          npcap: 'true'
+          extra-binaries: |
+            dist/trellis-scanhelper.exe=trellis-scanhelper.exe
+            dist/same.exe=same.exe
+            dist/lower/lower.exe=lower.exe
+            dist/higher/higher.exe=higher.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          output: dist/today-0.0.2.msi
+
+      - name: Build own-0.0.1
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: Trellis
+          version: 0.0.1
+          upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
+          go-module: .github/actions/windows-msi-smoke/helper
+          binary: dist/trellisd.exe
+          binary-name: trellisd.exe
+          install-dir-name: Trellis
+          data-dir-name: Trellis
+          service-name: Trellis
+          service-display-name: Trellis
+          service-description: Trellis Wi-Fi survey service (windows-msi self-test)
+          port: '8446'
+          npcap: 'true'
+          extra-binaries: |
+            dist/trellis-scanhelper.exe=trellis-scanhelper.exe
+            dist/same.exe=same.exe
+            dist/lower.exe=lower.exe
+            dist/higher.exe=higher.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          output: dist/own-0.0.1.msi
+
+      - name: Build own-0.0.2
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: Trellis
+          version: 0.0.2
+          upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
+          go-module: .github/actions/windows-msi-smoke/helper
+          binary: dist/trellisd.exe
+          binary-name: trellisd.exe
+          install-dir-name: Trellis
+          data-dir-name: Trellis
+          service-name: Trellis
+          service-display-name: Trellis
+          service-description: Trellis Wi-Fi survey service (windows-msi self-test)
+          port: '8446'
+          npcap: 'true'
+          extra-binaries: |
+            dist/trellis-scanhelper.exe=trellis-scanhelper.exe
+            dist/same.exe=same.exe
+            dist/lower/lower.exe=lower.exe
+            dist/higher/higher.exe=higher.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          output: dist/own-0.0.2.msi
+
+      - name: Upgrade and look at the files
+        shell: pwsh
+        run: ./proof-branch/proof/files.ps1
+
+      - name: Upload the MSI logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files-logs
+          path: ${{ runner.temp }}/msi-logs
+          retention-days: 7

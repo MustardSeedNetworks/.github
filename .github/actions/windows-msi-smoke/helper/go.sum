@@ -1,11 +1,7 @@
 filippo.io/edwards25519 v1.2.0 h1:crnVqOiS4jqYleHd9vaKZ+HKtHfllngJIiOpNpoJsjo=
 filippo.io/edwards25519 v1.2.0/go.mod h1:xzAOLCNug/yB62zG1bQ8uziwrIqIuxhctzJT18Q77mc=
-github.com/MustardSeedNetworks/roots v0.80.0 h1:+ngNOXtXy3swJgpwF+FDNc5ZMMIkHcWDh7oFRujv0RI=
-github.com/MustardSeedNetworks/roots v0.80.0/go.mod h1:sKOPrYEe5B9E0UVT5PIDFY1PGG0HqyIzJdwVFoll8U8=
-github.com/MustardSeedNetworks/roots v0.80.1-0.20261226182459-1bc9d7f6c1a4 h1:fla95NlF8Oax/78ps5iiLYelRmV++Mjq2j2M3AmHmNI=
-github.com/MustardSeedNetworks/roots v0.80.1-0.20261226182459-1bc9d7f6c1a4/go.mod h1:sKOPrYEe5B9E0UVT5PIDFY1PGG0HqyIzJdwVFoll8U8=
-github.com/MustardSeedNetworks/roots v0.80.1-0.20261226183313-637f8dd7ab34 h1:9gCxj901er1rImniJIgPLvgYNFHGamXuiLwR4546r4U=
-github.com/MustardSeedNetworks/roots v0.80.1-0.20261226183313-637f8dd7ab34/go.mod h1:sKOPrYEe5B9E0UVT5PIDFY1PGG0HqyIzJdwVFoll8U8=
+github.com/MustardSeedNetworks/roots v0.80.1-0.20261226172344-58c8e877ef18 h1:XNjmCNkk6BAlomzGM9Qjm8L91IvMbijy331b2NoQQLg=
+github.com/MustardSeedNetworks/roots v0.80.1-0.20261226172344-58c8e877ef18/go.mod h1:sKOPrYEe5B9E0UVT5PIDFY1PGG0HqyIzJdwVFoll8U8=
 github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 h1:DklsrG3dyBCFEj5IhUbnKptjxatkF07cF2ak3yi77so=
 github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2/go.mod h1:WaHUgvxTVq04UNunO+XhnAqY/wQc+bxr74GqbsZ/Jqw=
 github.com/cenkalti/backoff/v5 v5.0.3 h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1xcsSM=

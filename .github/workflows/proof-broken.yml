@@ -1,0 +1,234 @@
+name: Proof that the cases notice a break
+
+on:
+  push:
+    branches: [proof/parked]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  windows-msi-package:
+    name: Package (${{ matrix.broken }})
+    strategy:
+      fail-fast: false
+      matrix:
+        broken: [shared-codes]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: fix/component-codes
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/trellis
+          ref: main
+          path: trellis
+
+      - name: Break what the case guards
+        shell: python
+        env:
+          BROKEN: ${{ matrix.broken }}
+        run: |
+          import os
+          file, was, now = {
+              # Removing one of two entries no longer asks whether the program goes.
+              "program-goes": ("product.wxs", 'Uninstalling = REMOVE~="ALL" AND $Binary=2 AND', 'Uninstalling = REMOVE~="ALL" AND'),
+              # Every version has the same component codes again.
+              "shared-codes": ("action.yml", "ToUpperInvariant())/$version", "ToUpperInvariant())"),
+          }[os.environ["BROKEN"]]
+          path = ".github/actions/windows-msi/" + file
+          with open(path, encoding="utf-8", newline="") as f: text = f.read()
+          assert text.count(was) == 1, was
+          with open(path, "w", encoding="utf-8", newline="") as f: f.write(text.replace(was, now))
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: trellis/go.mod
+          cache: false
+
+      - name: Build Trellis for Windows
+        shell: pwsh
+        working-directory: trellis
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go build -trimpath -o ..\dist\trellisd.exe ./cmd/trellisd
+          if ($LASTEXITCODE -ne 0) { throw "go build trellisd failed ($LASTEXITCODE)" }
+          go build -trimpath -ldflags "-H=windowsgui" -o ..\dist\trellis-scanhelper.exe ./cmd/trellis-scanhelper
+          if ($LASTEXITCODE -ne 0) { throw "go build trellis-scanhelper failed ($LASTEXITCODE)" }
+
+      - name: Build the MSI
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: Trellis
+          version: 0.0.1
+          upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
+          go-module: .github/actions/windows-msi-smoke/helper
+          binary: dist/trellisd.exe
+          binary-name: trellisd.exe
+          install-dir-name: Trellis
+          data-dir-name: Trellis
+          service-name: Trellis
+          service-display-name: Trellis
+          service-description: Trellis Wi-Fi survey service (windows-msi self-test)
+          port: '8446'
+          # `--version` stands in for the product's own update verbs.
+          update-task-name: Trellis Update
+          update-task-args: --version
+          boot-task-name: Trellis Update after start
+          boot-task-args: --version
+          extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
+          run-key-name: TrellisScanHelper
+          run-key-target: trellis-scanhelper.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          shortcut-args: open
+          icon: trellis/ui/public/favicon.ico
+          output: dist/trellis-selftest.msi
+
+      - name: Build a later version of the MSI
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: Trellis
+          version: 0.0.2
+          upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
+          go-module: .github/actions/windows-msi-smoke/helper
+          binary: dist/trellisd.exe
+          binary-name: trellisd.exe
+          install-dir-name: Trellis
+          data-dir-name: Trellis
+          service-name: Trellis
+          service-display-name: Trellis
+          service-description: Trellis Wi-Fi survey service (windows-msi self-test)
+          port: '8446'
+          # `--version` stands in for the product's own update verbs.
+          update-task-name: Trellis Update
+          update-task-args: --version
+          boot-task-name: Trellis Update after start
+          boot-task-args: --version
+          extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
+          run-key-name: TrellisScanHelper
+          run-key-target: trellis-scanhelper.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          shortcut-args: open
+          icon: trellis/ui/public/favicon.ico
+          output: dist/trellis-selftest-newer.msi
+
+      - name: Hand the packages to the tests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: broken-${{ matrix.broken }}
+          path: dist/*.msi
+          if-no-files-found: error
+          retention-days: 1
+
+  windows-msi-self-test:
+    name: ${{ matrix.part }} with ${{ matrix.broken }}
+    needs: windows-msi-package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: cut-off-removal, broken: shared-codes}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: fix/component-codes
+
+      - name: Fetch the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: broken-${{ matrix.broken }}
+          path: dist
+
+      - name: Install, check, uninstall
+        if: "!contains(matrix.part, '-')"
+        uses: ./.github/actions/windows-msi-smoke
+        with:
+          part: ${{ matrix.part }}
+          msi: dist/trellis-selftest.msi
+          newer-msi: dist/trellis-selftest-newer.msi
+          product-name: Trellis
+          binary-name: trellisd.exe
+          install-dir-name: Trellis
+          data-dir-name: Trellis
+          service-name: Trellis
+          port: '8446'
+          update-task-name: Trellis Update
+          boot-task-name: Trellis Update after start
+          extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
+          run-key-name: TrellisScanHelper
+          run-key-target: trellis-scanhelper.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          shortcut-args: open
+          icon: 'true'
+
+      # msiexec's command line can choose the folder.
+      - name: Install into a folder whose name needs quoting
+        if: matrix.part == 'install'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = "$env:SystemDrive\It's 100% R&D"
+          $program = "$folder\trellisd.exe"
+          function Install([string[]]$arguments) {
+            $log = "$env:RUNNER_TEMP\msi-logs\odd-folder-$([guid]::NewGuid()).log"
+            $status = (Start-Process msiexec.exe -Wait -PassThru -ArgumentList ($arguments + '/qn', '/norestart', '/l*v', "`"$log`"")).ExitCode
+            if ($status -ne 0) { Get-Content -LiteralPath $log -Tail 80 | Write-Host; throw "msiexec $arguments ended with $status" }
+          }
+          function Get-TaskResult([string]$name) {
+            Start-ScheduledTask -TaskName $name
+            $end = (Get-Date).AddSeconds(60)
+            do { Start-Sleep 1; $state = (Get-ScheduledTask -TaskName $name).State } while ($state -eq 'Running' -and (Get-Date) -lt $end)
+            if ($state -eq 'Running') { throw "'$name' still runs after a minute" }
+            (Get-ScheduledTaskInfo -TaskName $name).LastTaskResult
+          }
+          $msi = "`"$PWD\dist\trellis-selftest.msi`""
+          Install '/i', $msi, "INSTALLFOLDER=`"$folder`"", 'OPENSETUP=0'
+          if ((Get-CimInstance Win32_Service -Filter "Name='Trellis'").PathName -notlike "*$program*") { throw 'the service does not run from the folder' }
+          foreach ($name in 'Trellis Update', 'Trellis Update after start') {
+            $result = Get-TaskResult $name
+            if ($result -ne 0) { throw "'$name' returned $result" }
+            # The stand-in for the program that an update moved aside always fails.
+            Copy-Item "$env:SystemRoot\System32\whoami.exe" "$program.old"
+            New-Item "$program.old.json" | Out-Null
+            if ((Get-TaskResult $name) -eq 0) { throw "'$name' did not start the program that an update moved aside" }
+            Remove-Item "$program.old*"
+          }
+          Install '/x', $msi
+          if (Test-Path -LiteralPath $folder) { throw "the uninstall left $folder" }
+          if (Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -EQ 'CN=trellisd') { throw 'the uninstall left the certificate trusted' }
+
+      - name: Only the later of the two cases
+        shell: python
+        run: |
+          path = "scripts/test-windows-msi-upgrade.ps1"
+          was = "Test-Case 'cut off before the older version gives up its files' {"
+          with open(path, encoding="utf-8", newline="") as f: text = f.read()
+          assert text.count(was) == 1
+          with open(path, "w", encoding="utf-8", newline="") as f: f.write(text.replace(was, "$null = {"))
+
+      - name: Upgrade a service that an operator has set up
+        if: contains(matrix.part, '-')
+        shell: pwsh
+        env:
+          PART: ${{ matrix.part }}
+        run: ./scripts/test-windows-msi-upgrade.ps1 -Part $env:PART
+
+      # Also of a good run: only the log tells what a slow install waited for.
+      - name: Upload the MSI logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: broken-logs-${{ matrix.part }}
+          path: ${{ runner.temp }}/msi-logs
+          retention-days: 7
+

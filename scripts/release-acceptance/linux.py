@@ -106,12 +106,6 @@ RUN dnf install -y systemd dbus-daemon curl ca-certificates xdg-utils glib2 \\
     },
 }
 
-# The first release whose <service>-update-boot.timer comes every five minutes. A package has to
-# restart a timer that has fired since the boot, or that one ignores its new file until the next boot.
-# What a dry run built has no version to compare and counts as having it: a run by hand on a commit
-# from before that release is red without a fault.
-REPEATS = {"seed": "0.311.0", "stem": "0.58.0"}
-
 # A desktop user whose browser records the address it was asked to open.
 DESKTOP_USER = """
 RUN useradd -m desk && printf '#!/bin/sh\\necho "$1" >> /tmp/opened\\n' > /usr/local/bin/record-browser \\
@@ -184,11 +178,11 @@ class Acceptance(Report):
     def package(self, product: Product, which: int) -> str:
         return shlex.quote(f"/packages/{product.name}/{self.versions[product.name][which]}/{self.distro}")
 
-    def install(self, products: list[Product], which: int, *options: str) -> str:
+    def install(self, products: list[Product], which: int) -> str:
         files = " ".join(f"{self.package(p, which)}/*" for p in products)
         # A dry run's version sorts below the release it upgrades from.
         older = self.spec["older"] if any(self.versions[p.name][which].startswith(DRY_RUN) for p in products) else ""
-        run = self.sh(f"{self.spec['install']} {' '.join(options)} {older} {files} 2>&1", timeout=900)
+        run = self.sh(f"{self.spec['install']} {older} {files} 2>&1", timeout=900)
         names = ", ".join(p.name for p in products)
         self.check(run.returncode == 0, f"install {names} {('previous', 'new', 'older')[which]} release", run.stdout[-1500:])
         return run.stdout
@@ -400,47 +394,6 @@ systemctl daemon-reload; systemctl restart {product.service}""")
                 self.sh(f"rm -rf {product.data} /etc/{product.name} /etc/{product.name}-policy /var/log/{product.name}; userdel {product.name}")
             self.compare(before, self.snapshot(), "After an uninstall and deleting the data")
 
-    def next_run(self, timer: str) -> float | None:
-        """In how many seconds systemd starts the timer's service, or None if it never will."""
-        listed = self.sh(f"systemctl list-timers --all -o json {timer}; date +%s.%N").stdout.splitlines()
-        planned = json.loads(listed[0])
-        return planned[0]["next"] / 1e6 - float(listed[-1]) if planned and planned[0]["next"] else None
-
-    def let_fire(self, timer: str) -> None:
-        """Has the timer of the release that is installed run once, as it has on a host that was up for a while."""
-        self.sh(f"systemctl start {timer}")
-        # It runs two minutes after the boot, up to ten seconds late, and gets 20 more on a slow runner.
-        fired = self.sh(f"for _ in $(seq 150); do [ \"$(systemctl show -p LastTriggerUSecMonotonic --value {timer})\" != 0 ] && exit 0; sleep 1; done; exit 1")
-        if fired.returncode:
-            raise RuntimeError(f"{timer} did not run within 150 s; it is due two minutes after the boot")
-
-    def repeats(self, product: Product, old: str) -> None:
-        """The timer that fired under the old release runs again within the new one's five minutes."""
-        left = None
-        for _ in range(30):
-            left = self.next_run(f"{product.service}-update-boot.timer")
-            if left is not None:
-                break
-            time.sleep(1)
-        # The minutes and the timer's accuracy.
-        self.check(left is not None and 0 < left <= 310, f"{product.name}: {timer_repeats(old)}",
-                   "no run is planned" if left is None else f"the next run is in {left:.0f} s")
-
-    def kept_off(self, product: Product, old: str) -> None:
-        """An upgrade starts neither a timer that was stopped nor one that was masked.
-
-        It stays masked, so this comes last in its container: no purge or comparison follows there.
-        """
-        timer = f"{product.service}-update-boot.timer"
-        active = self.sh(f"systemctl is-active {timer}").stdout.strip()
-        self.check(active == "inactive", f"{product.name}: {STAYS_STOPPED} ({old})", f"it is {active}")
-        # A second installation of the same package is an upgrade to dpkg. systemd calls a timer that is
-        # masked while it runs failed, so it is stopped first.
-        self.sh(f"systemctl stop {timer}; systemctl mask {timer}")
-        self.install([product], 1, "--reinstall")
-        state = " ".join(self.sh(f"systemctl is-enabled {timer}; systemctl is-active {timer}").stdout.split())
-        self.check(state == "masked inactive", f"{product.name}: {STAYS_MASKED}", f"it is {state}")
-
     def upgrade(self, start: int = 0) -> None:
         """Installs the new release over the previous one, or with start 2 over the one before that."""
         self.start()
@@ -453,12 +406,6 @@ systemctl daemon-reload; systemctl restart {product.service}""")
             chosen = self.sh(settings).stdout
             certificate = self.fingerprint(product)
             name = self.rename(OTHER_NAME)
-            timer = f"{product.service}-update-boot.timer"
-            with_timer = repeats_from(product.name, new)
-            if with_timer and start == 0:
-                self.let_fire(timer)
-            elif with_timer and self.distro == "ubuntu":
-                self.sh(f"systemctl start {timer}; systemctl stop {timer}")
             output = self.install([product], 1)
             self.wait_up(product)
             self.kept_certificate(product.name, old, certificate, self.fingerprint(product))
@@ -471,10 +418,6 @@ systemctl daemon-reload; systemctl restart {product.service}""")
             self.check(now == chosen if chosen else not now or json.loads(now).get("mode") == "off",
                        f"{product.name}: the upgrade from {old} keeps the choice about updates", f"was {chosen or 'none'}, is {now or 'none'}")
             self.sign_in(product, f"after the upgrade from {old}")
-            if with_timer and start == 0:
-                self.repeats(product, old)
-            elif with_timer and self.distro == "ubuntu":
-                self.kept_off(product, old)
             if product.name == "trellis" and start == 0:
                 self.reachable(product)
             self.rename(name)
@@ -588,22 +531,6 @@ systemctl start {product.service}-update.path; exit $code""", timeout=1200)
         self.sign_in(product, f"after {after} was rolled back")
 
 
-STAYS_STOPPED = "an upgrade leaves the update timer stopped"
-STAYS_MASKED = "an upgrade leaves the update timer masked"
-
-
-def timer_repeats(old: str) -> str:
-    return f"the update timer that ran under {old} runs every five minutes after the upgrade"
-
-
-def repeats_from(product: str, release: str) -> bool:
-    """Whether the release is one whose update timer repeats. What a dry run built always is."""
-    first = REPEATS.get(product)
-    if first is None or release.startswith(DRY_RUN):
-        return first is not None
-    return tuple(map(int, plain(release).split("."))) >= tuple(map(int, first.split(".")))
-
-
 def required(distro: str, products: list[Product], versions: dict[str, tuple[str, ...]], gate: bool, manual: bool = False) -> list[str]:
     """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
     names = []
@@ -636,12 +563,6 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
                        f"the upgrade from {start} offers no new setup link", f"the upgrade from {start} keeps its data, settings and logs",
                        f"the upgrade from {start} keeps the choice about updates", kept_certificate(start),
                        f"sign-in works after the upgrade from {start}"]
-        with_timer = repeats_from(product.name, new)
-        again = with_timer and distro == "ubuntu"
-        if with_timer:
-            checks.append(timer_repeats(old))
-        if again:
-            checks += [f"{STAYS_STOPPED} ({older})", STAYS_MASKED]
         if manual:
             checks += [*first_run, turned_down(old, new), "a refused update keeps its data, settings and logs", "sign-in works after a refused update"]
         elif gate:
@@ -654,7 +575,7 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
                        *first_run, f"the update gets as far as starting {new}",
                        f"an update to {new} that does not start is undone, and {old} runs again", "sign-in works after an update that was undone"]
         names += [f"{product.name}: {check}" for check in checks]
-        names += [f"install {product.name} new release"] * (5 if again else 4) + [f"install {product.name} older release"] + [f"install {product.name} previous release"] * (2 if manual else 3 if gate else 1)
+        names += [f"install {product.name} new release"] * 4 + [f"install {product.name} older release"] + [f"install {product.name} previous release"] * (2 if manual else 3 if gate else 1)
     names.append(f"After {'a purge' if distro == 'ubuntu' else 'an uninstall and deleting the data'}, the system is as it was before the install")
     return names + ["purge"] * (distro == "ubuntu")
 

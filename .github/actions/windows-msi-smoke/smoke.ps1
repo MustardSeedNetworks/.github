@@ -873,8 +873,7 @@ if ($env:PART -in 'all', 'unfinished') {
 
         Test-Case 'two versions on record' {
             # The newer package, except that it looks for no other version and, like the
-            # packages of that time, has the older one's component codes. CheckUndone
-            # would stop it: here Windows is meant to miss a version that is installed.
+            # packages of that time, has the older one's component codes.
             $besides = Join-Path $env:RUNNER_TEMP 'besides.msi'
             Copy-Item -LiteralPath $msi -Destination $besides
             $installer = New-Object -ComObject WindowsInstaller.Installer
