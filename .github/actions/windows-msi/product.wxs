@@ -208,9 +208,16 @@
     <CustomAction Id="ForgetUpdate" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="commit"
                   Impersonate="no" Return="ignore" />
 
-    <SetProperty Id="OpenSetup" Value="&quot;[#ProductExe]&quot; setup link --open --wait 60s" Before="OpenSetup" Sequence="execute" />
-    <CustomAction Id="OpenSetup" BinaryRef="Wix4UtilCA_X64" DllEntry="WixSilentExec" Execute="deferred"
-                  Impersonate="no" Return="ignore" />
+    <!-- In a window the installer starts these two last and does not wait for them: each can
+         take a minute, and until the installer has ended Windows can still undo it all, after
+         a cut-off even when another product is installed. One command, because the browser
+         must not open before the certificate is trusted. -->
+    <SetProperty Id="TrustAfter" Value="&quot;[#ProductExe]&quot; install-ca --wait 60s &amp; " After="CostFinalize" Sequence="execute"
+                 Condition="TRUSTCERT = &quot;1&quot;" />
+    <SetProperty Id="OpenAfter" Value="&quot;[#ProductExe]&quot; setup link --open --wait 60s" After="CostFinalize" Sequence="execute"
+                 Condition="OPENSETUP = &quot;1&quot; AND UILevel &gt;= 5 AND NOT Installed" />
+    <CustomAction Id="WelcomeAtEnd" Directory="System64Folder" Execute="commit" Impersonate="no" Return="asyncNoWait"
+                  ExeCommand="&quot;[System64Folder]cmd.exe&quot; /d /s /c &quot;[TrustAfter][OpenAfter]&quot;" />
 
 <?if $(var.Npcap) = "yes" ?>
     <!-- After InstallFinalize, as the operator in their session, so the
@@ -248,7 +255,8 @@
       <Custom Action="DiscardSettingsAtEnd" After="ForgetServiceAtEnd" Condition="$(var.Uninstalling)" />
       <Custom Action="FinishInstallAtEnd" After="DiscardSettingsAtEnd" Condition="$(var.Installing)" />
       <Custom Action="FinishAtEnd" After="FinishInstallAtEnd" Condition="NOT ($(var.Installing))" />
-      <Custom Action="UndoServiceOnUndo" After="FinishAtEnd" Condition="NOT RESUME AND ($(var.Installing))" />
+      <Custom Action="WelcomeAtEnd" After="FinishAtEnd" Condition="(TrustAfter OR OpenAfter) AND UILevel &gt;= 3 AND $(var.Installing)" />
+      <Custom Action="UndoServiceOnUndo" After="WelcomeAtEnd" Condition="NOT RESUME AND ($(var.Installing))" />
       <Custom Action="UndoResumedOnUndo" After="UndoServiceOnUndo" Condition="RESUME AND ($(var.Installing))" />
       <Custom Action="KeepService" After="UndoResumedOnUndo" Condition="$(var.Installing)" />
       <!-- These steps run now, before the older version is removed. -->
@@ -280,11 +288,9 @@
       <!-- Windows starts the service only if it has installed its files. For the same
            package again there are none, and KeepService has stopped it. -->
       <Custom Action="StartService" After="StartServices" Condition="$(var.Installing)" />
-      <Custom Action="TrustCert" After="StartService" Condition="TRUSTCERT = &quot;1&quot; AND $(var.Installing)" />
-      <Custom Action="OpenSetup" After="TrustCert"
-              Condition="OPENSETUP = &quot;1&quot; AND UILevel &gt;= 5 AND NOT Installed AND $(var.Installing)" />
+      <Custom Action="TrustCert" After="StartService" Condition="TRUSTCERT = &quot;1&quot; AND UILevel &lt; 3 AND $(var.Installing)" />
       <!-- Last, because the service may stop here for good. -->
-      <Custom Action="SettleService" After="OpenSetup" Condition="$(var.Installing)" />
+      <Custom Action="SettleService" After="TrustCert" Condition="$(var.Installing)" />
 
       <!-- What cannot be undone comes when hardly anything can fail any more, and
            nothing is left that writes to the data. -->

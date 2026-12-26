@@ -1,6 +1,6 @@
 # What Windows Installer does with Cancel, a cut and a second installer while a commit
 # step runs. For a throwaway runner only.
-param([Parameter(Mandatory)][ValidateSet('cancel', 'cut', 'second', 'window', 'nowait', 'control')][string]$Part)
+param([Parameter(Mandatory)][ValidateSet('cancel', 'cut', 'second', 'window', 'nowait', 'control', 'real')][string]$Part)
 $ErrorActionPreference = 'Stop'
 $old = "$PWD\dist\trellis-selftest.msi"; $new = "$PWD\dist\trellis-selftest-newer.msi"; $other = "$PWD\dist\other.msi"
 $work = "$env:RUNNER_TEMP\measure"; $logs = "$env:RUNNER_TEMP\msi-logs"
@@ -250,6 +250,108 @@ if ($Part -eq 'control') {
     if (-not $install.WaitForExit(120000)) { [Win]::Look($install.Id, 'OK') | ForEach-Object { Write-Host "  at the end $_" }; $null = $install.WaitForExit(20000) }
     Write-Host "RESULT ended=$($install.HasExited) exit=$(if ($install.HasExited) { $install.ExitCode })"
     Show 'after'
+  } } }
+}
+if ($Part -eq 'real') {
+  Add-Type -TypeDefinition @"
+using System; using System.Runtime.InteropServices; using System.Security.Principal;
+public static class Token {
+  [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint id);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  [DllImport("advapi32.dll", SetLastError=true)] static extern bool OpenProcessToken(IntPtr p, uint access, out IntPtr t);
+  [DllImport("advapi32.dll", SetLastError=true)] static extern bool GetTokenInformation(IntPtr t, int kind, IntPtr data, int size, out int need);
+  // Who the process runs as, its session, and its integrity: 8192 is a normal user, 12288 an elevated one, 16384 the system.
+  public static string Of(uint id) {
+    IntPtr p = OpenProcess(0x1000, false, id), t; if (p == IntPtr.Zero) return "gone";
+    try { if (!OpenProcessToken(p, 8, out t)) return "no token";
+      try { var who = new WindowsIdentity(t).Name; int need; GetTokenInformation(t, 25, IntPtr.Zero, 0, out need); var b = Marshal.AllocHGlobal(need);
+        try { GetTokenInformation(t, 25, b, need, out need); var sid = new SecurityIdentifier(Marshal.ReadIntPtr(b)); var parts = sid.Value.Split('-'); return who + " integrity=" + parts[parts.Length - 1]; }
+        finally { Marshal.FreeHGlobal(b); } } finally { CloseHandle(t); } } finally { CloseHandle(p); } }
+}
+"@
+  Write-Host "signed in here: $env:USERNAME, session $((Get-Process -Id $PID).SessionId), user account control: $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System').EnableLUA)"
+  $exe = "$env:ProgramFiles\Trellis\trellisd.exe"
+  function Get-Ours { @(Get-CimInstance Win32_Process -Filter "Name='trellisd.exe' OR Name='cmd.exe'" | Where-Object { $_.CommandLine -match 'install-ca|setup link' }) }
+  function Get-Trusted { @(Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -Match 'trellis').Count }
+  function Show-Left([string]$when) {
+    $pending = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager').PSObject.Properties['PendingFileRenameOperations']
+    Write-Host "LEFT ${when}: trusted=$(Get-Trusted) steps running=$((Get-Ours).Count) program folder=$(Test-Path "$env:ProgramFiles\Trellis") files that wait for a restart=$(@($pending.Value | Where-Object { $_ -match 'Trellis' }).Count)"
+  }
+  # Every program that belongs to the two steps, and whoever opens the page. Never the link: it has the code.
+  function Watch([scriptblock]$until, [int]$seconds, $seen) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end -and -not (& $until)) {
+      foreach ($p in Get-CimInstance Win32_Process -Filter "Name='trellisd.exe' OR Name='rundll32.exe' OR Name='msedge.exe' OR Name='chrome.exe' OR Name='iexplore.exe'") {
+        if ($seen.ContainsKey($p.ProcessId)) { continue }
+        $what = if ($p.CommandLine -match 'install-ca') { 'install-ca' } elseif ($p.CommandLine -match 'setup link') { 'setup link' } elseif ($p.CommandLine -match 'service run') { 'the service' } elseif ($p.CommandLine -match 'FileProtocolHandler') { 'opens the link' } elseif ($p.CommandLine -match ':8446') { 'the page' } else { continue }
+        $seen[$p.ProcessId] = $true
+        Write-Host "  $(Get-Date -Format HH:mm:ss.fff) $($p.Name) ($what) as $([Token]::Of($p.ProcessId)), session $($p.SessionId)"
+      }
+      Start-Sleep -Milliseconds 60
+    }
+  }
+  function Start-Msi([string[]]$arguments, $credential) {
+    $script:n++; $script:log = "$logs\$Part-$($script:n).log"
+    $more = if ($credential) { @{ Credential = $credential; WorkingDirectory = $env:SystemRoot } } else { @{} }
+    $p = Start-Process msiexec.exe -PassThru -ArgumentList ($arguments + '/norestart', '/l*v', "`"$script:log`"") @more
+    $null = $p.Handle; $p
+  }
+  function Clear-Trust { Reset $false; Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -Match 'trellis' | Remove-Item; Get-Process msedge, chrome -ErrorAction SilentlyContinue | Stop-Process -Force }
+  # The package with other words in the two commands, so that they take long.
+  function New-Slow([string]$name, [string]$of) {
+    $msi = "$work\$name.msi"; Copy-Item -LiteralPath $of -Destination $msi
+    $installer = New-Object -ComObject WindowsInstaller.Installer; $database = $installer.OpenDatabase($msi, 1)
+    $view = $database.OpenView("SELECT ``Action``, ``Target`` FROM ``CustomAction`` WHERE ``Source`` = 'TrustAfter'"); $null = $view.Execute(); $record = $view.Fetch()
+    $action = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1); $target = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 2); $null = $view.Close()
+    $slow = $target.Replace('--wait 60s', "--wait 60s --cert $work\none.pem")
+    if ($slow -eq $target) { throw 'the command has changed' }
+    $view = $database.OpenView("UPDATE ``CustomAction`` SET ``Target`` = '$slow' WHERE ``Action`` = '$action'"); $null = $view.Execute(); $null = $view.Close(); $null = $database.Commit()
+    foreach ($object in $record, $view, $database, $installer) { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
+    $msi
+  }
+  $password = -join ((1..24 | ForEach-Object { [char](Get-Random -Minimum 97 -Maximum 122) })) + 'A1!'
+  $null = New-LocalUser other-admin -Password (ConvertTo-SecureString $password -AsPlainText -Force)
+  Add-LocalGroupMember Administrators other-admin
+  $other_ = [pscredential]::new("$env:COMPUTERNAME\other-admin", (ConvertTo-SecureString $password -AsPlainText -Force))
+
+  foreach ($who in 'the signed-in user', 'another administrator') { Case "in a window, started by $who" {
+    Clear-Trust
+    $began = Get-Date; $seen = @{}
+    $p = Start-Msi '/i', "`"$new`"", '/qf' $(if ($who -like 'another*') { $other_ })
+    Watch { $p.HasExited } 180 $seen
+    Write-Host "RESULT the installer ended with $($p.ExitCode) after $([int]((Get-Date) - $began).TotalSeconds)s"
+    Show-Left 'as the installer ended'
+    Watch { (Get-Ours).Count -eq 0 } 75 $seen; Watch { $false } 8 $seen
+    Show-Left 'when the steps had ended'; Show 'then'
+    End (Start-Msi '/x', "`"$new`"", '/qn', 'PURGE=1') 'the uninstall'
+    Show-Left 'after the uninstall'
+  } }
+
+  foreach ($choice in 'TRUSTCERT=1', 'TRUSTCERT=0') { Case "silent, $choice" {
+    Clear-Trust; $seen = @{}
+    $p = Start-Msi '/i', "`"$new`"", '/qn', $choice
+    Watch { $p.HasExited } 180 $seen
+    Write-Host "RESULT exit $($p.ExitCode), trusted as it ended: $(Get-Trusted)"
+    Watch { $false } 5 $seen
+  } }
+
+  $slowOld = New-Slow 'slow-older' $old; $slowNew = New-Slow 'slow-newer' $new
+  foreach ($code in 'the code is there', 'the code is gone') { foreach ($then in 'uninstall', 'upgrade') { Case "$then while the steps run, $code" {
+    Clear-Trust; $seen = @{}
+    $first = if ($then -eq 'upgrade') { $slowOld } else { $slowNew }
+    End (Start-Msi '/i', "`"$first`"", '/qf') 'the installer'
+    Show-Left 'before'
+    if ((Get-Ours).Count -eq 0) { throw 'no step runs, so this proves nothing' }
+    if ($code -like '*gone') { Get-ChildItem "$env:ProgramData\Trellis" -Recurse -Force -Filter 'setup-code' | Remove-Item -Force }
+    $began = Get-Date
+    $p = if ($then -eq 'upgrade') { Start-Msi '/i', "`"$new`"", '/qb', 'TRUSTCERT=0', 'OPENSETUP=0' } else { Start-Msi '/x', "`"$first`"", '/qb' }
+    $windows = @{}
+    while (-not $p.HasExited -and ((Get-Date) - $began).TotalSeconds -lt 240) { foreach ($line in [Win]::Look($p.Id, '')) { if ($line -match '\S' -and $line -notmatch 'Time remaining|progress32' -and -not $windows.ContainsKey($line)) { $windows[$line] = 1; Write-Host "  window: $line" } }; Watch { $true } 1 $seen; Start-Sleep -Milliseconds 300 }
+    Write-Host "RESULT the $then ended=$($p.HasExited) exit=$(if ($p.HasExited) { $p.ExitCode }) after $([int]((Get-Date) - $began).TotalSeconds)s"
+    Get-Content $script:log | Select-String 'Ending |still in use|could not be ended|In-use|being held in use' | Select-Object -First 8 | ForEach-Object { Write-Host "  log: $_" }
+    Show-Left "after the $then"; Show 'then'
+    Watch { $false } 70 $seen
+    Show-Left 'a minute later'
   } } }
 }
 if ($script:broken) { exit 1 }
