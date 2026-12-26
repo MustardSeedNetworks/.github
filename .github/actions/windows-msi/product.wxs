@@ -37,18 +37,8 @@
          default it would be gone before the new one is tried. -->
     <!-- After the helper has noted the service's settings, which go with the older
          version, and still inside what a failed upgrade undoes. -->
-    <!-- MajorUpgrade would look for other versions first of all. If an earlier upgrade was
-         cut off, its older version is off the record until InstallInitialize undoes that
-         upgrade, and would stay beside this one. So this looks after that, and only once:
-         Windows skips it there if the UI sequence has done it. -->
-    <Upgrade Id="$(var.UpgradeCode)">
-      <UpgradeVersion Maximum="$(var.Version)" IncludeMaximum="no" Property="WIX_UPGRADE_DETECTED" />
-      <UpgradeVersion Minimum="$(var.Version)" IncludeMinimum="no" OnlyDetect="yes" Property="WIX_DOWNGRADE_DETECTED" />
-    </Upgrade>
-    <InstallUISequence>
-      <FindRelatedProducts Suppress="yes" />
-    </InstallUISequence>
-    <CustomAction Id="RefuseOlder" Error="A newer version of [ProductName] is already installed." />
+    <MajorUpgrade Schedule="afterInstallExecute"
+                  DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <!-- Windows' own words for a service that does not start ask only whether
          one may start services. A refused start puts its reason in the event log,
@@ -61,7 +51,9 @@
       <Error Id="1722" Message="[HelperFailed]" />
     </UI>
     <Property Id="HelperDidNotStart" Value="This computer did not let the installer's own program run, and nothing was changed. An administrator has to allow the program first." />
-    <Property Id="HelperFailed" Value="The installer's own program failed, and nothing was changed. The reason is in the Application event log." />
+    <!-- CheckUndone borrows this text for its own answer. -->
+<?define HelperFailed = The installer's own program failed, and nothing was changed. The reason is in the Application event log. ?>
+    <Property Id="HelperFailed" Value="$(var.HelperFailed)" />
 
     <!-- Never restart the machine: under /qn a file left in use otherwise
          restarts it at once, with no prompt. msiexec still answers 3010. -->
@@ -175,6 +167,19 @@
       last point where one could happen.
     -->
     <Binary Id="Helper" SourceFile="$(var.HelperSource)" />
+    <!--
+      Windows looks for older versions first of all. An upgrade that was cut off had taken
+      its older version off the record by then, and InstallInitialize puts it back when it
+      undoes that upgrade: too late to be replaced, so it would stay beside this one.
+      The next try finds it. To look for it later instead does not work: with a window
+      Windows then never looks at all.
+    -->
+<?define FoundNone = NOT Installed AND NOT WIX_UPGRADE_DETECTED ?>
+    <SetProperty Action="SayUndone" Id="HelperFailed" Sequence="execute" Before="CheckUndone" Condition="$(var.FoundNone)"
+                 Value="Windows has just undone an earlier upgrade that was interrupted. Start this installer again to finish." />
+    <CustomAction Id="CheckUndone" BinaryRef="Helper" ExeCommand="CheckUndone" Execute="immediate" Return="check" />
+    <SetProperty Action="SayFailed" Id="HelperFailed" Sequence="execute" After="CheckUndone" Condition="$(var.FoundNone)"
+                 Value="$(var.HelperFailed)" />
     <CustomAction Id="Place" BinaryRef="Helper" ExeCommand="Place" Execute="deferred" Impersonate="no" Return="check" />
     <!-- An uninstall goes on without it, and Report says so. -->
     <CustomAction Id="PlaceToRemove" BinaryRef="Helper" ExeCommand="Place" Execute="deferred" Impersonate="no" Return="ignore" />
@@ -257,9 +262,8 @@
       <!-- An install that goes on after one that was cut off (RESUME) fails with that one:
            Windows undoes both, the later one first. So the helper's folder and the noted
            settings stay for the earlier one. -->
-      <FindRelatedProducts After="InstallInitialize" />
-      <Custom Action="RefuseOlder" After="FindRelatedProducts" Condition="WIX_DOWNGRADE_DETECTED" />
-      <Custom Action="DropOnUndo" After="RefuseOlder" Condition="NOT RESUME" />
+      <Custom Action="CheckUndone" After="InstallInitialize" Condition="$(var.FoundNone)" />
+      <Custom Action="DropOnUndo" After="SayFailed" Condition="NOT RESUME" />
       <Custom Action="Place" After="DropOnUndo" Condition="$(var.Installing)" />
       <Custom Action="FindProgram" After="Place" Condition="$(var.Installing)" />
       <Custom Action="ForgetServiceAtEnd" After="FindProgram" Condition="$(var.Installing)" />
@@ -271,7 +275,6 @@
       <Custom Action="KeepService" After="UndoResumedOnUndo" Condition="$(var.Installing)" />
       <!-- These steps run now, before the older version is removed. -->
       <InstallExecute After="KeepService" Condition="$(var.Installing)" />
-      <RemoveExistingProducts After="InstallExecute" />
 
       <!-- An uninstall runs in one go, and takes the product off the record first. One
            that is cut off before ProcessComponents leaves its files with an owner that

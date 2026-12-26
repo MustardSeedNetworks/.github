@@ -588,16 +588,25 @@ if ($Part -eq 'cut-off-removal') {
     Assert-Upgrade 'after a cut when the older version had left the list' '0.0.2' 'Running'
     Assert-RemovesAll 'after a cut when the older version had left the list'
   }
-  # The way out for whoever is hit in those milliseconds: the older package, then the newer.
-  Test-Case 'files without an owner' {
+  Test-Case 'cut off before the older version gives up its files' {
     Stop-Removal $orphans $new $false
     Install '/i' $new 0
-    Assert-Upgrade 'after a cut that left files without an owner' '0.0.2' 'Running'
-    Install '/x' $new 0
-    if (-not (Test-Path -LiteralPath "$env:ProgramFiles\Trellis\trellisd.exe")) { throw 'the uninstall removed the files, so there is nothing to repair' }
-    Install '/i' $old 0
+    Assert-Upgrade 'after a cut before the older version gave up its files' '0.0.2' 'Running'
+    Assert-RemovesAll 'after a cut before the older version gave up its files'
+  }
+
+  # Windows undoes the cut-off upgrade only after the newer installer has looked for older
+  # versions, so that has to stop. The next try finds the older version.
+  $other = New-Package 'an-upgrade-of-its-own' $run $wait $afterRemoval -also "UPDATE ``Property`` SET ``Value`` = '{0A6B7C1E-52D9-4F3B-9E84-1D7C3A9F2B60}' WHERE ``Property`` = 'ProductCode'"
+  Test-Case 'cut off, then a newer installer' {
+    Stop-Removal $old $other $false
+    Install '/i' $new 1603
+    $why = 'Windows has just undone an earlier upgrade that was interrupted. Start this installer again to finish.'
+    if (-not (Select-String -LiteralPath $script:log -SimpleMatch $why -Quiet)) { throw "the log does not say '$why'" }
+    Assert-Upgrade 'after the newer installer stopped' '0.0.1' 'Running'
     Install '/i' $new 0
-    Assert-RemovesAll 'after the older package and then the newer one'
+    Assert-Upgrade 'after the newer installer was started again' '0.0.2' 'Running'
+    Assert-RemovesAll 'after a cut and a newer installer'
   }
 }
 

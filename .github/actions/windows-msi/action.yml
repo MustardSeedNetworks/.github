@@ -232,7 +232,7 @@ runs:
 
         # What the helper knows is fixed here: it takes no names from the command line.
         $product = [ordered]@{
-          name = $env:PRODUCT; version = $version; service = $env:SERVICE; program = $env:BINARY_NAME; data = $env:DATA_DIR
+          name = $env:PRODUCT; version = $version; upgradeCode = $env:UPGRADE_CODE.Trim('{}'); service = $env:SERVICE; program = $env:BINARY_NAME; data = $env:DATA_DIR
           updateTask = $env:UPDATE_TASK; updateTaskArgs = $env:UPDATE_ARGS; bootTask = $env:BOOT_TASK; bootTaskArgs = $env:BOOT_ARGS
         } | ConvertTo-Json -Compress
         $product = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($product))
