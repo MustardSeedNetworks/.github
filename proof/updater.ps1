@@ -97,12 +97,17 @@ foreach ($place in 'when the older version is gone', 'just before the end') {
     $is = if ((Test-Path $exe) -and ((& $exe version | Out-String) -match '99\.0\.1')) { '99.0.1' } else { '99.0.0' }
     $said = Run-Updater $is $cut
     Write-Host "RESULT try $try after the cut, run by ${is}: $(($said -split "`r?`n" | Where-Object { $_ -match '^(OUTCOME|ERROR)' }) -join ' '); answers $(Get-Version), listed '$(Get-Listed)', held $(Test-Path "$data\update-undone.json")"
+    if ($try -eq 1 -and $place -like 'when*') {
+      Check 'one cut is a cut, not a failure' ($said -match 'OUTCOME rolled_back cause="cut_short"' -and $said -notmatch 'update.installed_unknown') ''
+      Check 'the older version is back, with its data' ((Wait-Version '99.0.0').TrimStart('v') -eq '99.0.0' -and (Get-Listed) -eq '99.0.0' -and (Get-Content "$data\note.txt") -eq 'from B') (Get-Listed)
+    }
     if ((Get-Version).TrimStart('v') -eq '99.0.1' -and (Get-Listed) -eq '99.0.1') { break }
   }
   Check 'C is there in the end' ((Wait-Version '99.0.1').TrimStart('v') -eq '99.0.1' -and (Get-Listed) -eq '99.0.1') "try $try, $(Get-Version), listed $(Get-Listed)"
   Check 'with the data' ((Get-Content "$data\note.txt") -eq 'from B') (Get-Content "$data\note.txt")
   Check 'nothing is held' (-not (Test-Path "$data\update-undone.json")) ''
-  Check 'the uninstall' ((Go '/x' $c 'PURGE=1') -eq 0 -and -not (Get-Listed)) (Get-Listed)
+  $on = if ((Get-Listed) -eq '99.0.0') { $b } else { $c }
+  Check 'the uninstall' ((Go '/x' $on 'PURGE=1') -eq 0 -and -not (Get-Listed)) (Get-Listed)
   Clear-Product
 }
 if ($wrong) { exit 1 }
