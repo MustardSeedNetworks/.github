@@ -88,6 +88,12 @@ foreach ($place in 'when the older version is gone', 'just before the end') {
   foreach ($try in 1..3) {
     # Like the task after a start: the program that is there, or the one moved aside.
     $exe = "$env:ProgramFiles\Trellis\trellisd.exe"
+    if (-not (Test-Path $exe)) {
+      # As roots' ensureProgram: the task starts the one moved aside, which first copies
+      # itself back under its name.
+      Check 'the program moved aside and its record are there' ((Test-Path "$exe.old") -and (Test-Path "$exe.old.json")) (Get-ChildItem (Split-Path $exe) | ForEach-Object Name | Join-String -Separator ' ')
+      Copy-Item "$exe.old" $exe
+    }
     $is = if ((Test-Path $exe) -and ((& $exe version | Out-String) -match '99\.0\.1')) { '99.0.1' } else { '99.0.0' }
     $said = Run-Updater $is $cut
     Write-Host "RESULT try $try after the cut, run by ${is}: $(($said -split "`r?`n" | Where-Object { $_ -match '^(OUTCOME|ERROR)' }) -join ' '); answers $(Get-Version), listed '$(Get-Listed)', held $(Test-Path "$data\update-undone.json")"
