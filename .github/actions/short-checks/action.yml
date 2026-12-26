@@ -232,7 +232,7 @@ runs:
           Actionable errors=${{ steps.errors.outcome }}
           actionlint=${{ steps.actionlint.outcome }}
           zizmor=${{ steps.zizmor.outcome }}
-          golangci-lint install=${{ steps.golangci-install-3.outcome }}
+          golangci-lint install=${{ steps.golangci-install-3.outcome == 'failure' && 'failure' || steps.golangci.outcome == 'success' && 'success' || 'skipped' }}
           CI conformance=${{ steps.conformance.outcome }}
           Release notes=${{ steps.notes.outcome }}
       run: |
