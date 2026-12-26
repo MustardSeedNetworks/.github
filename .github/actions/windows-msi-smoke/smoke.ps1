@@ -127,7 +127,8 @@ function New-UpdaterFolder([string]$path) {
 
 # Puts a program in the product's place that answers `update --unfinished` with
 # $status: 3, as one with a cut-off update does, or 4, as one that cannot tell. What
-# makes it so is the product's own test. With 'never' it hangs, whatever it is asked.
+# makes it so is the product's own test. With 'never' it hangs, whatever it is asked,
+# and with 'fails' it ends with an error.
 # Anything else it hands to the product, which keeps running under a name that an
 # in-place update leaves behind.
 function Set-Unfinished([string]$status = '3') {
@@ -137,7 +138,7 @@ function Set-Unfinished([string]$status = '3') {
 using System; using System.Diagnostics;
 public static class StandIn {
     public static int Main(string[] args) {
-        HANG
+        FIRST
         if (string.Join(" ", args) == "update --unfinished") {
             Console.Error.WriteLine("smoke: the update answers STATUS");
             ProcessStartInfo ask = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -Command \"Get-ScheduledTask | ForEach-Object { 'smoke: task ' + $_.TaskName + ' is ' + $_.State }\"");
@@ -153,8 +154,8 @@ public static class StandIn {
 }
 '@
         $file = Join-Path $env:RUNNER_TEMP "unfinished-$status.cs"
-        $hang = if ($status -eq 'never') { 'System.Threading.Thread.Sleep(-1);' } else { '' }
-        Set-Content -LiteralPath $file -Value $source.Replace('HANG', $hang).Replace('STATUS', $status.Replace('never', '0'))
+        $first = switch ($status) { 'never' { 'System.Threading.Thread.Sleep(-1);' } 'fails' { 'if (args.Length >= 0) return 1;' } default { '' } }
+        Set-Content -LiteralPath $file -Value $source.Replace('FIRST', $first).Replace('STATUS', ($status -as [int]))
         # Only Windows PowerShell can write an executable.
         powershell.exe -NoProfile -NonInteractive -Command "Add-Type -Path '$file' -OutputAssembly '$standIn' -OutputType ConsoleApplication"
         if ($LASTEXITCODE -ne 0) { throw "could not build the stand-in" }
@@ -743,7 +744,7 @@ if ($env:PART -in 'all', 'install') {
             if ($owner -eq 'S-1-5-32-544') {
                 Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') $log "$dataDir was not removed", "it leads to $moved"
             } else {
-                # The product cannot say which certificate was its own without its data.
+                Set-Unfinished 'fails'
                 Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') $log 'certlm.msc'
                 if ((Get-Content -Raw -LiteralPath $leftFile).Contains("$dataDir was not removed")) { throw "$leftFile tells the user to look at a link that is not the product's" }
                 if (-not (Select-String -LiteralPath $log -SimpleMatch "QuietExec:  Left alone, not the product's: $dataDir" -Quiet)) { throw "$log does not say that the link at $dataDir was left alone" }
@@ -755,13 +756,13 @@ if ($env:PART -in 'all', 'install') {
     }
 
     # A folder in the data directory's place goes whoever owns it, because the name is
-    # the product's. The product itself does not read it, so it cannot say which
-    # certificate was its own.
+    # the product's.
     Test-Case 'PURGE=1 with a data directory that somebody else owns' {
         Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'owned-install.log')
         Stop-Service $env:SERVICE
         icacls.exe $dataDir /setowner '*S-1-5-32-545' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "icacls could not change the owner of $dataDir" }
+        Set-Unfinished 'fails'
         Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'owned.log') 'certlm.msc'
         Assert-Purged 'After a purge of what somebody else owns' (Join-Path $logs 'owned.log')
     }

@@ -87,12 +87,38 @@ function Test-Case([string]$name, [scriptblock]$case) {
   try { Clear-Product } catch { Write-Host "Cleaning up after '$name' failed too: $_" }
 }
 function Clear-Product {
+  Get-Process msiexec -ErrorAction SilentlyContinue | Stop-Process -Force
   Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
     Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'Trellis' } |
     ForEach-Object { Start-Process msiexec.exe -Wait -ArgumentList '/x', $_.PSChildName, 'PURGE=1', '/qn', '/norestart' }
   foreach ($path in "$env:ProgramData\Trellis", "$env:ProgramFiles\Trellis", "$env:ProgramFiles\Trellis - left after removal.txt", $kept, $stopped) {
-    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+    if (-not (Test-Path -LiteralPath $path)) { continue }
+    if ($path -notlike 'HK*') { $null = takeown.exe /f $path /a /r /d y; $null = icacls.exe $path /grant '*S-1-5-32-544:F' /t /q }
+    Remove-Item -LiteralPath $path -Recurse -Force
   }
+}
+
+# What a package does that waits: only as long as the test wants to cut it off, because
+# Windows runs the same package again afterwards.
+$hold = "$work\hold"
+$fail = "$work\fail"
+Set-Content "$work\wait.ps1" "if (Test-Path '$hold') { Set-Content '$marker' `$PID; Start-Sleep 600 } elseif (Test-Path '$fail') { exit 1 }"
+$wait = "$powershell -NoProfile -ExecutionPolicy Bypass -File `"$work\wait.ps1`""
+# Starts an upgrade, and ends every installer when it waits.
+function Stop-Install([string]$msi) {
+  Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+  $null = New-Item $hold -Force
+  try {
+    $null = Start-Install '/i' $msi
+    $end = (Get-Date).AddMinutes(4)
+    while (-not (Test-Path -LiteralPath $marker)) {
+      if ((Get-Date) -gt $end) { Get-Content -LiteralPath $script:log -Tail 60 | Write-Host; throw "$msi did not get to where it waits" }
+      Start-Sleep -Milliseconds 200
+    }
+  } finally { Remove-Item -LiteralPath $hold }
+  Get-Process msiexec | Stop-Process -Force
+  Start-Sleep 1
+  Get-Process -Id ([int](Get-Content -LiteralPath $marker)) -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 
 $script:installs = 0
@@ -313,8 +339,6 @@ Set-Acl -LiteralPath '$kept' -AclObject `$acl
 
 if ($Part -eq 'cut-off-upgrade') {
   $failsLate = New-Package 'fails-after-the-new-one-runs' $run "$env:SystemRoot\System32\cmd.exe /c exit 1" $atTheEnd
-  Set-Content "$work\wait.ps1" "Set-Content '$marker' `$PID; Start-Sleep 600"
-  $wait = "$powershell -NoProfile -ExecutionPolicy Bypass -File `"$work\wait.ps1`""
   $cuts = [ordered]@{
     'before the new version is there' = New-Package 'waits-before-the-new-one-is-there' $run $wait $afterRemoval
     'after the new version runs'      = New-Package 'waits-after-the-new-one-runs' $run $wait $atTheEnd
@@ -322,29 +346,24 @@ if ($Part -eq 'cut-off-upgrade') {
   }
   # The upgrade that waits in its rollback has to fail first: its service cannot start.
   function Stop-Upgrade([string]$where) {
-    Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
     if ($where -eq 'in the rollback') { $null = Invoke-Checked icacls.exe @("$env:ProgramData\Trellis\data", '/grant', '*S-1-5-32-545:(OI)(CI)F') }
-    $null = Start-Install '/i' $cuts[$where]
-    $end = (Get-Date).AddMinutes(4)
-    while (-not (Test-Path -LiteralPath $marker)) {
-      if ((Get-Date) -gt $end) { Get-Content -LiteralPath $script:log -Tail 60 | Write-Host; throw "the upgrade did not get to the point $where" }
-      Start-Sleep -Milliseconds 200
-    }
-    Get-Process msiexec | Stop-Process -Force
-    Start-Sleep 1
-    Get-Process -Id ([int](Get-Content -LiteralPath $marker)) -ErrorAction SilentlyContinue | Stop-Process -Force
+    Stop-Install $cuts[$where]
     if ($where -eq 'in the rollback') {
       $null = Invoke-Checked icacls.exe @("$env:ProgramData\Trellis\data", '/remove', '*S-1-5-32-545')
       if ((Get-Item -LiteralPath $key).GetValue('Environment')) { throw 'the older service has its settings already, so this proves nothing' }
     }
     if (-not (Test-Noted)) { throw "the settings are not noted $where" }
   }
+  # When the new version is registered already, Windows goes on with the package that
+  # registered it, and refuses one of another name.
+  $late = 'after the new version runs'
   foreach ($where in $cuts.Keys) {
+    $again = if ($where -eq $late) { $cuts[$where] } else { $new }
     foreach ($start in 'auto', 'disabled') {
       Test-Case "cut off $where, $start" {
         Reset-Older $start
         Stop-Upgrade $where
-        Install '/i' $new 0
+        Install '/i' $again 0
         Assert-Upgrade "after an upgrade was cut off $where, with a service that was $start" '0.0.2' 'Running'
       }
     }
@@ -353,7 +372,10 @@ if ($Part -eq 'cut-off-upgrade') {
     Test-Case "cut off $where, then failed" {
       Reset-Older
       Stop-Upgrade $where
-      Install-Over $failsLate 1603
+      if ($where -eq $late) {
+        $null = New-Item $fail
+        try { Install-Over $again 1603 } finally { Remove-Item -LiteralPath $fail }
+      } else { Install-Over $failsLate 1603 }
       Write-Host "Cut off $where, then failed: version '$(Get-Listed)', service '$((Get-Service Trellis -ErrorAction SilentlyContinue).Status)', settings noted: $(Test-Noted)"
       Install-Over $new 0
       Assert-Upgrade "after an upgrade was cut off $where and the next one failed" '0.0.2' 'Running'
@@ -374,7 +396,7 @@ if ($Part -eq 'cut-off-upgrade') {
   # An uninstall forgets what a cut-off upgrade noted.
   Test-Case 'an uninstall after the cut' {
     Reset-Older
-    Stop-Upgrade 'after the new version runs'
+    Stop-Upgrade $late
     Install '/x' $new 0
     if (Test-Noted) { throw 'the uninstall left what a cut-off upgrade had noted' }
   }
@@ -384,8 +406,6 @@ if ($Part -eq 'cut-off-upgrade') {
 # last. Whoever is cut off between the two installs again, and has to be able to remove
 # everything afterwards.
 if ($Part -eq 'cut-off-removal') {
-  Set-Content "$work\wait.ps1" "Set-Content '$marker' `$PID; Start-Sleep 600"
-  $wait = "$powershell -NoProfile -ExecutionPolicy Bypass -File `"$work\wait.ps1`""
   $removing = 'REMOVE~="ALL"'
   # Still on the list, and just off it.
   $listed = New-Package 'waits-before-the-older-one-goes' $run $wait { param($sequence) (& $sequence 'InstallExecute') - 1 }
@@ -396,16 +416,7 @@ if ($Part -eq 'cut-off-removal') {
 
   function Stop-Removal([string]$older, [string]$newer, [bool]$stillListed) {
     Reset-Older 'auto' 'Running' $older
-    Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
-    $null = Start-Install '/i' $newer
-    $end = (Get-Date).AddMinutes(4)
-    while (-not (Test-Path -LiteralPath $marker)) {
-      if ((Get-Date) -gt $end) { Get-Content -LiteralPath $script:log -Tail 60 | Write-Host; throw 'the upgrade did not get to the removal' }
-      Start-Sleep -Milliseconds 200
-    }
-    Get-Process msiexec | Stop-Process -Force
-    Start-Sleep 1
-    Get-Process -Id ([int](Get-Content -LiteralPath $marker)) -ErrorAction SilentlyContinue | Stop-Process -Force
+    Stop-Install $newer
     if ([bool](Get-Listed) -ne $stillListed) { throw "after the cut Windows lists '$(Get-Listed)', so this proves nothing" }
   }
   function Get-Left {
