@@ -674,12 +674,13 @@ class WindowsMsiParts(unittest.TestCase):
         known = re.search(r"PART -notin 'all', (.*)\) \{ throw", script)
         assert known
         parts = re.findall(r"'(\w+)'", known.group(1))
-        # What runs lies in the blocks; between them only $msi is set.
+        # What runs lies in the blocks; besides them only $msi is set, and failures end it.
         body = script.partition("$before = Get-HostState\n")[2]
         block = re.compile(r"^if \(\$env:PART -in 'all', '(\w+)'\) \{\n.*?^\}\n", re.M | re.S)
         self.assertEqual(sorted(block.findall(body)), sorted(parts))
         rest = [line for line in block.sub("", body).splitlines() if line and not line.startswith("#")]
-        self.assertEqual(rest, ["$msi = $lastMsi"])
+        self.assertEqual(rest[:1], ["$msi = $lastMsi"])
+        self.assertEqual([line.partition(" {")[0] for line in rest[1:]], ["if ($script:failures)"])
 
         spec = importlib.util.spec_from_file_location("conformance", ROOT / "scripts/check-ci-conformance.py")
         assert spec and spec.loader
@@ -696,8 +697,8 @@ class WindowsMsiOrder(unittest.TestCase):
     """What the installer's steps rely on that ran before them, or did not yet."""
 
     # Windows Installer's own numbers. WiX puts an action next to the one it names.
-    STANDARD = {"InstallInitialize": 1500, "StopServices": 1900, "DeleteServices": 2000, "RemoveFiles": 3500,
-                "InstallFiles": 4000, "InstallServices": 5800, "MsiConfigureServices": 5850,
+    STANDARD = {"InstallInitialize": 1500, "ProcessComponents": 1600, "StopServices": 1900, "DeleteServices": 2000,
+                "RemoveFiles": 3500, "InstallFiles": 4000, "InstallServices": 5800, "MsiConfigureServices": 5850,
                 "StartServices": 5900, "InstallFinalize": 6600}
 
     def setUp(self) -> None:
@@ -723,8 +724,16 @@ class WindowsMsiOrder(unittest.TestCase):
             self.assertLess(self.at[before], self.at[after], f"{before} has to run before {after}")
 
     def test_an_uninstall_asks_before_it_changes_anything(self) -> None:
-        self.assert_order("PlaceToRemove", "FindProgram", "ResumeTasksOnUndo", "CheckUpdate", "InstallExecute", "StopServices",
+        self.assert_order("PlaceToRemove", "FindProgramToRemove", "ResumeTasksOnUndo", "CheckUpdate", "StopServices",
                           "StopPrograms", "UntrustUndoneOnUndo", "Untrust", "WaitForFiles", "DeleteServices", "RemoveTasks", "RemoveFiles")
+
+    def test_an_uninstall_releases_its_files_before_anything_slow(self) -> None:
+        # Cut off before that, it would leave files that no later uninstall removes.
+        early = [name for name, at in self.at.items() if at < self.at["ProcessComponents"] and name in self.conditions]
+        self.assertIn("InstallExecute", early)
+        for name in early:
+            if not name.endswith(("OnUndo", "AtEnd")):
+                self.assertEqual(self.conditions[name], "$(var.Installing)", name)
 
     def test_what_cannot_be_undone_comes_last(self) -> None:
         self.assert_order("DeleteServices", "RemoveTasks", "RemoveFiles", "StartServices", "PurgeUpdater", "PurgeData",

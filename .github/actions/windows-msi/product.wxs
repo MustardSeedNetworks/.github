@@ -44,11 +44,13 @@
          any other failure in the product's own log alone. -->
     <UI>
       <Error Id="1920" Message="$(var.ProductName) could not start. Leave this window open.&#13;&#10;&#13;&#10;To see why, run this in PowerShell as an administrator:&#13;&#10;(Get-WinEvent -ProviderName $(var.ServiceName) -MaxEvents 1).Message&#13;&#10;If that shows nothing new, look in the log in %ProgramData%\$(var.DataDirName)\logs.&#13;&#10;&#13;&#10;Follow what it says, then choose Retry. Cancel puts back what was there before." />
-      <!-- The installer's own program did not start, or failed: as the first step of
-           an install, or to say after an uninstall that something stayed. -->
-      <Error Id="1721" Message="After an uninstall: $(var.ProductName) is removed, but this computer did not let the installer's own program run. Its scheduled tasks and its trusted certificate may have stayed.&#13;&#10;&#13;&#10;Before an install: nothing was changed. An administrator has to allow the program first." />
-      <Error Id="1722" Message="After an uninstall: $(var.ProductName) is removed, but something of it stayed. What it is, and what to do about it, is in this file:&#13;&#10;&#13;&#10;[ProgramFiles64Folder]$(var.ProductName) - left after removal.txt&#13;&#10;&#13;&#10;Before an install: nothing was changed. The reason is in the Application event log." />
+      <!-- The installer's own program did not start, or failed. What that means depends
+           on when, and Report is the step after an uninstall. -->
+      <Error Id="1721" Message="[HelperDidNotStart]" />
+      <Error Id="1722" Message="[HelperFailed]" />
     </UI>
+    <Property Id="HelperDidNotStart" Value="This computer did not let the installer's own program run, and nothing was changed. An administrator has to allow the program first." />
+    <Property Id="HelperFailed" Value="The installer's own program failed, and nothing was changed. The reason is in the Application event log." />
 
     <!-- Never restart the machine: under /qn a file left in use otherwise
          restarts it at once, with no prompt. msiexec still answers 3010. -->
@@ -172,6 +174,8 @@
     <SetProperty Id="$(var.step)" Sequence="execute" Before="$(var.step)" Value="&quot;$(var.Helper)&quot; $(var.step)" />
     <CustomAction Id="$(var.step)" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
 <?endforeach?>
+    <SetProperty Id="FindProgramToRemove" Sequence="execute" Before="FindProgramToRemove" Value="&quot;$(var.Helper)&quot; FindProgram" />
+    <CustomAction Id="FindProgramToRemove" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
 <?foreach step in UndoService;UnwriteService;ResumeTasks;RemoveTasks;UntrustUndone ?>
     <SetProperty Id="$(var.step)OnUndo" Sequence="execute" Before="$(var.step)OnUndo" Value="&quot;$(var.Helper)&quot; $(var.step)" />
     <CustomAction Id="$(var.step)OnUndo" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
@@ -218,20 +222,29 @@
 <?define Installing = NOT REMOVE~="ALL" ?>
 <?define Uninstalling = REMOVE~="ALL" AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE ?>
 <?define Replacing = NOT REMOVE~="ALL" OR $Binary=2 OR UPGRADINGPRODUCTCODE ?>
+    <SetProperty Id="HelperDidNotStart" Sequence="execute" Before="Report" Condition="$(var.Uninstalling)"
+                 Value="$(var.ProductName) was removed, but this computer did not let the installer's own program run. Its scheduled tasks and its trusted certificate may have stayed." />
+    <SetProperty Id="HelperFailed" Sequence="execute" Before="Report" Condition="$(var.Uninstalling)"
+                 Value="$(var.ProductName) was removed, but something of it stayed. What it is, and what to do about it, is in this file:&#13;&#10;&#13;&#10;[ProgramFiles64Folder]$(var.ProductName) - left after removal.txt" />
     <InstallExecuteSequence>
       <Custom Action="DropOnUndo" After="InstallInitialize" />
       <Custom Action="Place" After="DropOnUndo" Condition="$(var.Installing)" />
-      <Custom Action="PlaceToRemove" After="Place" Condition="REMOVE~=&quot;ALL&quot;" />
-      <Custom Action="FindProgram" After="PlaceToRemove" />
+      <Custom Action="FindProgram" After="Place" Condition="$(var.Installing)" />
       <Custom Action="ForgetServiceAtEnd" After="FindProgram" Condition="$(var.Installing)" />
       <Custom Action="DiscardSettingsAtEnd" After="ForgetServiceAtEnd" Condition="$(var.Uninstalling)" />
       <Custom Action="FinishAtEnd" After="DiscardSettingsAtEnd" />
       <Custom Action="UndoServiceOnUndo" After="FinishAtEnd" Condition="$(var.Installing)" />
       <Custom Action="KeepService" After="UndoServiceOnUndo" Condition="$(var.Installing)" />
-      <Custom Action="ResumeTasksOnUndo" After="KeepService" Condition="$(var.Uninstalling) AND PURGE &lt;&gt; &quot;1&quot;" />
-      <Custom Action="CheckUpdate" After="ResumeTasksOnUndo" Condition="$(var.Uninstalling) AND PURGE &lt;&gt; &quot;1&quot;" />
       <!-- These steps run now, before the older version is removed. -->
-      <InstallExecute After="CheckUpdate" />
+      <InstallExecute After="KeepService" Condition="$(var.Installing)" />
+
+      <!-- An uninstall runs in one go, and takes the product off the record first. One
+           that is cut off before ProcessComponents leaves its files with an owner that
+           is gone, and no later uninstall removes them. So nothing slow comes before. -->
+      <Custom Action="PlaceToRemove" After="ProcessComponents" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="FindProgramToRemove" After="PlaceToRemove" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="ResumeTasksOnUndo" After="FindProgramToRemove" Condition="$(var.Uninstalling) AND PURGE &lt;&gt; &quot;1&quot;" />
+      <Custom Action="CheckUpdate" After="ResumeTasksOnUndo" Condition="$(var.Uninstalling) AND PURGE &lt;&gt; &quot;1&quot;" />
 
       <!-- Not before the service has stopped: Windows would take that for a crash. -->
       <Custom Action="StopPrograms" After="StopServices" Condition="$(var.Replacing)" />

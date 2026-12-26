@@ -7,12 +7,14 @@
 
   This installs, breaks and kills installers: for a throwaway runner only.
 #>
-param([Parameter(Mandatory)][ValidateSet('failed-upgrade', 'cut-off-upgrade')][string]$Part)
+param([Parameter(Mandatory)][ValidateSet('failed-upgrade', 'cut-off-upgrade', 'cut-off-removal')][string]$Part)
 $ErrorActionPreference = 'Stop'
 
 $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\Trellis'
 # The noted settings, one value for each service.
 $kept = 'HKLM:\SOFTWARE\MustardSeedNetworks\ServiceKept'
+# Which services a failed upgrade left stopped, until the computer starts again.
+$stopped = 'HKLM:\SOFTWARE\MustardSeedNetworks\ServiceStopped'
 # The step that puts the older service right after a failed upgrade. It is the last
 # of the rollback.
 $undoStep = 'UndoServiceOnUndo'
@@ -33,10 +35,10 @@ function Invoke-Checked([string]$program, [string[]]$arguments) {
   $said
 }
 
-# A copy of the newer package with one more action.
-function New-Package([string]$name, [int]$type, [string]$command, [scriptblock]$place) {
+# A copy of a package, the newer one if none is named, with one more action.
+function New-Package([string]$name, [int]$type, [string]$command, [scriptblock]$place, [string]$of = $new, [string]$condition = '1', [string]$also) {
   $msi = "$work\$name.msi"
-  Copy-Item -LiteralPath $new -Destination $msi
+  Copy-Item -LiteralPath $of -Destination $msi
   $installer = New-Object -ComObject WindowsInstaller.Installer
   $database = $installer.OpenDatabase($msi, 1)
   $sequence = {
@@ -51,8 +53,8 @@ function New-Package([string]$name, [int]$type, [string]$command, [scriptblock]$
   }
   $at = & $place $sequence
   $source = if ($type -eq 19) { '' } else { 'TARGETDIR' }
-  foreach ($change in "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('SelfTest', $type, '$source', '$command')",
-    "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Sequence``) VALUES ('SelfTest', $at)") {
+  foreach ($change in @($also | Where-Object { $_ }) + @("INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('SelfTest', $type, '$source', '$command')",
+    "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('SelfTest', '$condition', $at)")) {
     $view = $database.OpenView($change)
     $null = $view.Execute()
     $null = $view.Close()
@@ -73,16 +75,36 @@ $atTheEnd = { param($sequence) (& $sequence 'InstallFinalize') - 1 }
 # Of a rollback, which runs backwards: the older service is back, without its settings.
 $beforeUndo = { param($sequence) 1 + (& $sequence $undoStep) }
 
+# Each case starts with Reset-Older. The next one runs after a failure too, so that one
+# run shows everything that is wrong.
+$script:failures = @()
+function Test-Case([string]$name, [scriptblock]$case) {
+  try { & $case; return } catch {
+    $script:failures += $name
+    Write-Host "::error::${name}: $_"
+    Write-Host $_.ScriptStackTrace
+  }
+  try { Clear-Product } catch { Write-Host "Cleaning up after '$name' failed too: $_" }
+}
+function Clear-Product {
+  Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+    Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'Trellis' } |
+    ForEach-Object { Start-Process msiexec.exe -Wait -ArgumentList '/x', $_.PSChildName, 'PURGE=1', '/qn', '/norestart' }
+  foreach ($path in "$env:ProgramData\Trellis", "$env:ProgramFiles\Trellis", "$env:ProgramFiles\Trellis - left after removal.txt", $kept, $stopped) {
+    if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force }
+  }
+}
+
 $script:installs = 0
-function Start-Install([string]$verb, [string]$msi) {
+function Start-Install([string]$verb, [string]$msi, [string[]]$more) {
   $script:installs++
   $script:log = "$logs\$Part-$($script:installs)-$([IO.Path]::GetFileNameWithoutExtension($msi)).log"
-  $process = Start-Process msiexec.exe -PassThru -ArgumentList $verb, "`"$msi`"", '/qn', '/norestart', 'OPENSETUP=0', 'TRUSTCERT=0', '/l*v', "`"$script:log`""
+  $process = Start-Process msiexec.exe -PassThru -ArgumentList (@($verb, "`"$msi`"", '/qn', '/norestart', 'OPENSETUP=0', 'TRUSTCERT=0', '/l*v', "`"$script:log`"") + $more)
   $null = $process.Handle
   $process
 }
-function Install([string]$verb, [string]$msi, [int]$want) {
-  $process = Start-Install $verb $msi
+function Install([string]$verb, [string]$msi, [int]$want, [string[]]$more = @()) {
+  $process = Start-Install $verb $msi $more
   if (-not $process.WaitForExit(300000)) { throw "msiexec $verb $msi has not ended after 5 minutes" }
   if ($process.ExitCode -ne $want) {
     Get-Content -LiteralPath $script:log -Tail 60 | Write-Host
@@ -108,7 +130,8 @@ function Install-Over([string]$msi, [int]$want) {
 
 function Get-Settings {
   $values = Get-Item -LiteralPath $key
-  $values.GetValueNames() | Sort-Object | ForEach-Object { "$_ ($($values.GetValueKind($_))) = $($values.GetValue($_, $null, 'DoNotExpandEnvironmentNames') -join '|')" }
+  # Without the value a service has no delay either.
+  $values.GetValueNames() | Where-Object { $_ -ne 'DelayedAutostart' -or $values.GetValue($_) } | Sort-Object | ForEach-Object { "$_ ($($values.GetValueKind($_))) = $($values.GetValue($_, $null, 'DoNotExpandEnvironmentNames') -join '|')" }
   # What the service manager goes by, which can differ from the registry.
   foreach ($query in 'qc', 'qfailure', 'qfailureflag') { Invoke-Checked sc.exe @($query, 'Trellis') | Where-Object { $_ -match '\S' } | ForEach-Object { "$query $($_.Trim())" } }
   foreach ($task in $tasks) {
@@ -143,11 +166,11 @@ function Set-Environment([int]$port) {
   Set-ItemProperty -LiteralPath $key -Name Environment -Type MultiString -Value "TRELLIS_ADDR=127.0.0.1:$port", 'MSISMOKE_DIR=D:\a [b] {c} "d"'
 }
 # The older version, with everything set that an upgrade has to keep.
-function Reset-Older([string]$start = 'auto', [string]$status = 'Running') {
+function Reset-Older([string]$start = 'auto', [string]$status = 'Running', [string]$package = $old) {
   if (Get-Listed) { Install '/x' $(if ((Get-Listed) -eq '0.0.1') { $old } else { $new }) 0 }
   if (Test-Noted) { throw 'the uninstall left the noted settings' }
-  Install '/i' $old 0
-  $package = Get-Settings
+  Install '/i' $package 0
+  $packaged = Get-Settings
   Set-Environment 18446
   $null = Invoke-Checked sc.exe @('failure', 'Trellis', 'reset=', '3600', 'actions=', 'restart/60000/restart/120000/restart/300000')
   $null = Invoke-Checked sc.exe @('failureflag', 'Trellis', '0')
@@ -158,9 +181,16 @@ function Reset-Older([string]$start = 'auto', [string]$status = 'Running') {
   $script:settings = Get-Settings
   foreach ($setting in 'Environment ', 'FailureActions ', 'qfailure ', 'qfailureflag ', 'qc START_TYPE', "task $($tasks[1])") {
     $of = { param($all) ($all | Where-Object { $_.StartsWith($setting) }) -join "`n" }
-    if ((& $of $package) -eq (& $of $script:settings)) { throw "the test did not change '$setting', so it proves nothing about it" }
+    if ((& $of $packaged) -eq (& $of $script:settings)) { throw "the test did not change '$setting', so it proves nothing about it" }
   }
 }
+# What Windows says of a stopped service: 1077 if it has not run since the computer
+# started, or since an installer made it.
+function Write-ExitCode([string]$when) {
+  Write-Host "${when}: Windows gives exit code $((Get-CimInstance Win32_Service -Filter "Name='Trellis'").ExitCode) for the service"
+}
+function Test-LeftStopped { (Test-Path -LiteralPath $stopped) -and (Get-Item -LiteralPath $stopped).GetValueNames() -contains 'Trellis' }
+
 function Assert-LeftOff([string]$when) {
   $service = Get-Service Trellis
   if ($service.Status -ne 'Stopped' -or $service.StartType -ne 'Disabled') { throw "$when, the service is $($service.Status) and $($service.StartType), want Stopped and Disabled" }
@@ -181,57 +211,103 @@ Set-Acl -LiteralPath '$kept' -AclObject `$acl
 
   foreach ($was in 'auto Running', 'auto Stopped', 'demand Stopped', 'disabled Running') {
     $start, $status = $was.Split(' ')
-    Reset-Older $start $status
-    foreach ($msi in $failsEarly, $failsLate) {
-      Install-Over $msi 1603
-      Assert-Upgrade "a service that was $start and $status, after $([IO.Path]::GetFileNameWithoutExtension($msi))" '0.0.1' $status
+    Test-Case "a service that was $start and $status" {
+      Reset-Older $start $status
+      foreach ($msi in $failsEarly, $failsLate) {
+        Install-Over $msi 1603
+        if ($status -eq 'Stopped') { Write-ExitCode "$was, after a failed upgrade" }
+        Assert-Upgrade "a service that was $start and $status, after $([IO.Path]::GetFileNameWithoutExtension($msi))" '0.0.1' $status
+      }
+      # A good upgrade starts the service to prove the new version, and stops it again
+      # if the operator had stopped it.
+      Install-Over $new 0
+      Assert-Upgrade "a service that was $start and $status, after a good upgrade" '0.0.2' $status
+      if (Test-LeftStopped) { throw 'a good upgrade left the note that the service was stopped' }
     }
-    # A good upgrade starts the service to prove the new version, and stops it again
-    # if the operator had stopped it.
+  }
+
+  # To Windows, a service that waits for its delayed start is one that has not run yet,
+  # like one that a failed upgrade left stopped. Without the note, which goes when the
+  # computer starts again, it is the first.
+  Test-Case 'a service whose delayed start is still to come' {
+    Reset-Older 'auto' 'Stopped'
+    Install-Over $failsLate 1603
+    if (-not (Test-LeftStopped)) { throw 'nothing says that the service was stopped' }
+    Remove-Item -LiteralPath $stopped
+    Write-ExitCode 'a delayed start that is still to come'
+    if ((Get-Service Trellis).Status -ne 'Stopped') { throw 'the service runs already, so this proves nothing' }
+    foreach ($msi in $failsLate, $failsLate) {
+      Install-Over $msi 1603
+      Assert-Upgrade "a service that waited for its delayed start, after $([IO.Path]::GetFileNameWithoutExtension($msi))" '0.0.1' 'Running'
+    }
     Install-Over $new 0
-    Assert-Upgrade "a service that was $start and $status, after a good upgrade" '0.0.2' $status
+    Assert-Upgrade 'a service that waited for its delayed start, after a good upgrade' '0.0.2' 'Running'
+  }
+  Test-Case 'an uninstall after a failed upgrade' {
+    Reset-Older 'auto' 'Stopped'
+    Install-Over $failsLate 1603
+    if (-not (Test-LeftStopped)) { throw 'nothing says that the service was stopped' }
+    Install '/x' $old 0
+    if (Test-LeftStopped) { throw 'the uninstall left the note that the service was stopped' }
   }
 
   # The new service refuses to start over a data folder that Users can change, and so
   # does the older one until that is put right. It has its settings all the same, the
   # notes are gone, and the log says that it has to be started by hand.
-  Reset-Older
-  $null = Invoke-Checked icacls.exe @("$env:ProgramData\Trellis\data", '/grant', '*S-1-5-32-545:(OI)(CI)F')
-  Install-Over $new 1603
-  if ((Get-Service Trellis).Status -eq 'Running') { throw 'the older service runs over a data folder that Users can change, so this proves nothing' }
-  $differ = Compare-Object $script:settings (Get-Settings)
-  if ($differ) { throw "the older service did not start, and has other settings: $($differ | Out-String)" }
-  if (Test-Noted) { throw 'the older service did not start, and the noted settings are still there' }
-  if ((Get-Content -Raw -LiteralPath $script:log) -notmatch 'by hand') { throw 'the log does not say that the older service has to be started by hand' }
-  $null = Invoke-Checked icacls.exe @("$env:ProgramData\Trellis\data", '/remove', '*S-1-5-32-545')
-  Start-Service Trellis
-  Assert-Upgrade 'after an upgrade whose service did not start' '0.0.1' 'Running'
+  Test-Case 'a new service that does not start' {
+    Reset-Older
+    $null = Invoke-Checked icacls.exe @("$env:ProgramData\Trellis\data", '/grant', '*S-1-5-32-545:(OI)(CI)F')
+    Install-Over $new 1603
+    if ((Get-Service Trellis).Status -eq 'Running') { throw 'the older service runs over a data folder that Users can change, so this proves nothing' }
+    $differ = Compare-Object $script:settings (Get-Settings)
+    if ($differ) { throw "the older service did not start, and has other settings: $($differ | Out-String)" }
+    if (Test-Noted) { throw 'the older service did not start, and the noted settings are still there' }
+    if ((Get-Content -Raw -LiteralPath $script:log) -notmatch 'by hand') { throw 'the log does not say that the older service has to be started by hand' }
+    $null = Invoke-Checked icacls.exe @("$env:ProgramData\Trellis\data", '/remove', '*S-1-5-32-545')
+    Start-Service Trellis
+    Assert-Upgrade 'after an upgrade whose service did not start' '0.0.1' 'Running'
+  }
 
   # A service that does not stop must not be started by the rollback either.
-  $process = Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='Trellis'").ProcessId
-  $failed = [SelfTest.Process]::NtSuspendProcess($process.Handle)
-  if ($failed) { throw "the service could not be held: $failed" }
-  Install-Over $failsLate 1603
-  Assert-Upgrade 'after a failed upgrade of a service that did not stop' '0.0.1' 'Running'
+  Test-Case 'a service that does not stop' {
+    Reset-Older
+    $process = Get-Process -Id (Get-CimInstance Win32_Service -Filter "Name='Trellis'").ProcessId
+    $failed = [SelfTest.Process]::NtSuspendProcess($process.Handle)
+    if ($failed) { throw "the service could not be held: $failed" }
+    Install-Over $failsLate 1603
+    Assert-Upgrade 'after a failed upgrade of a service that did not stop' '0.0.1' 'Running'
+  }
 
   # The notes cannot be read: once, then once more, and each time a later install
   # uses what was noted first.
-  foreach ($next in $failsLate, $new) {
-    $from = Get-Date
-    Install-Over $cannotRead 1603
-    Assert-LeftOff 'when the settings could not be put back'
-    $why = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $from; Level = 2 } -ErrorAction SilentlyContinue | Where-Object Message -Match 'Trellis.*settings'
-    if (-not $why) { throw 'the event log does not say why the service is off' }
-    $acl = Get-Acl -LiteralPath $kept
-    $acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)')
-    Set-Acl -LiteralPath $kept -AclObject $acl
-    if ($next -eq $new) {
-      Install-Over $next 0
-      Assert-Upgrade 'after a good upgrade that followed' '0.0.2' 'Running'
-    } else {
-      Install-Over $next 1603
-      Assert-Upgrade 'after a failed upgrade that followed' '0.0.1' 'Running'
+  Test-Case 'notes that cannot be read' {
+    Reset-Older
+    foreach ($next in $failsLate, $new) {
+      $from = Get-Date
+      Install-Over $cannotRead 1603
+      Assert-LeftOff 'when the settings could not be put back'
+      $why = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $from; Level = 2 } -ErrorAction SilentlyContinue | Where-Object Message -Match 'Trellis.*settings'
+      if (-not $why) { throw 'the event log does not say why the service is off' }
+      $acl = Get-Acl -LiteralPath $kept
+      $acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;CI;KA;;;SY)(A;CI;KA;;;BA)')
+      Set-Acl -LiteralPath $kept -AclObject $acl
+      if ($next -eq $new) {
+        Install-Over $next 0
+        Assert-Upgrade 'after a good upgrade that followed' '0.0.2' 'Running'
+      } else {
+        Install-Over $next 1603
+        Assert-Upgrade 'after a failed upgrade that followed' '0.0.1' 'Running'
+      }
     }
+  }
+
+  # The installer's own program fails before anything is changed, and the message says so.
+  Test-Case 'the first step fails' {
+    Reset-Older
+    $msi = New-Package 'the-first-step-fails' 19 'never' $atTheEnd -condition '0' -also "UPDATE ``CustomAction`` SET ``Target`` = 'NoSuchStep' WHERE ``Action`` = 'Place'"
+    Install-Over $msi 1603
+    if (-not (Get-Content -Raw -LiteralPath $script:log).Contains("Error 1722. The installer's own program failed, and nothing was changed.")) { throw 'the message does not say that nothing was changed' }
+    Assert-Upgrade 'after an upgrade whose first step failed' '0.0.1' 'Running'
   }
 }
 
@@ -265,33 +341,109 @@ if ($Part -eq 'cut-off-upgrade') {
   }
   foreach ($where in $cuts.Keys) {
     foreach ($start in 'auto', 'disabled') {
-      Reset-Older $start
-      Stop-Upgrade $where
-      Install '/i' $new 0
-      Assert-Upgrade "after an upgrade was cut off $where, with a service that was $start" '0.0.2' 'Running'
+      Test-Case "cut off $where, $start" {
+        Reset-Older $start
+        Stop-Upgrade $where
+        Install '/i' $new 0
+        Assert-Upgrade "after an upgrade was cut off $where, with a service that was $start" '0.0.2' 'Running'
+      }
     }
     # The next try fails. Which version is there then depends on where the first one
     # was cut off, but it never runs without its settings, and the one after that is good.
-    Reset-Older
-    Stop-Upgrade $where
-    Install-Over $failsLate 1603
-    Write-Host "Cut off $where, then failed: version '$(Get-Listed)', service '$((Get-Service Trellis -ErrorAction SilentlyContinue).Status)', settings noted: $(Test-Noted)"
-    Install-Over $new 0
-    Assert-Upgrade "after an upgrade was cut off $where and the next one failed" '0.0.2' 'Running'
+    Test-Case "cut off $where, then failed" {
+      Reset-Older
+      Stop-Upgrade $where
+      Install-Over $failsLate 1603
+      Write-Host "Cut off $where, then failed: version '$(Get-Listed)', service '$((Get-Service Trellis -ErrorAction SilentlyContinue).Status)', settings noted: $(Test-Noted)"
+      Install-Over $new 0
+      Assert-Upgrade "after an upgrade was cut off $where and the next one failed" '0.0.2' 'Running'
+    }
   }
 
   # An environment that somebody set after the cut is the newer choice. The rest is
   # still what was noted.
-  Reset-Older
-  Stop-Upgrade 'in the rollback'
-  Set-Environment 18447
-  $script:settings = $script:settings -replace '127\.0\.0\.1:18446', '127.0.0.1:18447'
-  Install '/i' $new 0
-  Assert-Upgrade 'after an environment was set on what a cut-off upgrade left' '0.0.2' 'Running' 18447
+  Test-Case 'an environment set after the cut' {
+    Reset-Older
+    Stop-Upgrade 'in the rollback'
+    Set-Environment 18447
+    $script:settings = $script:settings -replace '127\.0\.0\.1:18446', '127.0.0.1:18447'
+    Install '/i' $new 0
+    Assert-Upgrade 'after an environment was set on what a cut-off upgrade left' '0.0.2' 'Running' 18447
+  }
 
   # An uninstall forgets what a cut-off upgrade noted.
-  Reset-Older
-  Stop-Upgrade 'after the new version runs'
-  Install '/x' $new 0
-  if (Test-Noted) { throw 'the uninstall left what a cut-off upgrade had noted' }
+  Test-Case 'an uninstall after the cut' {
+    Reset-Older
+    Stop-Upgrade 'after the new version runs'
+    Install '/x' $new 0
+    if (Test-Noted) { throw 'the uninstall left what a cut-off upgrade had noted' }
+  }
 }
+
+# The older version's removal takes it off Windows' list first and removes its files
+# last. Whoever is cut off between the two installs again, and has to be able to remove
+# everything afterwards.
+if ($Part -eq 'cut-off-removal') {
+  Set-Content "$work\wait.ps1" "Set-Content '$marker' `$PID; Start-Sleep 600"
+  $wait = "$powershell -NoProfile -ExecutionPolicy Bypass -File `"$work\wait.ps1`""
+  $removing = 'REMOVE~="ALL"'
+  # Still on the list, and just off it.
+  $listed = New-Package 'waits-before-the-older-one-goes' $run $wait { param($sequence) (& $sequence 'InstallExecute') - 1 }
+  $unlisted = New-Package 'older-that-waits-when-it-is-off-the-list' $run $wait { param($sequence) 1 + (& $sequence 'ProcessComponents') } -of $old -condition $removing
+  # Between leaving the list and giving up its files, Windows needs some milliseconds of
+  # its own. A power cut there can hit any package, so the test makes the moment longer.
+  $orphans = New-Package 'older-that-waits-with-its-files-still-owned' $run $wait { param($sequence) (& $sequence 'ProcessComponents') - 1 } -of $old -condition $removing
+
+  function Stop-Removal([string]$older, [string]$newer, [bool]$stillListed) {
+    Reset-Older 'auto' 'Running' $older
+    Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+    $null = Start-Install '/i' $newer
+    $end = (Get-Date).AddMinutes(4)
+    while (-not (Test-Path -LiteralPath $marker)) {
+      if ((Get-Date) -gt $end) { Get-Content -LiteralPath $script:log -Tail 60 | Write-Host; throw 'the upgrade did not get to the removal' }
+      Start-Sleep -Milliseconds 200
+    }
+    Get-Process msiexec | Stop-Process -Force
+    Start-Sleep 1
+    Get-Process -Id ([int](Get-Content -LiteralPath $marker)) -ErrorAction SilentlyContinue | Stop-Process -Force
+    if ([bool](Get-Listed) -ne $stillListed) { throw "after the cut Windows lists '$(Get-Listed)', so this proves nothing" }
+  }
+  function Get-Left {
+    if (Get-Listed) { "the entry in Windows' list" }
+    if (Test-Path -LiteralPath $key) { 'the service' }
+    foreach ($path in "$env:ProgramFiles\Trellis", "$env:ProgramData\Trellis") { if (Test-Path -LiteralPath $path) { $path } }
+    Get-ScheduledTask -TaskName 'Trellis*' | ForEach-Object { "the task $($_.TaskName)" }
+  }
+  function Assert-RemovesAll([string]$when) {
+    Install '/x' $new 0 @('PURGE=1')
+    $left = @(Get-Left)
+    if ($left) { throw "${when}, the uninstall left $($left -join ', ')" }
+    Write-Host "OK ${when}, the uninstall removed everything"
+  }
+
+  Test-Case 'cut off before the older version leaves the list' {
+    Stop-Removal $old $listed $true
+    Install '/i' $new 0
+    Assert-Upgrade 'after a cut before the older version left the list' '0.0.2' 'Running'
+    Assert-RemovesAll 'after a cut before the older version left the list'
+  }
+  Test-Case 'cut off after the older version left the list' {
+    Stop-Removal $unlisted $new $false
+    Install '/i' $new 0
+    Assert-Upgrade 'after a cut when the older version had left the list' '0.0.2' 'Running'
+    Assert-RemovesAll 'after a cut when the older version had left the list'
+  }
+  # The way out for whoever is hit in those milliseconds: the older package, then the newer.
+  Test-Case 'files without an owner' {
+    Stop-Removal $orphans $new $false
+    Install '/i' $new 0
+    Assert-Upgrade 'after a cut that left files without an owner' '0.0.2' 'Running'
+    Install '/x' $new 0
+    if (-not (Test-Path -LiteralPath "$env:ProgramFiles\Trellis\trellisd.exe")) { throw 'the uninstall removed the files, so there is nothing to repair' }
+    Install '/i' $old 0
+    Install '/i' $new 0
+    Assert-RemovesAll 'after the older package and then the newer one'
+  }
+}
+
+if ($script:failures) { throw "failed: $($script:failures -join '; ')" }

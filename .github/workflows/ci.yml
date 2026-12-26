@@ -658,7 +658,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [install, unfinished, never, failed-upgrade, cut-off-upgrade]
+        part: [install, unfinished, never, failed-upgrade, cut-off-upgrade, cut-off-removal]
     runs-on: windows-latest
     timeout-minutes: ${{ matrix.part == 'cut-off-upgrade' && 60 || matrix.part == 'failed-upgrade' && 40 || 20 }}
     steps:
@@ -673,7 +673,7 @@ jobs:
           path: dist
 
       - name: Install, check, uninstall
-        if: "!endsWith(matrix.part, '-upgrade')"
+        if: "!contains(matrix.part, '-')"
         uses: ./.github/actions/windows-msi-smoke
         with:
           part: ${{ matrix.part }}
@@ -731,7 +731,7 @@ jobs:
           if (Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -EQ 'CN=trellisd') { throw 'the uninstall left the certificate trusted' }
 
       - name: Upgrade a service that an operator has set up
-        if: endsWith(matrix.part, '-upgrade')
+        if: contains(matrix.part, '-')
         shell: pwsh
         env:
           PART: ${{ matrix.part }}
