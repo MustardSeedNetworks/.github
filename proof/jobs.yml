@@ -115,6 +115,15 @@
           PORT: ${{ matrix.port }}
         run: ./proof/upgrade.ps1 -Old "$PWD\dist\$env:MSI" -New "$PWD\dist\newer.msi" -Product $env:PRODUCT -Service $env:SERVICE -Program $env:EXE -Data $env:DATA -Port $env:PORT
 
+      - name: Upgrade with a link in the place of the data
+        shell: pwsh
+        env:
+          MSI: ${{ matrix.msi }}
+          PRODUCT: ${{ matrix.product }}
+          SERVICE: ${{ matrix.service }}
+          DATA: ${{ matrix.data }}
+        run: ./proof/linked.ps1 -Old "$PWD\dist\$env:MSI" -New "$PWD\dist\newer.msi" -Product $env:PRODUCT -Service $env:SERVICE -Data $env:DATA
+
       - name: Upload the MSI logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
