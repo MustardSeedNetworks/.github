@@ -2,7 +2,7 @@ name: Proof stop after an undone upgrade
 
 on:
   push:
-    branches: [proof/parked] # measured at d09459f
+    branches: [proof/files-without-owner]
 
 permissions:
   actions: read
@@ -224,7 +224,7 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        case: [stop, stop-over-today, others, as-today, stop-shown, others-shown, unreadable]
+        case: [as-today, stop-shown, others-shown]
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
@@ -252,6 +252,7 @@ jobs:
   # The tests that exist, with new packages alone and over one with shared codes.
   existing:
     name: ${{ matrix.part }}, old with ${{ matrix.old }} codes
+    if: false # not in this run
     needs: windows-msi-package
     strategy:
       fail-fast: false
@@ -315,6 +316,7 @@ jobs:
   # The new package with the programs of each product's latest release, over that release.
   released:
     name: Over the released ${{ matrix.name }}
+    if: false # not in this run
     strategy:
       fail-fast: false
       matrix:
@@ -391,6 +393,7 @@ jobs:
   # By hand from the released version to B, cut off late; then B updates itself to C.
   updater:
     name: B updates itself after the cut
+    if: false # not in this run
     runs-on: windows-latest
     timeout-minutes: 60
     steps:

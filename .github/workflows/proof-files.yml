@@ -2,7 +2,7 @@ name: Proof of files after an upgrade
 
 on:
   push:
-    branches: [proof/files-without-owner]
+    branches: [proof/parked] # ran at d3a832a
 
 permissions:
   actions: read

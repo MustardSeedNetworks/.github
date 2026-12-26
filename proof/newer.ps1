@@ -71,7 +71,8 @@ function Measure-Case([string]$name, [scriptblock]$do) {
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
 public delegate bool EnumProc(IntPtr w, IntPtr l);
 '@
-  # What the installer's own windows say. One that asks to be confirmed is closed.
+  # What the installer's own windows say. One that asks to be confirmed is closed. Windows
+  # itself asks whether to undo an upgrade that was cut off: yes.
   function Read-Windows([switch]$close) {
     $script:texts = @()
     $ids = @(Get-Process msiexec -ErrorAction SilentlyContinue | ForEach-Object Id)
@@ -84,6 +85,7 @@ public delegate bool EnumProc(IntPtr w, IntPtr l);
         $said += $script:child; $script:child = @()
         $script:texts += ($said | Where-Object { $_ }) -join ' / '
         if ($close -and "$said" -match 'newer version|just undone') { $null = [Native.Window]::PostMessage($w, 0x10, 0, 0) }
+        if ($close -and "$said" -match 'currently suspended') { $null = [Native.Window]::PostMessage($w, 0x111, 6, 0) }
       }
       $true }, 0)
     $script:texts
@@ -97,7 +99,7 @@ public delegate bool EnumProc(IntPtr w, IntPtr l);
       if ((Get-Date) -gt $end) { throw "$verb $msi has not ended; its windows: $($seen -join ' | ')" }
       $seen += Read-Windows -close; Start-Sleep -Milliseconds 300
     }
-    $script:said = @($seen | Where-Object { $_ -match 'newer version|just undone' } | Select-Object -Unique)
+    $script:said = @($seen | Where-Object { $_ -match 'newer version|just undone|currently suspended' } | Select-Object -Unique)
     $p.ExitCode
   }
 # Waits at five places of the upgrade, and once where the old one has left the list and
