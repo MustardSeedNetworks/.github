@@ -2,7 +2,7 @@ name: Proof stop after an undone upgrade
 
 on:
   push:
-    branches: [proof/files-without-owner]
+    branches: [proof/parked] # measured at d09459f
 
 permissions:
   actions: read
@@ -385,5 +385,111 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: released-${{ matrix.name }}
+          path: ${{ runner.temp }}/msi-logs
+          retention-days: 7
+
+  # By hand from the released version to B, cut off late; then B updates itself to C.
+  updater:
+    name: B updates itself after the cut
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/trellis
+          ref: main
+          path: trellis
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: trellis/go.mod
+          cache: false
+      - name: Build B, C and the updater, and fetch A
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROOTS: ROOTS_SHA
+          GOPROXY: https://proxy.golang.org,direct
+          GONOSUMDB: github.com/MustardSeedNetworks/roots
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $null = New-Item -ItemType Directory -Force dist, trellis/cmd/undoneproof
+          Copy-Item proof/updater/main.go trellis/cmd/undoneproof/main.go
+          Push-Location trellis
+          go get "github.com/MustardSeedNetworks/roots@$env:ROOTS"; if ($LASTEXITCODE) { throw 'go get' }
+          foreach ($v in '99.0.0', '99.0.1') {
+            $flag = "-X github.com/MustardSeedNetworks/trellis/internal/version.Version=v$v"
+            go build -trimpath -ldflags $flag -o "../dist/$v/trellisd.exe" ./cmd/trellisd; if ($LASTEXITCODE) { throw 'trellisd' }
+            go build -trimpath -ldflags "$flag -H=windowsgui" -o "../dist/$v/trellis-scanhelper.exe" ./cmd/trellis-scanhelper; if ($LASTEXITCODE) { throw 'scanhelper' }
+          }
+          go build -o ../dist/updater.exe ./cmd/undoneproof; if ($LASTEXITCODE) { throw 'updater' }
+          Pop-Location
+          $version = (gh release view -R MustardSeedNetworks/trellis --json tagName --jq .tagName).TrimStart('v')
+          gh release download "v$version" -R MustardSeedNetworks/trellis -p "trellisd-$version-windows-amd64.msi" -D dist; if ($LASTEXITCODE) { throw 'download' }
+          Move-Item "dist/trellisd-$version-windows-amd64.msi" dist/released.msi
+          "RELEASED=$version" >> $env:GITHUB_ENV
+      - name: Build 99.0.0
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: Trellis
+          version: 99.0.0
+          upgrade-code: 6B0C1C5E-3D0F-4B7A-9E52-7C1F0A84D2B6
+          go-module: .github/actions/windows-msi-smoke/helper
+          binary: dist/99.0.0/trellisd.exe
+          binary-name: trellisd.exe
+          install-dir-name: Trellis
+          data-dir-name: Trellis
+          service-name: Trellis
+          service-display-name: Trellis
+          service-description: Trellis (proof)
+          port: '8446'
+          update-task-name: Trellis Update
+          update-task-args: update --scheduled
+          boot-task-name: Trellis Update after start
+          boot-task-args: update --settle
+          extra-binaries: dist/99.0.0/trellis-scanhelper.exe=trellis-scanhelper.exe
+          run-key-name: TrellisScanHelper
+          run-key-target: trellis-scanhelper.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          shortcut-args: open
+          output: dist/trellisd-99.0.0-windows-amd64.msi
+      - name: Build 99.0.1
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: Trellis
+          version: 99.0.1
+          upgrade-code: 6B0C1C5E-3D0F-4B7A-9E52-7C1F0A84D2B6
+          go-module: .github/actions/windows-msi-smoke/helper
+          binary: dist/99.0.1/trellisd.exe
+          binary-name: trellisd.exe
+          install-dir-name: Trellis
+          data-dir-name: Trellis
+          service-name: Trellis
+          service-display-name: Trellis
+          service-description: Trellis (proof)
+          port: '8446'
+          update-task-name: Trellis Update
+          update-task-args: update --scheduled
+          boot-task-name: Trellis Update after start
+          boot-task-args: update --settle
+          extra-binaries: dist/99.0.1/trellis-scanhelper.exe=trellis-scanhelper.exe
+          run-key-name: TrellisScanHelper
+          run-key-target: trellis-scanhelper.exe
+          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
+          shortcut-args: open
+          output: dist/trellisd-99.0.1-windows-amd64.msi
+      - name: Cut, update, update
+        shell: pwsh
+        timeout-minutes: 35
+        run: ./proof/updater.ps1
+      - name: Upload the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: updater
           path: ${{ runner.temp }}/msi-logs
           retention-days: 7
