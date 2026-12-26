@@ -36,6 +36,18 @@ scripts/built-in-software.toml:
     text = "scripts/licenses/libpcap.txt"
     mark = "libpcap version 1.10.6"       # what only this part puts in a program
 
+    [[part]]                              # a program that is packed beside it
+    name = "iperf3"
+    version = "3.22.2"
+    systems = ["Linux"]
+    in = "beside"                         # or "page"; without it, the program
+    text = "scripts/licenses/iperf3.txt"
+    note = "Only in the .tar.gz download."
+
+    [[part]]                              # data whose source names no license
+    name = "List of manufacturers"
+    note = "From the public listing at example.org, which names no license."
+
     [texts]                               # for a package that ships no text
     "some-npm-package" = "scripts/licenses/some-npm-package.txt"
 
@@ -52,6 +64,7 @@ import os
 import re
 import subprocess
 import sys
+import textwrap
 import tomllib
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -67,7 +80,8 @@ PAGE_CODE = {".js", ".css", ".html", ".json", ".map", ".webmanifest", ".txt", ".
 # Tailwind and others leave this in a style sheet, which Vite's list does not cover.
 STYLE_BANNER = re.compile(r"/\*!\s*(@?[\w./-]+)\s+v(\d[\w.+-]*)")
 STATIC_LIBRARY = re.compile(r"\blib([\w+-]+)\.a\b")
-PROGRAM, PAGE = "In the program", "On the pages"
+PROGRAM, PAGE, BESIDE = "In the program", "On the pages", "Beside the program"
+PLACES = {"program": PROGRAM, "page": PAGE, "beside": BESIDE}
 
 
 class Problem(Exception):
@@ -81,6 +95,7 @@ class Item:
     version: str
     systems: set[str] = field(default_factory=set)
     texts: list[str] = field(default_factory=list)
+    note: str = ""
 
     @property
     def label(self) -> str:
@@ -107,6 +122,10 @@ class Product:
         self.texts: dict[str, str] = self.raw.get("texts", {})
         names = {s.name for s in self.systems}
         for part in self.parts:
+            if not part.get("text") and not part.get("note"):
+                raise Problem(f"{CONFIG}: {part['name']} needs a text, or a note that says where it is from")
+            if part.get("in", "program") not in PLACES:
+                raise Problem(f"{CONFIG}: {part['name']} is in \"{part['in']}\", which is none of {', '.join(PLACES)}")
             if unknown := set(part.get("systems", names)) - names:
                 raise Problem(f"{CONFIG}: {part['name']} names an unknown system: {', '.join(sorted(unknown))}")
 
@@ -197,11 +216,12 @@ def hand_kept(product: Product) -> list[Item]:
         )
     return [
         Item(
-            PAGE if part.get("page") else PROGRAM,
+            PLACES[part.get("in", "program")],
             part["name"],
             part.get("version", ""),
             product.part_systems(part),
-            [read_text(Path(part["text"]))],
+            [read_text(Path(part["text"]))] if part.get("text") else [],
+            part.get("note", ""),
         )
         for part in product.parts
     ]
@@ -302,7 +322,7 @@ def render(product: Product, items: list[Item]) -> str:
         "",
         f"{product.name} itself is made by Mustard Seed Networks and has a license of its own.",
     ]
-    for section in (PROGRAM, PAGE):
+    for section in PLACES.values():
         chosen = sorted((i for i in items if i.section == section), key=lambda i: (i.name.lower(), i.version))
         if not chosen:
             continue
@@ -317,7 +337,9 @@ def render(product: Product, items: list[Item]) -> str:
                 holders[key].append(item.label)
                 refs.append(numbers[key])
             only = "" if item.systems == set(everywhere) else f" ({', '.join(s for s in everywhere if s in item.systems)})"
-            lines.append(f"  {item.label}{only}  {' '.join(f'[{n}]' for n in dict.fromkeys(refs))}")
+            lines.append(f"  {item.label}{only}  {' '.join(f'[{n}]' for n in dict.fromkeys(refs))}".rstrip())
+            if item.note:
+                lines += textwrap.wrap(item.note, 80, initial_indent="      ", subsequent_indent="      ")
     for key, number in numbers.items():
         text, *names = holders[key]
         lines += ["", "", "=" * 80, f"[{number}] {', '.join(dict.fromkeys(names))}", "=" * 80, "", text]
@@ -333,7 +355,7 @@ def listed(text: str, system: str) -> set[str]:
     for line in text.splitlines():
         if line.startswith("===="):
             break
-        if line in (PROGRAM, PAGE):
+        if line in PLACES.values():
             section = line
         elif section == PROGRAM and (match := LINE.match(line)):
             if match["systems"] is None or system in match["systems"].split(", "):
@@ -343,7 +365,7 @@ def listed(text: str, system: str) -> set[str]:
 
 def write(product: Product) -> None:
     items = [go_itself(product), *go_modules(product), *hand_kept(product), *page_items(product)]
-    if without := [item.label for item in items if not any(item.texts)]:
+    if without := [item.label for item in items if not any(item.texts) and not item.note]:
         raise Problem(
             "no license text for: " + ", ".join(sorted(without)) + ".\n"
             f"Read the license at its source and add the text to {CONFIG}, or do without the package."
