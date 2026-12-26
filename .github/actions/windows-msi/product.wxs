@@ -51,7 +51,7 @@
       <Error Id="1722" Message="[HelperFailed]" />
     </UI>
     <Property Id="HelperDidNotStart" Value="This computer did not let the installer's own program run, and nothing was changed. An administrator has to allow the program first." />
-    <!-- CheckVersions and CheckUndone borrow this text for their own answers. -->
+    <!-- CheckUndone borrows this text for its own answer. -->
 <?define HelperFailed = The installer's own program failed, and nothing was changed. The reason is in the Application event log. ?>
     <Property Id="HelperFailed" Value="$(var.HelperFailed)" />
 
@@ -175,14 +175,17 @@
       To look for it later instead does not work: with a window Windows then never looks
       at all.
     -->
-    <!-- An ignored failure only leaves a line in the log. -->
-    <SetProperty Action="SayUnknown" Id="HelperFailed" Sequence="execute" Before="CheckVersions" Condition="NOT Installed"
-                 Value="Not every installed version could be read, so an older one may stay beside this one." />
-    <CustomAction Id="CheckVersions" BinaryRef="Helper" ExeCommand="CheckVersions &quot;[WIX_UPGRADE_DETECTED]&quot;" Execute="immediate" Return="ignore" />
+    <!-- When not every version can be read, the install goes on. All that the log has then is
+         that this step returned an error, so its name says what was not done. The event log
+         has the reason. -->
+    <CustomAction Id="ReadInstalledVersions" BinaryRef="Helper" ExeCommand="CheckVersions &quot;[WIX_UPGRADE_DETECTED]&quot;" Execute="immediate" Return="ignore" />
+    <!-- Windows has one text for every way that a step can fail. This one fails for its own
+         reason only, or if something ends it from outside, such as a virus scanner. Then the
+         text is wrong, but nothing has changed yet and starting again does no harm. -->
     <SetProperty Action="SayUndone" Id="HelperFailed" Sequence="execute" Before="CheckUndone" Condition="NOT Installed"
                  Value="Windows has just undone an earlier upgrade that was interrupted. Start this installer again to finish." />
     <CustomAction Id="CheckUndone" BinaryRef="Helper" ExeCommand="CheckUndone &quot;[WIX_UPGRADE_DETECTED]&quot;" Execute="immediate" Return="check" />
-    <SetProperty Action="SayFailed" Id="HelperFailed" Sequence="execute" After="CheckUndone" Condition="NOT Installed"
+    <SetProperty Action="SayFailed" Id="HelperFailed" Sequence="execute" Before="DropOnUndo" Condition="NOT Installed"
                  Value="$(var.HelperFailed)" />
     <CustomAction Id="Place" BinaryRef="Helper" ExeCommand="Place" Execute="deferred" Impersonate="no" Return="check" />
     <!-- An uninstall goes on without it, and Report says so. -->
@@ -247,9 +250,10 @@
 <?endif?>
 
     <!-- An install by hand after an update that was cut off can leave the older
-         version on record beside the newer one. The two share every component, so
-         removing the older entry removes no file, and none of the steps below may
-         touch what the newer version runs on: $Binary=2 is "the program goes". -->
+         version on record beside the newer one. The packages released until 2026-12
+         share every component, so removing the older entry removes no file, and none
+         of the steps below may touch what the newer version runs on: $Binary=2 is
+         "the program goes". -->
 <?define Installing = NOT REMOVE~="ALL" ?>
 <?define Uninstalling = REMOVE~="ALL" AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE ?>
 <?define Replacing = NOT REMOVE~="ALL" OR $Binary=2 OR UPGRADINGPRODUCTCODE ?>
@@ -266,9 +270,9 @@
       <!-- An install that goes on after one that was cut off (RESUME) fails with that one:
            Windows undoes both, the later one first. So the helper's folder and the noted
            settings stay for the earlier one. -->
-      <Custom Action="CheckVersions" After="InstallInitialize" Condition="NOT Installed" />
-      <Custom Action="CheckUndone" After="CheckVersions" Condition="NOT Installed" />
-      <Custom Action="DropOnUndo" After="SayFailed" Condition="NOT RESUME" />
+      <Custom Action="ReadInstalledVersions" After="InstallInitialize" Condition="NOT Installed" />
+      <Custom Action="CheckUndone" After="ReadInstalledVersions" Condition="NOT Installed" />
+      <Custom Action="DropOnUndo" After="CheckUndone" Condition="NOT RESUME" />
       <Custom Action="Place" After="DropOnUndo" Condition="$(var.Installing)" />
       <Custom Action="FindProgram" After="Place" Condition="$(var.Installing)" />
       <Custom Action="ForgetServiceAtEnd" After="FindProgram" Condition="$(var.Installing)" />

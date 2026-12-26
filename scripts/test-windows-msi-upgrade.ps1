@@ -637,7 +637,7 @@ if ($Part -eq 'cut-off-removal') {
   Test-Case 'cut off, then a newer installer' {
     Stop-Removal $old $other $false
     Install '/i' $new 1603
-    $why = 'Windows has just undone an earlier upgrade that was interrupted. Start this installer again to finish.'
+    $why = 'Error 1722. Windows has just undone an earlier upgrade that was interrupted. Start this installer again to finish.'
     if (-not (Select-String -LiteralPath $script:log -SimpleMatch $why -Quiet)) { throw "the log does not say '$why'" }
     Assert-Upgrade 'after the newer installer stopped' '0.0.1' 'Running'
     Install '/i' $new 0
