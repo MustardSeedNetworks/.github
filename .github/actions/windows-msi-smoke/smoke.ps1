@@ -20,7 +20,6 @@ function Get-Lines([string]$value) {
     @($value -split "`r?`n" | ForEach-Object Trim | Where-Object { $_ })
 }
 $helpers = @(Get-Lines $env:EXTRA_BINARIES | ForEach-Object { $_.Substring($_.IndexOf('=') + 1).Trim() })
-$profileDirs = @(Get-Lines $env:PROFILE_DIRS | ForEach-Object { Join-Path $env:SystemRoot "System32\config\systemprofile\$_" })
 $runtimeDirs = [ordered]@{}
 foreach ($line in Get-Lines $env:EXTRA_DIRS) {
     $at = $line.IndexOf('=')
@@ -527,10 +526,6 @@ function Invoke-BootTask {
     (Get-ScheduledTaskInfo -TaskName $env:BOOT_TASK).LastTaskResult
 }
 
-function New-ProfileDirs {
-    foreach ($dir in $profileDirs) { New-Item -ItemType File -Path (Join-Path $dir 'old\file.txt') -Force | Out-Null }
-}
-
 # PURGE=1 leaves nothing of the data, whatever the service wrote last.
 function Assert-Purged([string]$when, [string]$log) {
     if (Test-Path -LiteralPath $dataDir) {
@@ -539,12 +534,6 @@ function Assert-Purged([string]$when, [string]$log) {
         throw "$when, $dataDir is still there"
     }
     if (-not (Select-String -LiteralPath $log -SimpleMatch "QuietExec:  Removed $dataDir" -Quiet)) { throw "$when, the log does not say that it removed $dataDir" }
-}
-
-function Assert-ProfileDirs([string]$what) {
-    foreach ($dir in $profileDirs) {
-        if (-not (Test-Path -LiteralPath (Join-Path $dir 'old\file.txt'))) { throw "$what removed $dir" }
-    }
 }
 
 # Some of a service's files are open to the system alone.
@@ -654,14 +643,12 @@ if ($env:PART -in 'all', 'install') {
     Start-Copies
     New-ReplacedBinaries
     New-UpdaterFolder $updaterCopy
-    New-ProfileDirs
     Set-UpdateRecord
     Invoke-Msi @('/x', "`"$msi`"") (Join-Path $logs 'uninstall.log')
     Compare-HostState $before (Get-HostState) 'After uninstall'
     Assert-Removed 'After uninstall'
     if (-not (Test-Path -LiteralPath $dataDir)) { throw "uninstall removed $dataDir without PURGE=1" }
     if (-not (Test-Path -LiteralPath $updaterCopy)) { throw "uninstall removed $updaterCopy without PURGE=1" }
-    Assert-ProfileDirs 'an uninstall without PURGE=1'
     Write-Host "Data kept in $dataDir."
 
     Set-StaleRuntimeDirs
@@ -693,7 +680,6 @@ if ($env:PART -in 'all', 'install') {
         # The rest has no update to finish.
         Remove-Item -LiteralPath $updateRecord, $settingsFolder -Recurse -Force
         Assert-Installed $before
-        Assert-ProfileDirs 'an upgrade with PURGE=1'
         Assert-ServiceEnvironment 'After an upgrade'
         Write-Host "The upgrade kept the service's environment."
     }
@@ -726,29 +712,12 @@ if ($env:PART -in 'all', 'install') {
     $acl = Get-Acl -LiteralPath $shared
     $acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1301bf;;;BU)')
     Set-Acl -LiteralPath $shared -AclObject $acl
-    # A link in the first of the old folders, and the last one replaced by a link.
-    if ($profileDirs) {
-        New-Item -ItemType Junction -Path (Join-Path $profileDirs[0] 'link') -Target $notOurs | Out-Null
-        Remove-Item -LiteralPath $profileDirs[-1] -Recurse -Force
-        New-Item -ItemType Junction -Path $profileDirs[-1] -Target $notOurs | Out-Null
-    }
-    # And one in the data itself.
+    # And a link in the data itself.
     New-Item -ItemType Junction -Path (Join-Path $dataDir 'link') -Target $notOurs | Out-Null
     Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'purge.log') "$shared was not removed"
     Assert-Purged 'After a purge' (Join-Path $logs 'purge.log')
     Compare-HostState $before (Get-HostState) 'After a purge'
     Assert-Removed 'After a purge'
-    foreach ($dir in $profileDirs) {
-        if (Test-Path -LiteralPath $dir) {
-            Select-String -LiteralPath (Join-Path $logs 'purge.log') -Pattern 'QuietExec|Not removed' | ForEach-Object Line | Write-Host
-            throw "PURGE=1 left $dir behind"
-        }
-    }
-    foreach ($dir in $profileDirs) {
-        $line = Select-String -LiteralPath (Join-Path $logs 'purge.log') -SimpleMatch "Removed $dir" | Select-Object -First 1
-        if (-not $line) { throw "the uninstall log does not say that it removed $dir" }
-        Write-Host $line.Line
-    }
     if (Test-Path -LiteralPath $serviceKey) { throw "the uninstall left $serviceKey behind" }
     $left = @(Get-ChildItem -LiteralPath $programData -Force -Filter ".$updaterName-*" | ForEach-Object Name)
     if (($left -join ' ') -ne ".$updaterName-notes .$updaterName-update-shared") { throw "PURGE=1 left the updater's copies of the data, or took too much: '$($left -join ' ')'" }
@@ -841,7 +810,6 @@ if ($env:PART -in 'all', 'unfinished') {
 
         Start-Copies
         New-UpdaterFolder $updaterCopy
-        New-ProfileDirs
         Set-UpdateRecord
         $was = Get-HostState
         $ran = Get-Running
@@ -851,7 +819,6 @@ if ($env:PART -in 'all', 'unfinished') {
         if (((Get-Entries) -join ', ') -ne $entries[1]) { throw "on record after removing the older entry: '$((Get-Entries) -join ', ')'" }
         Compare-HostState $was (Get-HostState) 'After removing the older entry'
         if (-not (Test-Path -LiteralPath $updaterCopy)) { throw "removing the older entry took the updater's copies" }
-        Assert-ProfileDirs 'removing the older entry'
         Assert-UpdateRecord 'After removing the older entry'
         Assert-Installed $before
         Write-Host "Removing the older entry left $($runs -join ', ') running."
@@ -860,9 +827,7 @@ if ($env:PART -in 'all', 'unfinished') {
         Compare-HostState $before (Get-HostState) 'After removing the newer entry too'
         Assert-Removed 'After removing the newer entry too'
         Assert-Purged 'After removing the newer entry too' (Join-Path $logs 'newer-entry.log')
-        foreach ($dir in @($updaterCopy) + $profileDirs) {
-            if (Test-Path -LiteralPath $dir) { throw "removing the last entry with PURGE=1 left $dir behind" }
-        }
+        if (Test-Path -LiteralPath $updaterCopy) { throw "removing the last entry with PURGE=1 left $updaterCopy behind" }
         Write-Host "Removing the newer entry after it removed everything."
     }
 }

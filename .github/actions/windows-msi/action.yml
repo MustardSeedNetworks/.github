@@ -90,14 +90,6 @@ inputs:
     description: 'Arguments the boot task passes the binary, e.g. "update --settle". Required with boot-task-name.'
     required: false
     default: ''
-  purge-profile-dirs:
-    description: >-
-      Folders in the system account's profile that an earlier release's service
-      kept data in, one per line: `.<name>`, `AppData\Roaming\<name>` or
-      `AppData\Local\<name>`, with the binary's name without .exe. An uninstall
-      with PURGE=1 deletes them. Empty: none.
-    required: false
-    default: ''
   extra-binaries:
     description: >-
       Helper executables installed beside the binary, one `path=name` per line,
@@ -211,7 +203,6 @@ runs:
         UPDATE_ARGS: ${{ inputs.update-task-args }}
         BOOT_TASK: ${{ inputs.boot-task-name }}
         BOOT_ARGS: ${{ inputs.boot-task-args }}
-        PROFILE_DIRS: ${{ inputs.purge-profile-dirs }}
         EXTRA_BINARIES: ${{ inputs.extra-binaries }}
         RUN_KEY_NAME: ${{ inputs.run-key-name }}
         RUN_KEY_TARGET: ${{ inputs.run-key-target }}
@@ -243,7 +234,6 @@ runs:
         $product = [ordered]@{
           name = $env:PRODUCT; version = $version; service = $env:SERVICE; program = $env:BINARY_NAME; data = $env:DATA_DIR
           updateTask = $env:UPDATE_TASK; updateTaskArgs = $env:UPDATE_ARGS; bootTask = $env:BOOT_TASK; bootTaskArgs = $env:BOOT_ARGS
-          profileDirs = @($env:PROFILE_DIRS -split "`r?`n" | ForEach-Object Trim | Where-Object { $_ })
         } | ConvertTo-Json -Compress
         $product = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($product))
         $helper = Join-Path $env:RUNNER_TEMP 'windows-msi-helper.exe'

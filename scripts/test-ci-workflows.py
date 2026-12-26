@@ -726,7 +726,7 @@ class WindowsMsiOrder(unittest.TestCase):
                           "StopPrograms", "UntrustUndoneOnUndo", "Untrust", "WaitForFiles", "DeleteServices", "RemoveTasks", "RemoveFiles")
 
     def test_what_cannot_be_undone_comes_last(self) -> None:
-        self.assert_order("DeleteServices", "RemoveTasks", "RemoveFiles", "StartServices", "PurgeUpdater", "PurgeProfile", "PurgeData",
+        self.assert_order("DeleteServices", "RemoveTasks", "RemoveFiles", "StartServices", "PurgeUpdater", "PurgeData",
                           "InstallFinalize", "Report")
 
     def test_the_settings_are_noted_before_the_older_version_goes(self) -> None:
@@ -740,9 +740,9 @@ class WindowsMsiOrder(unittest.TestCase):
 
     def test_an_upgrade_does_not_take_the_older_version_for_an_uninstall(self) -> None:
         self.assertIn("AND NOT UPGRADINGPRODUCTCODE", self.defined["Uninstalling"])
-        for name in ("CheckUpdate", "Untrust", "RemoveTasks", "DiscardSettingsAtEnd", "PurgeUpdater", "PurgeProfile", "PurgeData", "Report"):
+        for name in ("CheckUpdate", "Untrust", "RemoveTasks", "DiscardSettingsAtEnd", "PurgeUpdater", "PurgeData", "Report"):
             self.assertIn("$(var.Uninstalling)", self.conditions[name], name)
-        for name in ("PurgeUpdater", "PurgeProfile", "PurgeData"):
+        for name in ("PurgeUpdater", "PurgeData"):
             self.assertIn('PURGE = "1"', self.conditions[name], name)
 
 

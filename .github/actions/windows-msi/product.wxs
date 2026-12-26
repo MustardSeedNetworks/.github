@@ -168,7 +168,7 @@
     <SetProperty Id="$(var.step)" Sequence="execute" Before="$(var.step)" Value="&quot;$(var.Helper)&quot; $(var.step)" />
     <CustomAction Id="$(var.step)" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
 <?endforeach?>
-<?foreach step in FindProgram;StopPrograms;WaitForFiles;Untrust;RemoveTasks;SettleService;PurgeUpdater;PurgeProfile;PurgeData ?>
+<?foreach step in FindProgram;StopPrograms;WaitForFiles;Untrust;RemoveTasks;SettleService;PurgeUpdater;PurgeData ?>
     <SetProperty Id="$(var.step)" Sequence="execute" Before="$(var.step)" Value="&quot;$(var.Helper)&quot; $(var.step)" />
     <CustomAction Id="$(var.step)" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
 <?endforeach?>
@@ -255,8 +255,7 @@
 
       <!-- What cannot be undone comes when hardly anything can fail any more, and
            nothing is left that writes to the data. -->
-      <Custom Action="PurgeUpdater" Before="PurgeProfile" Condition="$(var.Uninstalling) AND PURGE = &quot;1&quot;" />
-      <Custom Action="PurgeProfile" Before="PurgeData" Condition="$(var.Uninstalling) AND PURGE = &quot;1&quot;" />
+      <Custom Action="PurgeUpdater" Before="PurgeData" Condition="$(var.Uninstalling) AND PURGE = &quot;1&quot;" />
       <Custom Action="PurgeData" Before="InstallFinalize" Condition="$(var.Uninstalling) AND PURGE = &quot;1&quot;" />
       <!-- After the uninstall is done, so that what this says cannot undo it. -->
       <Custom Action="Report" After="InstallFinalize" Condition="$(var.Uninstalling)" />

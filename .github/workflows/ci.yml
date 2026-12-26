@@ -607,9 +607,6 @@ jobs:
           update-task-args: --version
           boot-task-name: Trellis Update after start
           boot-task-args: --version
-          purge-profile-dirs: |
-            .trellisd
-            AppData\Roaming\trellisd
           extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
           run-key-name: TrellisScanHelper
           run-key-target: trellis-scanhelper.exe
@@ -638,9 +635,6 @@ jobs:
           update-task-args: --version
           boot-task-name: Trellis Update after start
           boot-task-args: --version
-          purge-profile-dirs: |
-            .trellisd
-            AppData\Roaming\trellisd
           extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
           run-key-name: TrellisScanHelper
           run-key-target: trellis-scanhelper.exe
@@ -693,9 +687,6 @@ jobs:
           port: '8446'
           update-task-name: Trellis Update
           boot-task-name: Trellis Update after start
-          purge-profile-dirs: |
-            .trellisd
-            AppData\Roaming\trellisd
           extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
           run-key-name: TrellisScanHelper
           run-key-target: trellis-scanhelper.exe
