@@ -1,6 +1,6 @@
 # Repeats the self-test's case "a cut-off upgrade" and says who owns the product's files
 # after each step. For a throwaway runner only: it kills installers.
-param([Parameter(Mandatory)][ValidateSet('as-the-test', 'spread', 'held')][string]$Part, [int]$Times = 20)
+param([Parameter(Mandatory)][ValidateSet('as-the-test', 'held')][string]$Part, [int]$Times = 20)
 $ErrorActionPreference = 'Stop'
 $old = "$PWD\dist\trellisd-ci.msi"; $new = "$PWD\dist\trellisd-newer.msi"
 $work = "$env:RUNNER_TEMP\loop"; $logs = "$env:RUNNER_TEMP\msi-logs"; $null = New-Item -ItemType Directory -Force $work, $logs
@@ -32,20 +32,24 @@ function Run([string]$name, [string[]]$arguments) {
   $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList ($arguments + '/qn', '/l*vx', "`"$logs\$name.log`"")
   if ($p.ExitCode -ne 0) { Write-Host "  $name ended with $($p.ExitCode)" }
 }
-function Get-Left { @(if (Get-Service Trellis -ErrorAction SilentlyContinue) { 'service' }; if (Test-Path "$env:ProgramFiles\Trellis\trellisd.exe") { 'program' }; if (Get-ScheduledTask -TaskName 'Trellis*' -ErrorAction SilentlyContinue) { 'tasks' }; if (Get-NetFirewallRule -DisplayName 'Trellis web interface' -ErrorAction SilentlyContinue) { 'firewall' }) -join ',' }
+function Get-Left { @(if (Get-Service Trellis -ErrorAction SilentlyContinue) { 'service' }; if (Test-Path "$env:ProgramFiles\Trellis\trellisd.exe") { 'program' }; if (Get-ScheduledTask -TaskName 'Trellis*' -ErrorAction SilentlyContinue) { 'tasks' }; if (Get-NetFirewallRule -DisplayName 'Trellis web interface' -ErrorAction SilentlyContinue) { 'firewall' }; if (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Trellis*") { 'shortcut' }; if (Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -eq 'CN=trellisd') { 'certificate' }; if ([Environment]::GetEnvironmentVariable('Path', 'Machine') -like '*\Trellis*') { 'PATH' }; if ((Get-Item 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run').GetValue('TrellisScanHelper')) { 'run value' }; if (Test-Path "$env:ProgramData\Trellis") { 'data' }) -join ',' }
 if ($Part -eq 'held') {
   # The older package waits in its removal, just before it gives up its files.
   Set-Content "$work\wait.ps1" "if (Test-Path '$hold') { Set-Content '$marker' `$PID; Start-Sleep 600 }"
   $slow = "$work\older-that-waits.msi"; Copy-Item $old $slow
+  # Every object is released: a package that is still open cannot be installed (1619).
+  $at = [int](Read-Msi $old "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'ProcessComponents'") - 1
   $installer = New-Object -ComObject WindowsInstaller.Installer; $database = $installer.OpenDatabase($slow, 1)
-  $view = $database.OpenView("SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'ProcessComponents'"); $null = $view.Execute(); $record = $view.Fetch()
-  $at = $record.GetType().InvokeMember('IntegerData', 'GetProperty', $null, $record, 1) - 1; $null = $view.Close()
   foreach ($change in "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('SelfTest', 3106, 'TARGETDIR', '$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$work\wait.ps1`"')",
-    "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('SelfTest', 'REMOVE~=`"ALL`"', $at)") { $view = $database.OpenView($change); $null = $view.Execute(); $null = $view.Close() }
-  $null = $database.Commit(); foreach ($object in $record, $view, $database, $installer) { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
+    "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('SelfTest', 'REMOVE~=`"ALL`"', $at)") {
+    $view = $database.OpenView($change); $null = $view.Execute(); $null = $view.Close(); $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
+  }
+  $null = $database.Commit(); foreach ($object in $database, $installer) { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
   $first = $slow
 } else { $first = $old }
+if ($Times -eq 0) { Write-Host "made $first, which waits"; return }
 $bad = 0; $cuts = 0
+if (Get-Left) { throw "before the first install there is already: $(Get-Left)" }
 foreach ($i in 1..$Times) {
   Run "$i-older" '/i', "`"$first`""
   if ($Part -eq 'held') { $null = New-Item $hold -Force; Remove-Item $marker -ErrorAction SilentlyContinue }
@@ -77,4 +81,4 @@ foreach ($i in 1..$Times) {
     Write-Host "    the way out (older, newer, uninstall) leaves: [$(Get-Left)] owners [$(Get-Owners)]"
   }
 }
-Write-Host "RESULT ${Part}: $bad of $cuts cuts left an uninstall that removes nothing"
+Write-Host "RESULT ${Part}: $bad of $cuts cuts left something behind"
