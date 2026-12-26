@@ -10,7 +10,8 @@
     changes for the product), BinaryName, BinarySource, HelperSource (roots'
     cmd/msihelper), HelperFolder (the one it makes for itself), InstallDirName,
     DataDirName, ServiceName, ServiceDisplayName, ServiceDescription, Port,
-    Npcap (yes|no), NpcapScript (path, used when Npcap=yes), NpcapVersion.
+    Npcap (yes|no), NpcapScript (path, used when Npcap=yes), NpcapVersion,
+    ComponentCodes (the first four groups of every component's GUID; see below).
 
   The action's optional helper binaries, sign-in Run value and runtime
   directories come from extras.ps1, which writes the Extras component group
@@ -77,8 +78,13 @@
       <Directory Id="DataFolder" Name="$(var.DataDirName)" />
     </StandardDirectory>
 
+    <!-- Each version has component codes of its own. Windows Installer keeps a file for as
+         long as any version claims its component, and an upgrade that is cut off can leave
+         claims of an older version that is gone. With shared codes they would keep the
+         next uninstall from removing anything. It is safe because an upgrade removes the
+         older version before it writes the first file of the new one. -->
     <Feature Id="Main" Title="$(var.ProductName)" Level="1">
-      <Component Id="Binary" Directory="INSTALLFOLDER">
+      <Component Id="Binary" Guid="$(var.ComponentCodes)-000000000001" Directory="INSTALLFOLDER">
         <File Id="ProductExe" Name="$(var.BinaryName)" Source="$(var.BinarySource)" KeyPath="yes" />
         <ServiceInstall Name="$(var.ServiceName)" DisplayName="$(var.ServiceDisplayName)"
                         Description="$(var.ServiceDescription)" Arguments="service run" Type="ownProcess"
@@ -113,7 +119,7 @@
       <!-- SYSTEM and Administrators only, nothing inherited, Administrators
            own: what securedir.Ensure requires of the directory the service
            keeps its key, credentials and setup code in. -->
-      <Component Id="DataDir" Directory="DataFolder">
+      <Component Id="DataDir" Guid="$(var.ComponentCodes)-000000000002" Directory="DataFolder">
         <CreateFolder>
           <PermissionEx Sddl="O:BAG:SYD:PAI(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
         </CreateFolder>
@@ -121,7 +127,7 @@
                        Value="[DataFolder]" Type="string" KeyPath="yes" />
       </Component>
 
-      <Component Id="Firewall" Directory="INSTALLFOLDER" Condition="FIREWALL = &quot;1&quot;">
+      <Component Id="Firewall" Guid="$(var.ComponentCodes)-000000000003" Directory="INSTALLFOLDER" Condition="FIREWALL = &quot;1&quot;">
         <RegistryValue Root="HKLM" Key="Software\$(var.Manufacturer)\$(var.ProductName)" Name="Firewall"
                        Value="1" Type="integer" KeyPath="yes" />
         <fw:FirewallException Id="HttpsPort" Name="$(var.ProductName) web interface" Port="$(var.Port)"
@@ -129,7 +135,7 @@
       </Component>
 
 <?if $(var.Npcap) = "yes" ?>
-      <Component Id="NpcapHelper" Directory="INSTALLFOLDER">
+      <Component Id="NpcapHelper" Guid="$(var.ComponentCodes)-000000000004" Directory="INSTALLFOLDER">
         <File Id="NpcapScript" Name="install-npcap.ps1" Source="$(var.NpcapScript)" KeyPath="yes" />
       </Component>
 <?endif?>
