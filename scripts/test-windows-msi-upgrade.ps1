@@ -342,6 +342,71 @@ trap { Set-Content '$logs\deny.txt' `$_; exit 1 }
     if (-not (Get-Content -Raw -LiteralPath $script:log).Contains("Error 1722. The installer's own program failed, and nothing was changed.")) { throw 'the message does not say that nothing was changed' }
     Assert-Upgrade 'after an upgrade whose first step failed' '0.0.1' 'Running'
   }
+
+  # Windows neither stops nor starts the service then, because it installs no files.
+  function Install-Again([int]$want) {
+    Install-Over $old $want
+    if ((Get-Content -Raw -LiteralPath $script:log) -notmatch 'Component: Binary; .*Request: Null') { throw 'Windows installed the files again, so this proves nothing' }
+  }
+  foreach ($was in 'auto Running', 'auto Stopped', 'disabled Running') {
+    $start, $status = $was.Split(' ')
+    Test-Case "the same package again, with a service that was $start and $status" {
+      Reset-Older $start $status
+      Install-Again 0
+      Assert-Upgrade "after the same package again, with a service that was $start and $status" '0.0.1' $status
+    }
+  }
+  Test-Case 'the same package again, and the service does not start' {
+    Reset-Older
+    $null = Invoke-Checked icacls.exe @("$env:ProgramData\Trellis\data", '/grant', '*S-1-5-32-545:(OI)(CI)F')
+    Install-Again 1603
+    if ((Get-Service Trellis).Status -eq 'Running') { throw 'the service runs over a data folder that Users can change, so this proves nothing' }
+    $differ = Compare-Object $script:settings (Get-Settings)
+    if ($differ) { throw "the service has other settings: $($differ | Out-String)" }
+    if ((Get-Content -Raw -LiteralPath $script:log) -notmatch 'start the service, which ran before') { throw 'the log does not say that the service did not start' }
+    $null = Invoke-Checked icacls.exe @("$env:ProgramData\Trellis\data", '/remove', '*S-1-5-32-545')
+    Start-Service Trellis
+    Assert-Upgrade 'after the same package again, whose service did not start' '0.0.1' 'Running'
+  }
+
+  $leftFile = "$env:ProgramFiles\Trellis - left after removal.txt"
+  function Assert-Said([string]$text) {
+    $said = Get-Content -Raw -LiteralPath $leftFile
+    if (-not $said.Contains($text)) { throw "$leftFile does not say '$text': $said" }
+    if (Get-Listed) { throw "Windows still lists '$(Get-Listed)'" }
+  }
+  # The message says what helps, so the test does that.
+  Test-Case 'an uninstall without the installer''s own program' {
+    Clear-Product
+    $msi = New-Package 'no-program-to-remove-with' 19 'never' $atTheEnd -condition '0' -also "UPDATE ``CustomAction`` SET ``Target`` = 'NoSuchStep' WHERE ``Action`` = 'PlaceToRemove'"
+    Install '/i' $msi 0
+    Install '/x' $msi 1603
+    Assert-Said 'nobody asked whether an update was unfinished'
+    if (Test-Path -LiteralPath $key) { throw 'the uninstall left the service' }
+    Install '/i' $new 0
+    Install '/x' $new 0 @('PURGE=1')
+    if (Test-Path -LiteralPath $leftFile) { throw "$leftFile is still there" }
+    if (Get-ScheduledTask -TaskName 'Trellis*') { throw 'the scheduled tasks are still there' }
+    Write-Host 'OK an uninstall without the installer''s own program'
+  }
+
+  # Windows keeps a removed service on its list for as long as a program has it open.
+  Test-Case 'an uninstall while a program has the service open' {
+    Clear-Product
+    Install '/i' $new 0
+    $service = Get-Service Trellis
+    $open = $service.ServiceHandle
+    $file = [IO.File]::Open("$env:ProgramData\Trellis\held.txt", 'Create', 'ReadWrite', 'None')
+    try {
+      Install '/x' $new 1603 @('PURGE=1')
+      if ($open.IsClosed -or -not (Test-Path -LiteralPath $key)) { throw 'the service is off the list, so this proves nothing' }
+      Assert-Said "$env:ProgramData\Trellis could not be removed"
+    } finally { $file.Dispose(); $open.Dispose(); $service.Dispose() }
+    Remove-Item -LiteralPath $leftFile
+    Remove-Item -LiteralPath "$env:ProgramData\Trellis" -Recurse -Force
+    if (Test-Path -LiteralPath $key) { throw 'the service is still there' }
+    Write-Host 'OK an uninstall while a program has the service open'
+  }
 }
 
 if ($Part -eq 'cut-off-upgrade') {

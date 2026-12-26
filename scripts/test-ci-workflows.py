@@ -749,7 +749,7 @@ class WindowsMsiOrder(unittest.TestCase):
     def test_the_settings_are_noted_before_the_older_version_goes(self) -> None:
         # In a rollback the steps run from the end, so the folder that they need goes last.
         self.assert_order("DropOnUndo", "Place", "FindProgram", "UndoServiceOnUndo", "UndoResumedOnUndo", "KeepService", "InstallExecute", "StopServices")
-        self.assert_order("MsiConfigureServices", "UnwriteServiceOnUndo", "WriteService", "StartServices", "TrustCert", "OpenSetup",
+        self.assert_order("MsiConfigureServices", "UnwriteServiceOnUndo", "WriteService", "StartServices", "StartService", "TrustCert", "OpenSetup",
                           "SettleService", "InstallFinalize")
         self.assert_order("ForgetServiceAtEnd", "FinishInstallAtEnd")
         self.assert_order("DiscardSettingsAtEnd", "FinishAtEnd")

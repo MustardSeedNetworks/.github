@@ -167,7 +167,7 @@
     <CustomAction Id="FinishAtEnd" BinaryRef="Helper" ExeCommand="Finish" Execute="commit" Impersonate="no" Return="ignore" />
     <CustomAction Id="Report" BinaryRef="Helper" ExeCommand="Report" Execute="immediate" Return="check" />
 <?define Helper = [ProgramFiles64Folder]$(var.HelperFolder)\helper.exe ?>
-<?foreach step in KeepService;WriteService;CheckUpdate;SetTasks ?>
+<?foreach step in KeepService;WriteService;StartService;SetTasks ?>
     <SetProperty Id="$(var.step)" Sequence="execute" Before="$(var.step)" Value="&quot;$(var.Helper)&quot; $(var.step)" />
     <CustomAction Id="$(var.step)" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
 <?endforeach?>
@@ -175,6 +175,11 @@
     <SetProperty Id="$(var.step)" Sequence="execute" Before="$(var.step)" Value="&quot;$(var.Helper)&quot; $(var.step)" />
     <CustomAction Id="$(var.step)" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
 <?endforeach?>
+    <!-- Only the product's answer that an update is unfinished, which is 77, holds an
+         uninstall back, and never a helper that is missing or may not run. -->
+    <SetProperty Id="CheckUpdate" Sequence="execute" Before="CheckUpdate"
+                 Value="&quot;[System64Folder]cmd.exe&quot; /d /s /c &quot;&quot;$(var.Helper)&quot; CheckUpdate &amp; (if errorlevel 77 if not errorlevel 78 exit 1) &amp; exit 0&quot;" />
+    <CustomAction Id="CheckUpdate" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
     <SetProperty Id="FindProgramToRemove" Sequence="execute" Before="FindProgramToRemove" Value="&quot;$(var.Helper)&quot; FindProgram" />
     <CustomAction Id="FindProgramToRemove" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
 <?foreach step in UndoService;UndoResumed;UnwriteService;ResumeTasks;RemoveTasks;UntrustUndone ?>
@@ -224,7 +229,7 @@
 <?define Uninstalling = REMOVE~="ALL" AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE ?>
 <?define Replacing = NOT REMOVE~="ALL" OR $Binary=2 OR UPGRADINGPRODUCTCODE ?>
     <SetProperty Id="HelperDidNotStart" Sequence="execute" Before="Report" Condition="$(var.Uninstalling)"
-                 Value="$(var.ProductName) was removed, but this computer did not let the installer's own program run. Its scheduled tasks and its trusted certificate may have stayed." />
+                 Value="$(var.ProductName) was removed, but this computer did not let the installer's own program run. So nobody asked whether an update was unfinished, and its scheduled tasks and its trusted certificate may have stayed." />
     <SetProperty Id="HelperFailed" Sequence="execute" Before="Report" Condition="$(var.Uninstalling)"
                  Value="$(var.ProductName) was removed, but something of it stayed. What it is, and what to do about it, is in this file:&#13;&#10;&#13;&#10;[ProgramFiles64Folder]$(var.ProductName) - left after removal.txt" />
     <InstallExecuteSequence>
@@ -272,7 +277,10 @@
       <!-- After the package's own settings of the service, which would replace them. -->
       <Custom Action="UnwriteServiceOnUndo" After="MsiConfigureServices" Condition="$(var.Installing)" />
       <Custom Action="WriteService" After="UnwriteServiceOnUndo" Condition="$(var.Installing)" />
-      <Custom Action="TrustCert" After="StartServices" Condition="TRUSTCERT = &quot;1&quot; AND $(var.Installing)" />
+      <!-- Windows starts the service only if it has installed its files. For the same
+           package again there are none, and KeepService has stopped it. -->
+      <Custom Action="StartService" After="StartServices" Condition="$(var.Installing)" />
+      <Custom Action="TrustCert" After="StartService" Condition="TRUSTCERT = &quot;1&quot; AND $(var.Installing)" />
       <Custom Action="OpenSetup" After="TrustCert"
               Condition="OPENSETUP = &quot;1&quot; AND UILevel &gt;= 5 AND NOT Installed AND $(var.Installing)" />
       <!-- Last, because the service may stop here for good. -->
