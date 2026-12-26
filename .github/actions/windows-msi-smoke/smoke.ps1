@@ -869,12 +869,14 @@ if ($env:PART -in 'all', 'unfinished') {
             Write-Host "The same installer put a cut-off upgrade right."
             Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'cut-off-purge.log')
             Compare-HostState $before (Get-HostState) 'After removing what a cut-off upgrade left'
+            Assert-Removed 'After removing what a cut-off upgrade left'
             Assert-Purged 'After removing what a cut-off upgrade left' (Join-Path $logs 'cut-off-purge.log')
         }
 
         Test-Case 'two versions on record' {
             # The newer package, except that it looks for no other version and, like the
-            # packages of that time, has the older one's component codes.
+            # packages of that time, has the older one's component codes. CheckUndone
+            # would stop it: here Windows is meant to miss a version that is installed.
             $besides = Join-Path $env:RUNNER_TEMP 'besides.msi'
             Copy-Item -LiteralPath $msi -Destination $besides
             $installer = New-Object -ComObject WindowsInstaller.Installer
@@ -884,6 +886,7 @@ if ($env:PART -in 'all', 'unfinished') {
             $null = $codes.Execute()
             $changes = @(
                 'DELETE FROM `Upgrade`'
+                "DELETE FROM ``InstallExecuteSequence`` WHERE ``Action`` = 'CheckUndone'"
                 while ($row = $codes.Fetch()) {
                     $name, $code = 1, 2 | ForEach-Object { $row.GetType().InvokeMember('StringData', 'GetProperty', $null, $row, $_) }
                     if ($code) { "UPDATE ``Component`` SET ``ComponentId`` = '$code' WHERE ``Component`` = '$name'" }

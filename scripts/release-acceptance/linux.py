@@ -110,7 +110,7 @@ RUN dnf install -y systemd dbus-daemon curl ca-certificates xdg-utils glib2 \\
 # restart a timer that has fired since the boot, or that one ignores its new file until the next boot.
 # What a dry run built has no version to compare and counts as having it: a run by hand on a commit
 # from before that release is red without a fault.
-REPEATS = {"seed": "0.311.0", "stem": "0.58.0"}
+REPEATS = {"seed": "0.311.0", "stem": "0.58.0", "niac": "0.164.0", "trellis": "0.35.0"}
 
 # A desktop user whose browser records the address it was asked to open.
 DESKTOP_USER = """
