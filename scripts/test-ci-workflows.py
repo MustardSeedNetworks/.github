@@ -708,8 +708,12 @@ class WindowsMsiOrder(unittest.TestCase):
         assert sequence
         self.conditions: dict[str, str] = {}
         places: dict[str, tuple[str, float]] = {}
+        self.suppressed: list[str] = []
         for element in ElementTree.fromstring(re.sub(r"<\?.*?\?>", "", sequence.group())):
             name = element.get("Action", element.tag)
+            if element.get("Suppress") == "yes":
+                self.suppressed.append(name)
+                continue
             self.conditions[name] = element.get("Condition", "")
             places[name] = (element.get("After") or element.get("Before", ""), 1 if element.get("After") else -1)
         self.at: dict[str, float] = {name: float(number) for name, number in self.STANDARD.items()}
@@ -734,6 +738,9 @@ class WindowsMsiOrder(unittest.TestCase):
         for name in early:
             if not name.endswith(("OnUndo", "AtEnd")):
                 self.assertEqual(self.conditions[name], "$(var.Installing)", name)
+
+    def test_windows_installer_does_not_take_a_link_for_an_empty_folder(self) -> None:
+        self.assertEqual(self.suppressed, ["RemoveFolders"])
 
     def test_what_cannot_be_undone_comes_last(self) -> None:
         self.assert_order("DeleteServices", "RemoveTasks", "RemoveFiles", "StartServices", "PurgeUpdater", "PurgeData",

@@ -83,10 +83,12 @@ $updateRecord = "HKLM:\SOFTWARE\MustardSeedNetworks\$env:SERVICE"
 function Set-UpdateRecord {
     New-Item -Path $updateRecord -Force | Out-Null
     # As the product makes it. Otherwise it can get rights for this logon session, and the
-    # product takes no record that others can change.
-    $acl = Get-Acl -LiteralPath $updateRecord
-    $acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)')
-    Set-Acl -LiteralPath $updateRecord -AclObject $acl
+    # product takes no record that others can change. Set-Acl cannot open such a key.
+    $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($updateRecord.Substring(6), 'ReadWriteSubTree', 'FullControl')
+    $acl = New-Object Security.AccessControl.RegistrySecurity
+    $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)')
+    $key.SetAccessControl($acl)
+    $key.Dispose()
     Set-ItemProperty -LiteralPath $updateRecord -Name UpdateFolder -Value (Join-Path $programData 'smoke')
 }
 
@@ -155,7 +157,7 @@ public static class StandIn {
 '@
         $file = Join-Path $env:RUNNER_TEMP "unfinished-$status.cs"
         $first = switch ($status) { 'never' { 'System.Threading.Thread.Sleep(-1);' } 'fails' { 'if (args.Length >= 0) return 1;' } default { '' } }
-        Set-Content -LiteralPath $file -Value $source.Replace('FIRST', $first).Replace('STATUS', ($status -as [int]))
+        Set-Content -LiteralPath $file -Value $source.Replace('FIRST', $first).Replace('STATUS', "$([int]($status -as [int]))")
         # Only Windows PowerShell can write an executable.
         powershell.exe -NoProfile -NonInteractive -Command "Add-Type -Path '$file' -OutputAssembly '$standIn' -OutputType ConsoleApplication"
         if ($LASTEXITCODE -ne 0) { throw "could not build the stand-in" }
@@ -750,9 +752,34 @@ if ($env:PART -in 'all', 'install') {
                 if (-not (Select-String -LiteralPath $log -SimpleMatch "QuietExec:  Left alone, not the product's: $dataDir" -Quiet)) { throw "$log does not say that the link at $dataDir was left alone" }
             }
             if (-not (Test-Path -LiteralPath (Join-Path $moved 'keep.txt'))) { throw "PURGE=1 deleted through a link in the place of $dataDir" }
-            if (Test-Path -LiteralPath $dataDir) { (Get-Item -LiteralPath $dataDir -Force).Delete() }
+            if (-not (Test-Path -LiteralPath $dataDir)) { throw "PURGE=1 removed the link at $dataDir" }
+            (Get-Item -LiteralPath $dataDir -Force).Delete()
             Remove-Data $moved
         }
+    }
+
+    # An administrator can keep the data on another disk. The link has to be there after
+    # an upgrade and an uninstall, or the next version would start without the data.
+    Test-Case 'a link in the place of the data that only administrators can change' {
+        Invoke-Msi @('/i', "`"$firstMsi`"", 'TRUSTCERT=0') (Join-Path $logs 'elsewhere-install.log')
+        Stop-Service $env:SERVICE
+        $moved = "$dataDir-moved"
+        Move-Item -LiteralPath $dataDir -Destination $moved
+        New-Item -ItemType File -Path (Join-Path $moved 'keep.txt') | Out-Null
+        New-Item -ItemType Junction -Path $dataDir -Target $moved | Out-Null
+        icacls.exe $dataDir /setowner '*S-1-5-32-544' /L | Out-Null
+        icacls.exe $dataDir /inheritance:r /grant '*S-1-5-32-544:F' '*S-1-5-18:F' /L | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "icacls could not change the rights of the link at $dataDir" }
+        Start-Service $env:SERVICE
+        foreach ($step in 'an upgrade', 'an uninstall') {
+            if ($step -eq 'an upgrade') { Invoke-Msi @('/i', "`"$lastMsi`"", 'TRUSTCERT=0') (Join-Path $logs 'elsewhere-upgrade.log') }
+            else { Invoke-Msi @('/x', "`"$lastMsi`"") (Join-Path $logs 'elsewhere-remove.log') }
+            if (-not (Test-Path -LiteralPath $dataDir) -or -not (Get-Item -LiteralPath $dataDir -Force).LinkType) { throw "after $step, the link at $dataDir is gone" }
+            if (-not (Test-Path -LiteralPath (Join-Path $dataDir 'keep.txt'))) { throw "after $step, the data at $moved are gone" }
+            if ($step -eq 'an upgrade' -and (Get-Service $env:SERVICE).Status -ne 'Running') { throw "after $step, the service does not run on the data at $moved" }
+        }
+        (Get-Item -LiteralPath $dataDir -Force).Delete()
+        Remove-Data $moved
     }
 
     # Anyone can make a folder of that name, so one that somebody else owns stays.

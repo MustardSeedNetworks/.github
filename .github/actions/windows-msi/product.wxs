@@ -227,6 +227,11 @@
     <SetProperty Id="HelperFailed" Sequence="execute" Before="Report" Condition="$(var.Uninstalling)"
                  Value="$(var.ProductName) was removed, but something of it stayed. What it is, and what to do about it, is in this file:&#13;&#10;&#13;&#10;[ProgramFiles64Folder]$(var.ProductName) - left after removal.txt" />
     <InstallExecuteSequence>
+      <!-- It only takes away the data folder, if that is empty. If an administrator put a
+           link in its place it takes that for an empty folder, in an upgrade too, and the
+           new version would start without its data. PurgeData removes the folder. -->
+      <RemoveFolders Suppress="yes" />
+
       <Custom Action="DropOnUndo" After="InstallInitialize" />
       <Custom Action="Place" After="DropOnUndo" Condition="$(var.Installing)" />
       <Custom Action="FindProgram" After="Place" Condition="$(var.Installing)" />
