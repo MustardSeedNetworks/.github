@@ -377,7 +377,6 @@ function Invoke-Msi([string[]]$arguments, [string]$log, [string[]]$left = @()) {
         if (Test-Path -LiteralPath $installDir) { throw "after ${log}, $installDir is still there" }
         return
     }
-    Get-Content -LiteralPath $log -Tail 80 | Write-Host
     # 1903 and 1904 name what waits for the restart, 1603 what held it.
     $held = @(Select-String -LiteralPath $log -Pattern 'Info 190[34]\.', 'Info 1603\.', 'other copies of', 'Stopping ', 'RESTART MANAGER: ' |
         ForEach-Object Line | Select-Object -Unique)
@@ -564,15 +563,31 @@ function Get-Running {
         ForEach-Object { "$($_.ProcessId) $($_.Name)" } | Sort-Object)
 }
 
+# What the installer wrote since $began. An uninstall that ends well can still have left
+# files alone: the log names each one, and why.
+function Show-Logs([datetime]$began) {
+    $written = @(Get-ChildItem -LiteralPath $logs -File | Where-Object LastWriteTime -GE $began | Sort-Object LastWriteTime)
+    foreach ($log in $written) {
+        $said = @(Select-String -LiteralPath $log.FullName -Pattern 'Disallowing (un)?installation of component', 'Component: .*; Installed: Local; .*Request: Absent; .*Action: Null', 'Return value 3\.' | ForEach-Object Line)
+        if ($said) { Write-Host "$($log.Name) says what was refused or failed:`n$($said -join "`n")" }
+    }
+    if ($written) {
+        Write-Host "The end of $($written[-1].Name):"
+        Get-Content -LiteralPath $written[-1].FullName -Tail 80 | Write-Host
+    }
+}
+
 # A case that starts and ends without the product. The next one runs after a failure
 # too, so that one run shows everything that is wrong.
 $script:failures = @()
 function Test-Case([string]$name, [scriptblock]$case) {
+    $began = Get-Date
     try { & $case; return } catch {
         $script:failures += $name
         Write-Host "::error::${name}: $_"
         Write-Host $_.ScriptStackTrace
     }
+    Show-Logs $began
     try { Clear-Product } catch { Write-Host "Cleaning up after '$name' failed too: $_" }
 }
 function Clear-Product {
@@ -835,8 +850,11 @@ if ($env:PART -in 'all', 'unfinished') {
             Invoke-Msi @('/i', "`"$firstMsi`"") (Join-Path $logs 'older.log')
             $upgrade = Start-Process msiexec.exe -ArgumentList @('/i', "`"$msi`"", '/qn') -PassThru
             # Cut off any earlier, the older version is still on record in good order, and
-            # the next install replaces it.
-            while ((Get-Entries) -and -not $upgrade.HasExited) { Start-Sleep -Milliseconds 10 }
+            # the next install replaces it. Between leaving the record and giving up its
+            # files there is a moment in which a cut leaves the later uninstall incomplete:
+            # https://github.com/MustardSeedNetworks/.github/issues/646. So this waits until
+            # the older program is gone, which comes after both.
+            while ((Test-Path -LiteralPath $binary) -and -not $upgrade.HasExited) { Start-Sleep -Milliseconds 5 }
             Get-Process msiexec -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
             Get-Process msiexec -ErrorAction SilentlyContinue | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
             # Windows may still list the service as running after its process is gone. An
