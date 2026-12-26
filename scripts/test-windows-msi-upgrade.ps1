@@ -424,6 +424,15 @@ if ($Part -eq 'cut-off-upgrade') {
     $differ = Compare-Object $script:settings (Get-Settings)
     if ($differ) { throw "the older version has other settings: $($differ | Out-String)" }
     Assert-Answer 'after an install that was told to go on' 18446
+    # The installer's own folder stays then too, and nobody else may write to it.
+    $itsOwn = @(Get-ChildItem $env:ProgramFiles -Force -Filter 'Trellis-setup-*')
+    if ($itsOwn.Count -ne 1) { throw "$($itsOwn.Count) folders of the installer are there, want 1" }
+    foreach ($path in @($itsOwn) + @(Get-ChildItem -LiteralPath $itsOwn[0].FullName -Recurse -Force) | ForEach-Object FullName) {
+      $acl = Get-Acl -LiteralPath $path
+      Write-Host "RIGHTS $path $($acl.Sddl)"
+      $who = @($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value) + @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | ForEach-Object { $_.IdentityReference.Value })
+      if ($who | Where-Object { $_ -notin 'S-1-5-18', 'S-1-5-32-544' }) { throw "others than administrators and the system have rights on $path" }
+    }
     Install-Over $new 0
     Assert-Upgrade 'after an install that was told to go on, and a good one' '0.0.2' 'Running'
   }
@@ -450,12 +459,25 @@ if ($Part -eq 'cut-off-upgrade') {
     Assert-Upgrade 'after an environment was set on what a cut-off upgrade left' '0.0.2' 'Running' 18447
   }
 
-  # An uninstall forgets what a cut-off upgrade noted.
-  Test-Case 'an uninstall after the cut' {
+  # An uninstall forgets what a cut-off upgrade noted, and the next install starts afresh.
+  Test-Case 'an uninstall after the cut, and a new install' {
+    if (Get-Listed) { Install '/x' $(if ((Get-Listed) -eq '0.0.1') { $old } else { $new }) 0 }
+    Install '/i' $new 0
+    $packaged = Get-Settings
+    Install '/x' $new 0
     Reset-Older
+    if (-not (Compare-Object $packaged $script:settings)) { throw 'the operator set nothing, so this proves nothing' }
     Stop-Upgrade $late
     Install '/x' $new 0
-    if (Test-Noted) { throw 'the uninstall left what a cut-off upgrade had noted' }
+    if (Test-Noted) { throw "the uninstall left what a cut-off upgrade had noted" }
+    if (Get-ChildItem $env:ProgramFiles -Force -Filter 'Trellis-setup-*') { throw 'the uninstall left the installer''s own folder' }
+    Install '/i' $new 0
+    $differ = Compare-Object $packaged (Get-Settings)
+    if ($differ) { throw "a new install after a cut-off upgrade does not have the package's own settings: $($differ | Out-String)" }
+    if (Test-Noted) { throw 'the new install left notes' }
+    Assert-Answer 'after a new install that followed a cut-off upgrade' 8446
+    Write-Host 'OK a new install after a cut-off upgrade and an uninstall'
+    Install '/x' $new 0
   }
 }
 
