@@ -291,9 +291,14 @@ systemctl daemon-reload; systemctl restart {product.service}""")
         if not self.check(bool(made["ok"]) and isinstance(names, list) and len(names) == 1,
                           f"{product.name}: a scenario is saved in the browser", json.dumps(made)):
             return
-        run = self.sh("sudo niac backup /tmp/root.tar.gz 2>&1")
-        self.check(run.returncode != 0 and "sudo -H -u niac niac" in run.stdout and self.sh("[ ! -e /tmp/root.tar.gz ]").returncode == 0,
-                   f"{product.name}: a backup as root is refused and names the command to run", run.stdout)
+        # Everything in root's home, and what in the service's data is not the service's.
+        others = f"find /root; find {product.data} ! -user {product.name}"
+        before = self.sh(others).stdout
+        run = self.sh("sudo niac backup /tmp/root.tar.gz 2>&1 && tar -tzf /tmp/root.tar.gz")
+        left = sorted(set(self.sh(others).stdout.splitlines()) ^ set(before.splitlines()))
+        self.check(run.returncode == 0 and str(names[0]) in run.stdout and not left,
+                   f"{product.name}: a backup as root holds that scenario and leaves nothing of root's behind",
+                   f"exit {run.returncode}, changed: {left}, looking for {names[0]} in:\n{run.stdout[-800:]}")
         run = self.sh("sudo -H -u niac niac backup /tmp/niac.tar.gz 2>&1 && tar -tzf /tmp/niac.tar.gz")
         self.check(run.returncode == 0 and str(names[0]) in run.stdout,
                    f"{product.name}: a backup as the service's account holds that scenario", f"{names[0]} is not in:\n{run.stdout[-800:]}")
@@ -551,7 +556,7 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
         if product.name == "trellis":
             checks.append(REACHABLE)
         if product.name == "niac":
-            checks += ["a scenario is saved in the browser", "a backup as root is refused and names the command to run",
+            checks += ["a scenario is saved in the browser", "a backup as root holds that scenario and leaves nothing of root's behind",
                        "a backup as the service's account holds that scenario"]
         for start in (old, older):
             checks += [*(f"{check} ({start})" for check in first_run), f"the upgrade from {start} runs {new}",
