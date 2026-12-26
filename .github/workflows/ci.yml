@@ -349,7 +349,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: MustardSeedNetworks/.github/.github/workflows/ci-conformance.yml@fc5f4bc0270a3316284fcb9eb3a9f40b0af52d5a
+    uses: MustardSeedNetworks/.github/.github/workflows/ci-conformance.yml@4489f0a63b82383e7eafde66f1b9f098e8945dd6 # v3.0.0
     with:
       repo-root: test/fixtures/conformant-repo
 
