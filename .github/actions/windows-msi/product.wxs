@@ -176,7 +176,7 @@
 <?endforeach?>
     <SetProperty Id="FindProgramToRemove" Sequence="execute" Before="FindProgramToRemove" Value="&quot;$(var.Helper)&quot; FindProgram" />
     <CustomAction Id="FindProgramToRemove" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
-<?foreach step in UndoService;UnwriteService;ResumeTasks;RemoveTasks;UntrustUndone ?>
+<?foreach step in UndoService;UndoResumed;UnwriteService;ResumeTasks;RemoveTasks;UntrustUndone ?>
     <SetProperty Id="$(var.step)OnUndo" Sequence="execute" Before="$(var.step)OnUndo" Value="&quot;$(var.Helper)&quot; $(var.step)" />
     <CustomAction Id="$(var.step)OnUndo" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
 <?endforeach?>
@@ -232,14 +232,18 @@
            new version would start without its data. PurgeData removes the folder. -->
       <RemoveFolders Suppress="yes" />
 
-      <Custom Action="DropOnUndo" After="InstallInitialize" />
+      <!-- An install that goes on after one that was cut off (RESUME) fails with that one:
+           Windows undoes both, the later one first. So the helper's folder and the noted
+           settings stay for the earlier one. -->
+      <Custom Action="DropOnUndo" After="InstallInitialize" Condition="NOT RESUME" />
       <Custom Action="Place" After="DropOnUndo" Condition="$(var.Installing)" />
       <Custom Action="FindProgram" After="Place" Condition="$(var.Installing)" />
       <Custom Action="ForgetServiceAtEnd" After="FindProgram" Condition="$(var.Installing)" />
       <Custom Action="DiscardSettingsAtEnd" After="ForgetServiceAtEnd" Condition="$(var.Uninstalling)" />
       <Custom Action="FinishAtEnd" After="DiscardSettingsAtEnd" />
-      <Custom Action="UndoServiceOnUndo" After="FinishAtEnd" Condition="$(var.Installing)" />
-      <Custom Action="KeepService" After="UndoServiceOnUndo" Condition="$(var.Installing)" />
+      <Custom Action="UndoServiceOnUndo" After="FinishAtEnd" Condition="NOT RESUME AND ($(var.Installing))" />
+      <Custom Action="UndoResumedOnUndo" After="UndoServiceOnUndo" Condition="RESUME AND ($(var.Installing))" />
+      <Custom Action="KeepService" After="UndoResumedOnUndo" Condition="$(var.Installing)" />
       <!-- These steps run now, before the older version is removed. -->
       <InstallExecute After="KeepService" Condition="$(var.Installing)" />
 

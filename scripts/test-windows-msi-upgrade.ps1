@@ -347,14 +347,12 @@ if ($Part -eq 'cut-off-upgrade') {
   $cuts = [ordered]@{
     'before the new version is there' = New-Package 'waits-before-the-new-one-is-there' $run $wait $afterRemoval
     'after the new version runs'      = New-Package 'waits-after-the-new-one-runs' $run $wait $atTheEnd
-    'in the rollback'                 = New-Package 'waits-in-the-rollback' $runInRollback $wait $beforeUndo
+    # It fails before its service starts, for which Windows Installer would wait minutes.
+    'in the rollback'                 = New-Package 'waits-in-the-rollback' $runInRollback $wait $beforeUndo -also "UPDATE ``CustomAction`` SET ``Target`` = 'NoSuchStep' WHERE ``Action`` = 'WriteService'"
   }
-  # The upgrade that waits in its rollback has to fail first: its service cannot start.
   function Stop-Upgrade([string]$where) {
-    if ($where -eq 'in the rollback') { $null = Invoke-Checked icacls.exe @("$env:ProgramData\Trellis\data", '/grant', '*S-1-5-32-545:(OI)(CI)F') }
     Stop-Install $cuts[$where]
     if ($where -eq 'in the rollback') {
-      $null = Invoke-Checked icacls.exe @("$env:ProgramData\Trellis\data", '/remove', '*S-1-5-32-545')
       if ((Get-Item -LiteralPath $key).GetValue('Environment')) { throw 'the older service has its settings already, so this proves nothing' }
     }
     if (-not (Test-Noted)) { throw "the settings are not noted $where" }
@@ -372,8 +370,8 @@ if ($Part -eq 'cut-off-upgrade') {
         Assert-Upgrade "after an upgrade was cut off $where, with a service that was $start" '0.0.2' 'Running'
       }
     }
-    # The next try fails. Which version is there then depends on where the first one
-    # was cut off, but it never runs without its settings, and the one after that is good.
+    # The next try fails, and Windows undoes both. The older version runs with its
+    # settings again, and the one after that is good.
     Test-Case "cut off $where, then failed" {
       Reset-Older
       Stop-Upgrade $where
@@ -381,9 +379,9 @@ if ($Part -eq 'cut-off-upgrade') {
         $null = New-Item $fail
         try { Install-Over $again 1603 } finally { Remove-Item -LiteralPath $fail }
       } else { Install-Over $failsLate 1603 }
-      Write-Host "Cut off $where, then failed: version '$(Get-Listed)', service '$((Get-Service Trellis -ErrorAction SilentlyContinue).Status)', settings noted: $(Test-Noted)"
+      Assert-Upgrade "after an upgrade was cut off $where and the next one failed" '0.0.1' 'Running'
       Install-Over $new 0
-      Assert-Upgrade "after an upgrade was cut off $where and the next one failed" '0.0.2' 'Running'
+      Assert-Upgrade "after an upgrade was cut off $where and the one after the next was good" '0.0.2' 'Running'
     }
   }
 

@@ -748,12 +748,17 @@ class WindowsMsiOrder(unittest.TestCase):
 
     def test_the_settings_are_noted_before_the_older_version_goes(self) -> None:
         # In a rollback the steps run from the end, so the folder that they need goes last.
-        self.assert_order("DropOnUndo", "Place", "FindProgram", "UndoServiceOnUndo", "KeepService", "InstallExecute", "StopServices")
+        self.assert_order("DropOnUndo", "Place", "FindProgram", "UndoServiceOnUndo", "UndoResumedOnUndo", "KeepService", "InstallExecute", "StopServices")
         self.assert_order("MsiConfigureServices", "UnwriteServiceOnUndo", "WriteService", "StartServices", "TrustCert", "OpenSetup",
                           "SettleService", "InstallFinalize")
         self.assert_order("ForgetServiceAtEnd", "FinishAtEnd")
         text = (ROOT / ".github/actions/windows-msi/product.wxs").read_text(encoding="utf-8")
         self.assertIn('<MajorUpgrade Schedule="afterInstallExecute"', text)
+
+    def test_a_resumed_install_leaves_what_the_one_before_it_needs_to_be_undone(self) -> None:
+        for name in ("DropOnUndo", "UndoServiceOnUndo"):
+            self.assertTrue(self.conditions[name].startswith("NOT RESUME"), name)
+        self.assertTrue(self.conditions["UndoResumedOnUndo"].startswith("RESUME AND"))
 
     def test_an_upgrade_does_not_take_the_older_version_for_an_uninstall(self) -> None:
         self.assertIn("AND NOT UPGRADINGPRODUCTCODE", self.defined["Uninstalling"])
