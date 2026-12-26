@@ -582,7 +582,7 @@ function Test-Purge {
     Remove-Item -LiteralPath $dataDir, $elsewhere -Recurse -Force
 
     # A link in the place of the data directory leads to what may not be the product's.
-    # Anyone may make one there, and only an administrator's is worth a message.
+    # Only one that an administrator made is worth a message.
     foreach ($owner in 'S-1-5-32-545', 'S-1-5-32-544') {
         Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs "linked-install-$owner.log")
         Stop-Service $env:SERVICE
@@ -692,8 +692,7 @@ if ($env:PART -in 'all', 'install') {
     # replaces its own, so the test takes back what it planted.
     foreach ($name in $runtimeDirs.Keys) { Remove-Item -LiteralPath (Join-Path $dataDir $name 'stale.sock') -Force }
     Start-Copies
-    # One of a similar name is not the updater's. Anyone may make a link here, to a
-    # folder that is not theirs, so only the link goes.
+    # One of a similar name is not the updater's. Of a link, only the link goes.
     $notOurs = Join-Path $programData ".$updaterName-notes"
     New-UpdaterFolder $notOurs
     New-UpdaterFolder (Join-Path $programData ".$updaterName-update-smoke")
