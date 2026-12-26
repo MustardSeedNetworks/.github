@@ -10,7 +10,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, proof/files-without-owner]
   pull_request:
   merge_group:
 

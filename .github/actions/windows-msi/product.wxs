@@ -247,9 +247,10 @@
 <?endif?>
 
     <!-- An install by hand after an update that was cut off can leave the older
-         version on record beside the newer one. The two share every component, so
-         removing the older entry removes no file, and none of the steps below may
-         touch what the newer version runs on: $Binary=2 is "the program goes". -->
+         version on record beside the newer one. The packages released until 2026-12
+         share every component, so removing the older entry removes no file, and none
+         of the steps below may touch what the newer version runs on: $Binary=2 is
+         "the program goes". -->
 <?define Installing = NOT REMOVE~="ALL" ?>
 <?define Uninstalling = REMOVE~="ALL" AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE ?>
 <?define Replacing = NOT REMOVE~="ALL" OR $Binary=2 OR UPGRADINGPRODUCTCODE ?>
