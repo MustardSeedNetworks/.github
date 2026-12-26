@@ -85,12 +85,12 @@ public delegate bool EnumProc(IntPtr w, IntPtr l);
         $said += $script:child; $script:child = @()
         $script:texts += ($said | Where-Object { $_ }) -join ' / '
         if ($close -and "$said" -match 'newer version|just undone') { $null = [Native.Window]::PostMessage($w, 0x10, 0, 0) }
-        if ($close -and "$said" -match 'currently suspended') { $null = [Native.Window]::PostMessage($w, 0x111, 6, 0) }
+        if ($close -and "$said" -match 'currently suspended') { $null = [Native.Window]::PostMessage($w, 0x111, $script:answer, 0) }
       }
       $true }, 0)
     $script:texts
   }
-  $script:child = @()
+  $script:child = @(); $script:answer = 6 # yes
   function Go-Shown([string]$verb, [string]$msi) {
     $script:n++
     $p = Start-Process msiexec.exe -PassThru -ArgumentList $verb, "`"$msi`"", '/l*v', "`"$logs\$Case-$($script:n)-shown.log`"", 'OPENSETUP=0', $(if ($verb -eq '/x') { '/qb' } else { '/qf' }) # without /qb Windows asks first
@@ -227,6 +227,17 @@ if ($Case -eq 'as-today') {
       Expect "over today's package, $how, ended with $code" '0.0.2: all'
       $null = Go '/x' (Get-Package 'stop' '0.0.2') 'PURGE=1'; Expect 'then the uninstall' 'none: nothing'
     }
+  }
+  # Whoever answers No gets no install, and can start it again and answer Yes.
+  Measure-Case 'cut, then a newer one with a window, and No' {
+    $null = Go '/i' (Get-Package 'stop' '0.0.1')
+    Cut (New-Package 'waits-no' $run $wait $places['when the old one is gone'].at -of (Get-Package 'stop' '0.0.2'))
+    $was = Now
+    $script:answer = 7; try { $code = Go-Shown '/i' (Get-Package 'stop' '0.0.3') } finally { $script:answer = 6 }
+    Write-Host "RESULT after No, ended with $code; window: $($script:said -join ' | ')"; Expect 'after No' $was
+    $code = Go-Shown '/i' (Get-Package 'stop' '0.0.3'); Expect "then Yes, ended with $code" '0.0.1: all'
+    $code = Go-Shown '/i' (Get-Package 'stop' '0.0.3'); Expect "then again, ended with $code" '0.0.3: all'
+    $null = Go '/x' (Get-Package 'stop' '0.0.3') 'PURGE=1'; Expect 'then the uninstall' 'none: nothing'
   }
   Measure-Case 'cut, then a newer one with a window' {
     $null = Go '/i' (Get-Package 'stop' '0.0.1')

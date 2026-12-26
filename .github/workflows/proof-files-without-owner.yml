@@ -2,7 +2,7 @@ name: Proof stop after an undone upgrade
 
 on:
   push:
-    branches: [proof/parked]
+    branches: [proof/files-without-owner]
 
 permissions:
   actions: read
@@ -412,7 +412,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          ROOTS: 6569c254c32b4f91f80a8f7a3a0e39894b97e2b3
+          ROOTS: 58c8e877ef18dece9a055cbe974099022c171afb
           GOPROXY: https://proxy.golang.org,direct
           GONOSUMDB: github.com/MustardSeedNetworks/roots
         run: |

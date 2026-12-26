@@ -178,7 +178,7 @@
     <!-- An ignored failure only leaves a line in the log. -->
     <SetProperty Action="SayUnknown" Id="HelperFailed" Sequence="execute" Before="CheckVersions" Condition="NOT Installed"
                  Value="Not every installed version could be read, so an older one may stay beside this one." />
-    <CustomAction Id="CheckVersions" BinaryRef="Helper" ExeCommand="CheckVersions" Execute="immediate" Return="ignore" />
+    <CustomAction Id="CheckVersions" BinaryRef="Helper" ExeCommand="CheckVersions &quot;[WIX_UPGRADE_DETECTED]&quot;" Execute="immediate" Return="ignore" />
     <SetProperty Action="SayUndone" Id="HelperFailed" Sequence="execute" Before="CheckUndone" Condition="NOT Installed"
                  Value="Windows has just undone an earlier upgrade that was interrupted. Start this installer again to finish." />
     <CustomAction Id="CheckUndone" BinaryRef="Helper" ExeCommand="CheckUndone &quot;[WIX_UPGRADE_DETECTED]&quot;" Execute="immediate" Return="check" />
