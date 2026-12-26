@@ -101,6 +101,9 @@ jobs:
       - name: Cosign retry self-test
         run: python3 scripts/test-cosign-retry.py
 
+      - name: Test the download retries
+        run: python3 scripts/test-fetch-verified.py
+
       # Real apt in a container, against local mirrors that are out of step (G-73).
       - name: Run the apt mirror-skew test
         run: python3 scripts/test-apt-install-skew.py

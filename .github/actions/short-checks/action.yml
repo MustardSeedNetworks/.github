@@ -74,9 +74,9 @@ runs:
         fi
         dir="$RUNNER_TEMP/gitleaks"
         mkdir -p "$dir"
-        curl -sSfL --retry 3 -o "$dir/gitleaks.tar.gz" \
-          "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-        echo "${GITLEAKS_SHA256}  $dir/gitleaks.tar.gz" | sha256sum -c -
+        "$GITHUB_ACTION_PATH/../../../scripts/fetch-verified.sh" \
+          "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+          "$GITLEAKS_SHA256" "$dir/gitleaks.tar.gz"
         tar -xzf "$dir/gitleaks.tar.gz" -C "$dir" gitleaks
         export GITLEAKS="$dir/gitleaks"
 
@@ -122,9 +122,9 @@ runs:
         set -euo pipefail
         dir="$RUNNER_TEMP/actionlint"
         mkdir -p "$dir"
-        curl -sSfL --retry 3 -o "$dir/actionlint.tar.gz" \
-          "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-        echo "${ACTIONLINT_SHA256}  $dir/actionlint.tar.gz" | sha256sum -c -
+        "$GITHUB_ACTION_PATH/../../../scripts/fetch-verified.sh" \
+          "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz" \
+          "$ACTIONLINT_SHA256" "$dir/actionlint.tar.gz"
         tar -xzf "$dir/actionlint.tar.gz" -C "$dir" actionlint
         "$dir/actionlint" -ignore 'SC2129' -color
 
@@ -160,15 +160,47 @@ runs:
         fi
         echo "version=$version" >> "$GITHUB_OUTPUT"
 
-    # The prebuilt binary: `go install` compiled it on every run, 62-68 s.
+    # The prebuilt binary: `go install` compiled it on every run, 62-68 s. The
+    # action gives up when GitHub refuses the download, so it gets three tries.
+    # They only install; nothing is linted here. Without skip-cache it would save
+    # an empty cache under the key the lint job restores.
     - name: Install golangci-lint
       id: golangci-install
       if: ${{ !cancelled() && steps.golangci.outcome == 'success' }}
+      continue-on-error: true
       uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
       with:
         version: ${{ steps.golangci.outputs.version }}
         install-only: true
-        # It would save an empty cache under the key the lint job restores.
+        skip-cache: true
+
+    - name: Wait before the second try
+      if: ${{ !cancelled() && steps.golangci-install.outcome == 'failure' }}
+      shell: bash
+      run: sleep 15
+
+    - name: Install golangci-lint (second try)
+      id: golangci-install-2
+      if: ${{ !cancelled() && steps.golangci-install.outcome == 'failure' }}
+      continue-on-error: true
+      uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      with:
+        version: ${{ steps.golangci.outputs.version }}
+        install-only: true
+        skip-cache: true
+
+    - name: Wait before the last try
+      if: ${{ !cancelled() && steps.golangci-install-2.outcome == 'failure' }}
+      shell: bash
+      run: sleep 45
+
+    - name: Install golangci-lint (last try)
+      id: golangci-install-3
+      if: ${{ !cancelled() && steps.golangci-install-2.outcome == 'failure' }}
+      uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+      with:
+        version: ${{ steps.golangci.outputs.version }}
+        install-only: true
         skip-cache: true
 
     - name: CI conformance
@@ -200,7 +232,7 @@ runs:
           Actionable errors=${{ steps.errors.outcome }}
           actionlint=${{ steps.actionlint.outcome }}
           zizmor=${{ steps.zizmor.outcome }}
-          golangci-lint install=${{ steps.golangci-install.outcome }}
+          golangci-lint install=${{ steps.golangci-install-3.outcome }}
           CI conformance=${{ steps.conformance.outcome }}
           Release notes=${{ steps.notes.outcome }}
       run: |

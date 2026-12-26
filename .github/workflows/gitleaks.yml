@@ -57,8 +57,17 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/gitleaks"
           mkdir -p "$dir"
-          curl -sSfL -o "$dir/gitleaks.tar.gz" \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          # As in scripts/fetch-verified.sh, which says why.
+          for pause in 5 15 35 0; do
+            curl -sSfL --max-time 15 -o "$dir/gitleaks.tar.gz" "$url" && break
+            if [ "$pause" = 0 ]; then
+              echo "::error::could not download $url in four tries"
+              exit 1
+            fi
+            echo "The download failed. Trying again in $pause s."
+            sleep "$pause"
+          done
           echo "${GITLEAKS_SHA256}  $dir/gitleaks.tar.gz" | sha256sum -c -
           tar -xzf "$dir/gitleaks.tar.gz" -C "$dir" gitleaks
           echo "GITLEAKS=$dir/gitleaks" >> "$GITHUB_ENV"
