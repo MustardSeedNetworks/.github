@@ -660,7 +660,7 @@ jobs:
       matrix:
         part: [install, unfinished, never, failed-upgrade, cut-off-upgrade, cut-off-removal]
     runs-on: windows-latest
-    timeout-minutes: ${{ matrix.part == 'cut-off-upgrade' && 60 || matrix.part == 'failed-upgrade' && 40 || 20 }}
+    timeout-minutes: ${{ (matrix.part == 'cut-off-upgrade' || matrix.part == 'failed-upgrade') && 25 || 10 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
