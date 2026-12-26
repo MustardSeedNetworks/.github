@@ -737,7 +737,11 @@ class WindowsMsiOrder(unittest.TestCase):
         self.assertIn("InstallExecute", early)
         for name in early:
             if not name.endswith(("OnUndo", "AtEnd")):
-                self.assertEqual(self.conditions[name], "$(var.Installing)", name)
+                self.assertIn(self.conditions[name], ("$(var.Installing)", "NOT Installed"), name)
+
+    def test_an_install_stops_beside_an_older_version_before_it_changes_anything(self) -> None:
+        # InstallInitialize undoes an upgrade that was cut off, which can bring that version back.
+        self.assert_order("InstallInitialize", "ReadInstalledVersions", "CheckUndone", "DropOnUndo", "Place")
 
     def test_windows_installer_does_not_take_a_link_for_an_empty_folder(self) -> None:
         self.assertEqual(self.suppressed, ["RemoveFolders"])

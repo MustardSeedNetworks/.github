@@ -222,7 +222,7 @@ function Reset-Older([string]$start = 'auto', [string]$status = 'Running', [stri
   Install '/i' $package 0
   $packaged = Get-Settings
   Set-Environment 18446
-  $null = Invoke-Checked sc.exe @('failure', 'Trellis', 'reset=', '3600', 'actions=', 'restart/60000/restart/120000/restart/300000')
+  $null = Invoke-Checked sc.exe @('failure', 'Trellis', 'reset=', '3600', 'actions=', 'restart/4000/restart/6000/restart/7000')
   $null = Invoke-Checked sc.exe @('failureflag', 'Trellis', '0')
   $null = Disable-ScheduledTask -TaskName $tasks[1]
   Restart-Service Trellis
@@ -629,6 +629,20 @@ if ($Part -eq 'cut-off-removal') {
     if (-not (Select-String -LiteralPath $script:log -Pattern 'Disallowing uninstallation of component' -Quiet)) { throw 'the upgrade found no files that are still owned, so this proves nothing' }
     Assert-Upgrade 'after the next version was installed over files without an owner' '0.0.2' 'Running'
     Assert-RemovesAll 'after the next version was installed over files without an owner'
+  }
+
+  # Windows undoes the cut-off upgrade only after the newer installer has looked for older
+  # versions, so that has to stop. The next try finds the older version.
+  $other = New-Package 'an-upgrade-of-its-own' $run $wait $afterRemoval -codes '{B2C41D7E-9A05-4E6B-8F13-52C7D0E8A146}'
+  Test-Case 'cut off, then a newer installer' {
+    Stop-Removal $old $other $false
+    Install '/i' $new 1603
+    $why = 'Error 1722. Windows has just undone an earlier upgrade that was interrupted. Start this installer again to finish.'
+    if (-not (Select-String -LiteralPath $script:log -SimpleMatch $why -Quiet)) { throw "the log does not say '$why'" }
+    Assert-Upgrade 'after the newer installer stopped' '0.0.1' 'Running'
+    Install '/i' $new 0
+    Assert-Upgrade 'after the newer installer was started again' '0.0.2' 'Running'
+    Assert-RemovesAll 'after a cut and a newer installer'
   }
 }
 

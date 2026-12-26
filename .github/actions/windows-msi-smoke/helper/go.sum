@@ -1,7 +1,7 @@
 filippo.io/edwards25519 v1.2.0 h1:crnVqOiS4jqYleHd9vaKZ+HKtHfllngJIiOpNpoJsjo=
 filippo.io/edwards25519 v1.2.0/go.mod h1:xzAOLCNug/yB62zG1bQ8uziwrIqIuxhctzJT18Q77mc=
-github.com/MustardSeedNetworks/roots v0.80.0 h1:+ngNOXtXy3swJgpwF+FDNc5ZMMIkHcWDh7oFRujv0RI=
-github.com/MustardSeedNetworks/roots v0.80.0/go.mod h1:sKOPrYEe5B9E0UVT5PIDFY1PGG0HqyIzJdwVFoll8U8=
+github.com/MustardSeedNetworks/roots v0.81.0 h1:UdBVEJ66JWDyJ+B/0HCkfT5j5G24MvpVX7zZVKGbT2I=
+github.com/MustardSeedNetworks/roots v0.81.0/go.mod h1:sKOPrYEe5B9E0UVT5PIDFY1PGG0HqyIzJdwVFoll8U8=
 github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 h1:DklsrG3dyBCFEj5IhUbnKptjxatkF07cF2ak3yi77so=
 github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2/go.mod h1:WaHUgvxTVq04UNunO+XhnAqY/wQc+bxr74GqbsZ/Jqw=
 github.com/cenkalti/backoff/v5 v5.0.3 h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1xcsSM=
