@@ -3,16 +3,14 @@
   The fleet Windows installer (FR-F3). One source for every product: the
   reusable windows-msi.yml workflow passes the product's policy as preprocessor
   variables, and everything the MSI does beyond copying files is a verb of the
-  product's own CLI, so the product owns the logic and this file only orders it.
+  product's own CLI or a step of roots' cmd/msihelper, and this file only orders it.
 
   Variables (all required; windows-msi.yml validates them):
     ProductName, Manufacturer, Version (x.y.z), UpgradeCode (a GUID that never
-    changes for the product), BinaryName, BinarySource, UpdaterName (what roots calls
-    the product: the binary's name without .exe), InstallDirName,
+    changes for the product), BinaryName, BinarySource, HelperSource (roots'
+    cmd/msihelper), HelperFolder (the one it makes for itself), InstallDirName,
     DataDirName, ServiceName, ServiceDisplayName, ServiceDescription, Port,
-    Npcap (yes|no), NpcapScript (path, used when Npcap=yes), NpcapVersion,
-    UpdateTaskName (empty: none), UpdateTaskArgs, BootTaskName (empty: none),
-    BootTaskArgs, ProfileDirs (quoted and comma-separated; empty: none).
+    Npcap (yes|no), NpcapScript (path, used when Npcap=yes), NpcapVersion.
 
   The action's optional helper binaries, sign-in Run value and runtime
   directories come from extras.ps1, which writes the Extras component group
@@ -36,7 +34,9 @@
     <!-- The old version goes inside the new one's transaction, so an upgrade that
          fails, over a service that does not start for one, puts it back. By
          default it would be gone before the new one is tried. -->
-    <MajorUpgrade Schedule="afterInstallInitialize"
+    <!-- After the helper has noted the service's settings, which go with the older
+         version, and still inside what a failed upgrade undoes. -->
+    <MajorUpgrade Schedule="afterInstallExecute"
                   DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <!-- Windows' own words for a service that does not start ask only whether
@@ -44,14 +44,20 @@
          any other failure in the product's own log alone. -->
     <UI>
       <Error Id="1920" Message="$(var.ProductName) could not start. Leave this window open.&#13;&#10;&#13;&#10;To see why, run this in PowerShell as an administrator:&#13;&#10;(Get-WinEvent -ProviderName $(var.ServiceName) -MaxEvents 1).Message&#13;&#10;If that shows nothing new, look in the log in %ProgramData%\$(var.DataDirName)\logs.&#13;&#10;&#13;&#10;Follow what it says, then choose Retry. Cancel puts back what was there before." />
+      <!-- The installer's own program did not start, or failed. What that means depends
+           on when, and Report is the step after an uninstall. -->
+      <Error Id="1721" Message="[HelperDidNotStart]" />
+      <Error Id="1722" Message="[HelperFailed]" />
     </UI>
+    <Property Id="HelperDidNotStart" Value="This computer did not let the installer's own program run, and nothing was changed. An administrator has to allow the program first." />
+    <Property Id="HelperFailed" Value="The installer's own program failed, and nothing was changed. The reason is in the Application event log." />
 
     <!-- Never restart the machine: under /qn a file left in use otherwise
          restarts it at once, with no prompt. msiexec still answers 3010. -->
     <Property Id="REBOOT" Value="ReallySuppress" />
     <!-- By default a silent run has Restart Manager close whatever holds one of
          the package's files, another vendor's program or service included, and
-         restart it after. StopProduct closes the product's copies and nothing
+         restart it after. StopPrograms closes the product's copies and nothing
          else. -->
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
 
@@ -61,14 +67,6 @@
     <Property Id="PURGE" Secure="yes" />
     <!-- NET_FW_PROFILE2_DOMAIN | NET_FW_PROFILE2_PRIVATE: never Public. -->
     <Property Id="FWPROFILE" Value="3" />
-
-    <!-- The settings an operator gave the service. Replacing an older version
-         removes its service and so its settings, before this one is installed;
-         AppSearch reads them first. -->
-    <Property Id="SERVICEENVIRONMENT">
-      <RegistrySearch Id="ServiceEnvironmentSearch" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\$(var.ServiceName)"
-                      Name="Environment" Type="raw" Bitness="always64" />
-    </Property>
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="$(var.InstallDirName)" />
@@ -123,11 +121,6 @@
                        Value="[DataFolder]" Type="string" KeyPath="yes" />
       </Component>
 
-      <Component Id="ServiceEnvironment" Directory="INSTALLFOLDER" Condition="SERVICEENVIRONMENT">
-        <RegistryValue Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\$(var.ServiceName)" Name="Environment"
-                       Value="[SERVICEENVIRONMENT]" Type="multiString" KeyPath="yes" />
-      </Component>
-
       <Component Id="Firewall" Directory="INSTALLFOLDER" Condition="FIREWALL = &quot;1&quot;">
         <RegistryValue Root="HKLM" Key="Software\$(var.Manufacturer)\$(var.ProductName)" Name="Firewall"
                        Value="1" Type="integer" KeyPath="yes" />
@@ -159,106 +152,51 @@
       "Fresh or upgrade" is NOT REMOVE~="ALL"; "real uninstall" excludes the
       removal of the old version a major upgrade performs.
 
-      INSTALLFOLDER can be set on msiexec's command line, and a
-      folder's name may hold an apostrophe. So PowerShell gets such a path as a
-      here-string, which ends only at a line that starts with '@.
+      The rest are steps of the helper, which roots' cmd/msihelper is built into
+      for this product. Place starts it out of the package and copies it to a folder
+      of its own, because only from there does its output reach the log. The
+      actions have its steps' names, with OnUndo in a rollback and AtEnd after the
+      last point where one could happen.
     -->
+    <Binary Id="Helper" SourceFile="$(var.HelperSource)" />
+    <CustomAction Id="Place" BinaryRef="Helper" ExeCommand="Place" Execute="deferred" Impersonate="no" Return="check" />
+    <!-- An uninstall goes on without it, and Report says so. -->
+    <CustomAction Id="PlaceToRemove" BinaryRef="Helper" ExeCommand="Place" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="DropOnUndo" BinaryRef="Helper" ExeCommand="Drop" Execute="rollback" Impersonate="no" Return="ignore" />
+    <CustomAction Id="FinishInstallAtEnd" BinaryRef="Helper" ExeCommand="FinishInstall" Execute="commit" Impersonate="no" Return="ignore" />
+    <CustomAction Id="FinishAtEnd" BinaryRef="Helper" ExeCommand="Finish" Execute="commit" Impersonate="no" Return="ignore" />
+    <CustomAction Id="Report" BinaryRef="Helper" ExeCommand="Report" Execute="immediate" Return="check" />
+<?define Helper = [ProgramFiles64Folder]$(var.HelperFolder)\helper.exe ?>
+<?foreach step in KeepService;WriteService;StartService;SetTasks ?>
+    <SetProperty Id="$(var.step)" Sequence="execute" Before="$(var.step)" Value="&quot;$(var.Helper)&quot; $(var.step)" />
+    <CustomAction Id="$(var.step)" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
+<?endforeach?>
+<?foreach step in FindProgram;StopPrograms;WaitForFiles;Untrust;RemoveTasks;SettleService;PurgeUpdater;PurgeData ?>
+    <SetProperty Id="$(var.step)" Sequence="execute" Before="$(var.step)" Value="&quot;$(var.Helper)&quot; $(var.step)" />
+    <CustomAction Id="$(var.step)" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+<?endforeach?>
+    <!-- Only the product's answer that an update is unfinished, which is 77, holds an
+         uninstall back, and never a helper that is missing or may not run. -->
+    <SetProperty Id="CheckUpdate" Sequence="execute" Before="CheckUpdate"
+                 Value="&quot;[System64Folder]cmd.exe&quot; /d /s /c &quot;&quot;$(var.Helper)&quot; CheckUpdate &amp; (if errorlevel 77 if not errorlevel 78 exit 1) &amp; exit 0&quot;" />
+    <CustomAction Id="CheckUpdate" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
+    <SetProperty Id="FindProgramToRemove" Sequence="execute" Before="FindProgramToRemove" Value="&quot;$(var.Helper)&quot; FindProgram" />
+    <CustomAction Id="FindProgramToRemove" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+<?foreach step in UndoService;UndoResumed;UnwriteService;ResumeTasks;RemoveTasks;UntrustUndone ?>
+    <SetProperty Id="$(var.step)OnUndo" Sequence="execute" Before="$(var.step)OnUndo" Value="&quot;$(var.Helper)&quot; $(var.step)" />
+    <CustomAction Id="$(var.step)OnUndo" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
+<?endforeach?>
+<?foreach step in ForgetService;DiscardSettings ?>
+    <SetProperty Id="$(var.step)AtEnd" Sequence="execute" Before="$(var.step)AtEnd" Value="&quot;$(var.Helper)&quot; $(var.step)" />
+    <CustomAction Id="$(var.step)AtEnd" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="commit" Impersonate="no" Return="ignore" />
+<?endforeach?>
+
     <SetProperty Id="SetupReset" Value="&quot;[#ProductExe]&quot; setup reset" Before="SetupReset" Sequence="execute" />
     <CustomAction Id="SetupReset" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
-    <!-- A REG_MULTI_SZ read by a search and written back gains an empty string
-         at each end, and Windows stops reading a service's environment at the
-         first one. An install that cannot put this right must fail: the
-         service would start without its settings. -->
-    <SetProperty Id="TrimServiceEnvironment" Sequence="execute" Before="TrimServiceEnvironment"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\$(var.ServiceName)'; $kept = @((Get-ItemProperty -LiteralPath $key).Environment | Where-Object { $_ }); Set-ItemProperty -LiteralPath $key -Name Environment -Type MultiString -Value $kept&quot;" />
-    <CustomAction Id="TrimServiceEnvironment" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
-                  Impersonate="no" Return="check" />
-
     <SetProperty Id="TrustCert" Value="&quot;[#ProductExe]&quot; install-ca --wait 60s" Before="TrustCert" Sequence="execute" />
     <CustomAction Id="TrustCert" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
-                  Impersonate="no" Return="ignore" />
-
-    <!-- Only the installed program can finish an update that was cut off, and
-         without that the data may be no use to a later install. So an uninstall
-         asks it first, while everything still runs, and fails if one waits. The
-         product answers 3 only for that and 4 only when it cannot tell, because
-         what the update left is damaged. It says what to do, which is in the
-         installer's log. With any other status it does not work, and could not
-         finish an update either. Nor could one that has not answered after two
-         minutes: it is ended, so that it holds neither the uninstall nor its file.
-         The scheduled tasks are switched off before it is asked, so that none
-         starts an update after the answer; a run that is going on goes on, and
-         counts as unfinished. A refusal switches back on those that were. -->
-    <SetProperty Id="CheckUpdate" Sequence="execute" Before="CheckUpdate"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$tasks = @(Get-ScheduledTask | Where-Object { $_.Settings.Enabled -and $_.TaskName -in '$(var.UpdateTaskName)', '$(var.BootTaskName)' }); $tasks | Disable-ScheduledTask | Out-Null; $asked = Start-Process (@'&#10;[#ProductExe]&#10;'@) 'update --unfinished' -NoNewWindow -PassThru; if ($asked) { $null = $asked.Handle }; if ($asked -and -not $asked.WaitForExit(120000)) { Write-Output 'The product did not say within two minutes whether an update is unfinished. It was ended, and the uninstall goes on.'; $asked.Kill(); $null = $asked.WaitForExit(10000) } elseif ($asked.ExitCode -in 3, 4) { $tasks | Enable-ScheduledTask | Out-Null; Write-Output 'Nothing was removed. To remove the product and all its data instead, uninstall with PURGE=1.'; exit 1 }; exit 0&quot;" />
-    <CustomAction Id="CheckUpdate" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
-                  Impersonate="no" Return="check" />
-    <!-- For an uninstall that fails after the check. -->
-    <SetProperty Id="EnableTasks" Sequence="execute" Before="EnableTasks"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;Get-ScheduledTask | Where-Object { $_.TaskName -in '$(var.UpdateTaskName)', '$(var.BootTaskName)' } | Enable-ScheduledTask | Out-Null&quot;" />
-    <CustomAction Id="EnableTasks" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback"
-                  Impersonate="no" Return="ignore" />
-
-    <!-- The updater keeps copies of the data in folders beside the data
-         directory, which PurgeData does not reach. Anyone may create a
-         folder or a link of such a name under ProgramData, and swap it while
-         this runs. So each is moved to where only administrators write, and
-         deleted if it is the updater's: no link, and closed to everyone but the
-         system and administrators, so that nobody can change what is in it.
-         MoveTo fails where Move-Item would move into a folder already there. -->
-    <SetProperty Id="PurgeUpdater" Sequence="execute" Before="PurgeUpdater"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$beside = @'&#10;[CommonAppDataFolder]&#10;'@; $install = @'&#10;[INSTALLFOLDER]&#10;'@; $ours = { param($p) $i = Get-Item -LiteralPath $p -Force; $acl = (Get-Acl -LiteralPath $p).Sddl; $i.Attributes -notmatch 'ReparsePoint' -and ($acl -match '^O:(BA|SY)G:\S+?D:P\w*(\(A;\w*;FA;;;(BA|SY)\))+$' -or (-not $i.PSIsContainer -and $acl -match '^O:(BA|SY)')) }; $n = 0; foreach ($f in @(Get-ChildItem -LiteralPath $beside -Force | Where-Object Name -Match '^(\.$(var.UpdaterName)-(rollback|moving|updating|update-.+|taken-.+)|\.\.$(var.UpdaterName)-taken-\w+\.tmp-\w+)$')) { $from = $f.FullName; if (-not (&amp; $ours $from)) { Write-Output ('Left alone, not made by the updater: ' + $from); continue }; $n++; $aside = $install + 'purge' + $n; try { $f.MoveTo($aside) } catch { Write-Output ('Not removed: ' + $from + ': ' + $_); continue }; if (&amp; $ours $aside) { Remove-Item -LiteralPath $aside -Recurse -Force; Write-Output ('Removed ' + $from) } else { (Get-Item -LiteralPath $aside -Force).MoveTo($from) } }&quot;" />
-    <CustomAction Id="PurgeUpdater" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
-                  Impersonate="no" Return="ignore" />
-
-<?if $(var.ProfileDirs) != "" ?>
-    <!-- An earlier release's service may have kept data in the system account's
-         profile. Nothing is reached through a link. Of one that has the folder's
-         name only the link goes, and rd treats one inside the same; .NET's Delete
-         stops at a junction. The installer removes braces that have a property
-         between them, so both paths are set before the loop. -->
-    <SetProperty Id="PurgeProfile" Sequence="execute" Before="PurgeProfile"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$base = '[System64Folder]config\systemprofile'; $cmd = '[System64Folder]cmd.exe';foreach ($name in @($(var.ProfileDirs))) { $dir = $base;$link = $false; $through = $false; foreach ($part in $name.Split('\')) { $through = $through -or $link; $dir += '\' + $part; $item = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue; $link = $item -and $item.Attributes -match 'ReparsePoint' }; if (-not $item) { continue }; if ($through) { Write-Output ('Not removed, it is reached through a link: ' + $dir); continue }; try { if ($link) { $item.Delete() } else { &amp; $cmd /c rd /s /q $dir; if (Test-Path -LiteralPath $dir) { throw 'something in it is left' } }; Write-Output ('Removed ' + $dir) } catch { Write-Output ('Not removed: ' + $dir + ': ' + $_) } }&quot;" />
-    <CustomAction Id="PurgeProfile" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
-                  Impersonate="no" Return="ignore" />
-<?endif?>
-
-    <!-- The data directory goes last, when nothing is left that writes to it. A
-         list of its files made before the service stops, as RemoveFolderEx makes
-         one, misses what the service writes after that, and the next install does
-         not start over the remains of a database. The installer made administrators
-         its owner. rd follows no link in it. A file still in use gets 15 s. -->
-    <SetProperty Id="PurgeData" Sequence="execute" Before="PurgeData"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$dir = @'&#10;[DataFolder]&#10;'@.TrimEnd('\'); $exe = @'&#10;[#ProductExe]&#10;'@; $cmd = '[System64Folder]cmd.exe'; $item = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue; if (-not $item) { Write-Output ('Already gone: ' + $dir); exit }; if ($item.Attributes -match 'ReparsePoint' -or (Get-Acl -LiteralPath $dir).Sddl -notmatch '^O:(BA|SY)') { Write-Output ('Not removed, it is a link or not the installer''s: ' + $dir); exit }; foreach ($p in @(Get-CimInstance Win32_Process)) { $path = '' + $p.ExecutablePath; if ($path -eq $exe -or $path.StartsWith($exe + '.old', 'OrdinalIgnoreCase') -or $path.StartsWith($dir + '\', 'OrdinalIgnoreCase')) { Write-Output ('Stopping ' + $path + ' (pid ' + $p.ProcessId + ')'); Stop-Process -Id $p.ProcessId -Force; Wait-Process -Id $p.ProcessId -Timeout 15 -ErrorAction SilentlyContinue } }; $end = (Get-Date).AddSeconds(15); while ($true) { &amp; $cmd /c rd /s /q $dir 2>&amp;1 | Out-Null; if (-not (Test-Path -LiteralPath $dir)) { Write-Output ('Removed ' + $dir); exit }; if ((Get-Date) -gt $end) { break }; Start-Sleep -Milliseconds 500 }; Write-Output ('Not removed: ' + $dir); Get-ChildItem -LiteralPath $dir -Recurse -Force | ForEach-Object { Write-Output ('Not removed: ' + $_.FullName) }&quot;" />
-    <CustomAction Id="PurgeData" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
-                  Impersonate="no" Return="ignore" />
-
-    <!-- StopServices ends the service; a copy started another way (the
-         Start-menu shortcut, a console) still holds the executable and the data
-         directory open, so replacing or purging them would wait for a restart.
-         Matched by path, since another product may share the file name. The
-         product's own `update` is left alone: it runs this installer. -->
-    <SetProperty Id="StopProduct" Sequence="execute" Before="StopProduct"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$exe = @'&#10;[#ProductExe]&#10;'@; $running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -notmatch ' update( |$)' }); foreach ($p in $running) { Write-Output ('Stopping ' + $p.CommandLine + ' (pid ' + $p.ProcessId + ')'); Stop-Process -Id $p.ProcessId -Force; Wait-Process -Id $p.ProcessId -Timeout 15 -ErrorAction SilentlyContinue }; Write-Output ('Stopped ' + $running.Count + ' other copies of ' + $exe)&quot;" />
-    <CustomAction Id="StopProduct" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
-                  Impersonate="no" Return="ignore" />
-
-    <!-- Windows can hold an executable for a moment after its process ends, and
-         a scanner may be reading it. Replacing it then would wait for a
-         restart, so wait for it first, 15 s in all. An update has renamed its
-         own running executable by now, so it does not hold this up. -->
-    <SetProperty Id="WaitForFiles" Sequence="execute" Before="WaitForFiles"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$end = (Get-Date).AddSeconds(15); foreach ($f in Get-ChildItem -LiteralPath (@'&#10;[INSTALLFOLDER]&#10;'@) -Filter *.exe -ErrorAction SilentlyContinue) { while ($true) { try { $f.Open('Open', 'ReadWrite', 'None').Close(); break } catch { if ((Get-Date) -gt $end) { Write-Output ($f.Name + ' is still in use'); break }; Start-Sleep -Milliseconds 100 } } }; Write-Output 'Finished waiting for the executables'&quot;" />
-    <CustomAction Id="WaitForFiles" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
-                  Impersonate="no" Return="ignore" />
-
-    <!-- Two minutes here as well: a program that hangs may not hold the uninstall.
-         Nor may one that fails, but the log says so. Without its handle there is no exit code. -->
-    <SetProperty Id="UntrustCert" Sequence="execute" Before="UntrustCert"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$p = Start-Process (@'&#10;[#ProductExe]&#10;'@) 'install-ca --uninstall' -NoNewWindow -PassThru; $null = $p.Handle; if ($p -and -not $p.WaitForExit(120000)) { Write-Output 'The product did not remove its certificate within two minutes. It was ended, and the uninstall goes on. If Windows trusted the certificate, delete it in certlm.msc under Trusted Root Certification Authorities.'; $p.Kill(); $null = $p.WaitForExit(10000) } elseif (-not $p -or $p.ExitCode) { Write-Output ('The product did not remove its certificate (exit code ' + $p.ExitCode + '), and the uninstall goes on. What it said is above. If Windows trusted the certificate, delete it in certlm.msc under Trusted Root Certification Authorities.') }&quot;" />
-    <CustomAction Id="UntrustCert" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
     <!-- Where an unfinished update keeps the service's settings. What is installed
@@ -274,46 +212,6 @@
     <CustomAction Id="OpenSetup" BinaryRef="Wix4UtilCA_X64" DllEntry="WixSilentExec" Execute="deferred"
                   Impersonate="no" Return="ignore" />
 
-    <!-- schtasks makes a task that starts on mains power alone and is stopped when
-         a laptop goes to battery, which would end an update halfway. The SetUp
-         actions lift both, and set what the task runs, which is too long for
-         schtasks.
-
-         An update moves the program aside, as <program>.old, and until the new
-         package is on there is none under its own name. <program>.old.json is
-         there while an update is unfinished. The task then starts the program that
-         was moved aside, which puts itself back if need be and hands over. cmd
-         starts it, because PowerShell does not run a file by that name. -->
-<?if $(var.UpdateTaskName) != "" ?>
-    <SetProperty Id="AddUpdateTask" Sequence="execute" Before="AddUpdateTask"
-                 Value="&quot;[System64Folder]schtasks.exe&quot; /Create /F /TN &quot;$(var.UpdateTaskName)&quot; /SC DAILY /ST 03:00 /RU SYSTEM /RL HIGHEST /TR &quot;\&quot;[#ProductExe]\&quot; $(var.UpdateTaskArgs)&quot;" />
-    <CustomAction Id="AddUpdateTask" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
-                  Impersonate="no" Return="check" />
-    <SetProperty Id="RemoveUpdateTask" Sequence="execute" Before="RemoveUpdateTask"
-                 Value="&quot;[System64Folder]schtasks.exe&quot; /Delete /F /TN &quot;$(var.UpdateTaskName)&quot;" />
-    <CustomAction Id="RemoveUpdateTask" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
-                  Impersonate="no" Return="ignore" />
-    <SetProperty Id="UpdateTaskSetUp" Sequence="execute" Before="UpdateTaskSetUp"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; $p = @'&#10;[#ProductExe]&#10;'@; $a = New-ScheduledTaskAction -Execute '[System64Folder]cmd.exe' -Argument ('/d /c if exist \&quot;PROGRAM.old\&quot; (if exist \&quot;PROGRAM.old.json\&quot; (\&quot;PROGRAM.old\&quot; $(var.UpdateTaskArgs)) else \&quot;PROGRAM\&quot; $(var.UpdateTaskArgs)) else \&quot;PROGRAM\&quot; $(var.UpdateTaskArgs)'.Replace('PROGRAM', $p)); Set-ScheduledTask -TaskName '$(var.UpdateTaskName)' -Action $a -Settings $s | Out-Null&quot;" />
-    <CustomAction Id="UpdateTaskSetUp" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
-                  Impersonate="no" Return="check" />
-<?endif?>
-
-<?if $(var.BootTaskName) != "" ?>
-    <SetProperty Id="AddBootTask" Sequence="execute" Before="AddBootTask"
-                 Value="&quot;[System64Folder]schtasks.exe&quot; /Create /F /TN &quot;$(var.BootTaskName)&quot; /SC ONSTART /DELAY 0002:00 /RU SYSTEM /RL HIGHEST /TR &quot;\&quot;[#ProductExe]\&quot; $(var.BootTaskArgs)&quot;" />
-    <CustomAction Id="AddBootTask" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
-                  Impersonate="no" Return="check" />
-    <SetProperty Id="RemoveBootTask" Sequence="execute" Before="RemoveBootTask"
-                 Value="&quot;[System64Folder]schtasks.exe&quot; /Delete /F /TN &quot;$(var.BootTaskName)&quot;" />
-    <CustomAction Id="RemoveBootTask" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
-                  Impersonate="no" Return="ignore" />
-    <SetProperty Id="BootTaskSetUp" Sequence="execute" Before="BootTaskSetUp"
-                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -Command &quot;$ErrorActionPreference = 'Stop'; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; $p = @'&#10;[#ProductExe]&#10;'@; $a = New-ScheduledTaskAction -Execute '[System64Folder]cmd.exe' -Argument ('/d /c if exist \&quot;PROGRAM.old\&quot; (if exist \&quot;PROGRAM.old.json\&quot; (\&quot;PROGRAM.old\&quot; $(var.BootTaskArgs)) else \&quot;PROGRAM\&quot; $(var.BootTaskArgs)) else \&quot;PROGRAM\&quot; $(var.BootTaskArgs)'.Replace('PROGRAM', $p)); Set-ScheduledTask -TaskName '$(var.BootTaskName)' -Action $a -Settings $s | Out-Null&quot;" />
-    <CustomAction Id="BootTaskSetUp" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred"
-                  Impersonate="no" Return="check" />
-<?endif?>
-
 <?if $(var.Npcap) = "yes" ?>
     <!-- After InstallFinalize, as the operator in their session, so the
          official installer's UI is on their desktop; it asks for elevation
@@ -327,47 +225,73 @@
          version on record beside the newer one. The two share every component, so
          removing the older entry removes no file, and none of the steps below may
          touch what the newer version runs on: $Binary=2 is "the program goes". -->
+<?define Installing = NOT REMOVE~="ALL" ?>
+<?define Uninstalling = REMOVE~="ALL" AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE ?>
+<?define Replacing = NOT REMOVE~="ALL" OR $Binary=2 OR UPGRADINGPRODUCTCODE ?>
+    <SetProperty Id="HelperDidNotStart" Sequence="execute" Before="Report" Condition="$(var.Uninstalling)"
+                 Value="$(var.ProductName) was removed, but this computer did not let the installer's own program run. So nobody asked whether an update was unfinished, and its scheduled tasks and its trusted certificate may have stayed." />
+    <SetProperty Id="HelperFailed" Sequence="execute" Before="Report" Condition="$(var.Uninstalling)"
+                 Value="$(var.ProductName) was removed, but something of it stayed. What it is, and what to do about it, is in this file:&#13;&#10;&#13;&#10;[ProgramFiles64Folder]$(var.ProductName) - left after removal.txt" />
     <InstallExecuteSequence>
-      <Custom Action="CheckUpdate" Before="StopServices"
-              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE AND PURGE &lt;&gt; &quot;1&quot;" />
-      <Custom Action="EnableTasks" After="CheckUpdate"
-              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE AND PURGE &lt;&gt; &quot;1&quot;" />
-      <Custom Action="StopProduct" After="StopServices"
-              Condition="NOT REMOVE~=&quot;ALL&quot; OR $Binary=2 OR UPGRADINGPRODUCTCODE" />
-      <Custom Action="PurgeUpdater" Before="RemoveFiles"
-              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE AND PURGE = &quot;1&quot;" />
-<?if $(var.ProfileDirs) != "" ?>
-      <Custom Action="PurgeProfile" Before="RemoveFiles"
-              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE AND PURGE = &quot;1&quot;" />
-<?endif?>
+      <!-- It only takes away the data folder, if that is empty. If an administrator put a
+           link in its place it takes that for an empty folder, in an upgrade too, and the
+           new version would start without its data. PurgeData removes the folder. -->
+      <RemoveFolders Suppress="yes" />
+
+      <!-- An install that goes on after one that was cut off (RESUME) fails with that one:
+           Windows undoes both, the later one first. So the helper's folder and the noted
+           settings stay for the earlier one. -->
+      <Custom Action="DropOnUndo" After="InstallInitialize" Condition="NOT RESUME" />
+      <Custom Action="Place" After="DropOnUndo" Condition="$(var.Installing)" />
+      <Custom Action="FindProgram" After="Place" Condition="$(var.Installing)" />
+      <Custom Action="ForgetServiceAtEnd" After="FindProgram" Condition="$(var.Installing)" />
+      <Custom Action="DiscardSettingsAtEnd" After="ForgetServiceAtEnd" Condition="$(var.Uninstalling)" />
+      <Custom Action="FinishInstallAtEnd" After="DiscardSettingsAtEnd" Condition="$(var.Installing)" />
+      <Custom Action="FinishAtEnd" After="FinishInstallAtEnd" Condition="NOT ($(var.Installing))" />
+      <Custom Action="UndoServiceOnUndo" After="FinishAtEnd" Condition="NOT RESUME AND ($(var.Installing))" />
+      <Custom Action="UndoResumedOnUndo" After="UndoServiceOnUndo" Condition="RESUME AND ($(var.Installing))" />
+      <Custom Action="KeepService" After="UndoResumedOnUndo" Condition="$(var.Installing)" />
+      <!-- These steps run now, before the older version is removed. -->
+      <InstallExecute After="KeepService" Condition="$(var.Installing)" />
+
+      <!-- An uninstall runs in one go, and takes the product off the record first. One
+           that is cut off before ProcessComponents leaves its files with an owner that
+           is gone, and no later uninstall removes them. So nothing slow comes before. -->
+      <Custom Action="PlaceToRemove" After="ProcessComponents" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="FindProgramToRemove" After="PlaceToRemove" Condition="REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="ResumeTasksOnUndo" After="FindProgramToRemove" Condition="$(var.Uninstalling) AND PURGE &lt;&gt; &quot;1&quot;" />
+      <Custom Action="CheckUpdate" After="ResumeTasksOnUndo" Condition="$(var.Uninstalling) AND PURGE &lt;&gt; &quot;1&quot;" />
+
+      <!-- Not before the service has stopped: Windows would take that for a crash. -->
+      <Custom Action="StopPrograms" After="StopServices" Condition="$(var.Replacing)" />
+      <Custom Action="UntrustUndoneOnUndo" After="StopPrograms" Condition="$(var.Uninstalling)" />
+      <Custom Action="Untrust" After="UntrustUndoneOnUndo" Condition="$(var.Uninstalling)" />
       <!-- After every Stop action, the helpers' included. -->
-      <Custom Action="WaitForFiles" Before="DeleteServices"
-              Condition="NOT REMOVE~=&quot;ALL&quot; OR $Binary=2 OR UPGRADINGPRODUCTCODE" />
-      <Custom Action="SetupReset" After="InstallFiles" Condition="NOT REMOVE~=&quot;ALL&quot;" />
-      <Custom Action="TrimServiceEnvironment" After="InstallServices"
-              Condition="SERVICEENVIRONMENT AND NOT REMOVE~=&quot;ALL&quot;" />
-      <Custom Action="UntrustCert" Before="RemoveFiles"
-              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE" />
-      <Custom Action="ForgetUpdate" Before="RemoveFiles"
-              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE" />
-      <Custom Action="TrustCert" After="StartServices"
-              Condition="TRUSTCERT = &quot;1&quot; AND NOT REMOVE~=&quot;ALL&quot;" />
+      <Custom Action="WaitForFiles" Before="DeleteServices" Condition="$(var.Replacing)" />
+      <Custom Action="RemoveTasks" Before="RemoveFiles" Condition="$(var.Uninstalling)" />
+      <Custom Action="ForgetUpdate" Before="RemoveFiles" Condition="$(var.Uninstalling)" />
+
+      <Custom Action="SetupReset" After="InstallFiles" Condition="$(var.Installing)" />
+      <Custom Action="RemoveTasksOnUndo" After="InstallServices" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND $(var.Installing)" />
+      <Custom Action="SetTasks" After="RemoveTasksOnUndo" Condition="$(var.Installing)" />
+      <!-- After the package's own settings of the service, which would replace them. -->
+      <Custom Action="UnwriteServiceOnUndo" After="MsiConfigureServices" Condition="$(var.Installing)" />
+      <Custom Action="WriteService" After="UnwriteServiceOnUndo" Condition="$(var.Installing)" />
+      <!-- Windows starts the service only if it has installed its files. For the same
+           package again there are none, and KeepService has stopped it. -->
+      <Custom Action="StartService" After="StartServices" Condition="$(var.Installing)" />
+      <Custom Action="TrustCert" After="StartService" Condition="TRUSTCERT = &quot;1&quot; AND $(var.Installing)" />
       <Custom Action="OpenSetup" After="TrustCert"
-              Condition="OPENSETUP = &quot;1&quot; AND UILevel &gt;= 5 AND NOT Installed AND NOT REMOVE~=&quot;ALL&quot;" />
-      <Custom Action="PurgeData" Before="InstallFinalize"
-              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE AND PURGE = &quot;1&quot;" />
-<?if $(var.UpdateTaskName) != "" ?>
-      <Custom Action="AddUpdateTask" After="InstallServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
-      <Custom Action="UpdateTaskSetUp" After="AddUpdateTask" Condition="NOT REMOVE~=&quot;ALL&quot;" />
-      <Custom Action="RemoveUpdateTask" Before="RemoveFiles"
-              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE" />
-<?endif?>
-<?if $(var.BootTaskName) != "" ?>
-      <Custom Action="AddBootTask" After="InstallServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
-      <Custom Action="BootTaskSetUp" After="AddBootTask" Condition="NOT REMOVE~=&quot;ALL&quot;" />
-      <Custom Action="RemoveBootTask" Before="RemoveFiles"
-              Condition="REMOVE~=&quot;ALL&quot; AND $Binary=2 AND NOT UPGRADINGPRODUCTCODE" />
-<?endif?>
+              Condition="OPENSETUP = &quot;1&quot; AND UILevel &gt;= 5 AND NOT Installed AND $(var.Installing)" />
+      <!-- Last, because the service may stop here for good. -->
+      <Custom Action="SettleService" After="OpenSetup" Condition="$(var.Installing)" />
+
+      <!-- What cannot be undone comes when hardly anything can fail any more, and
+           nothing is left that writes to the data. -->
+      <Custom Action="PurgeUpdater" Before="PurgeData" Condition="$(var.Uninstalling) AND PURGE = &quot;1&quot;" />
+      <Custom Action="PurgeData" Before="InstallFinalize" Condition="$(var.Uninstalling) AND PURGE = &quot;1&quot;" />
+      <!-- After the uninstall is done, so that what this says cannot undo it. -->
+      <Custom Action="Report" After="InstallFinalize" Condition="$(var.Uninstalling)" />
 <?if $(var.Npcap) = "yes" ?>
       <Custom Action="LaunchNpcap" After="InstallFinalize"
               Condition="NOT NPCAPDIR AND UILevel &gt;= 5 AND NOT REMOVE~=&quot;ALL&quot;" />
