@@ -82,6 +82,11 @@ function Assert-Removed([string]$when) {
 $updateRecord = "HKLM:\SOFTWARE\MustardSeedNetworks\$env:SERVICE"
 function Set-UpdateRecord {
     New-Item -Path $updateRecord -Force | Out-Null
+    # As the product makes it. Otherwise it can get rights for this logon session, and the
+    # product takes no record that others can change.
+    $acl = Get-Acl -LiteralPath $updateRecord
+    $acl.SetSecurityDescriptorSddlForm('O:BAG:SYD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)')
+    Set-Acl -LiteralPath $updateRecord -AclObject $acl
     Set-ItemProperty -LiteralPath $updateRecord -Name UpdateFolder -Value (Join-Path $programData 'smoke')
 }
 
@@ -361,8 +366,8 @@ function Invoke-Msi([string[]]$arguments, [string]$log, [string[]]$left = @()) {
         $said = Get-Content -Raw -LiteralPath $leftFile
         if ($said -notmatch "^$([regex]::Escape($env:PRODUCT)) \d+\.\d+\.\d+ was removed on \d{4}-") { throw "$leftFile does not say first that the product is removed: $said" }
         foreach ($text in $left) { if (-not $said.Contains($text)) { throw "$leftFile does not say '$text': $said" } }
-        $message = "Error 1722. $env:PRODUCT was removed, but something of it stayed. What it is, and what to do about it, is in this file:\r\n\r\n$leftFile"
-        if (-not (Get-Content -Raw -LiteralPath $log).Contains($message)) { throw "$log does not have the message that something stayed" }
+        $message = "Error 1722. $env:PRODUCT was removed, but something of it stayed. What it is, and what to do about it, is in this file:`n`n$leftFile"
+        if (-not (Get-Content -Raw -LiteralPath $log).Replace("`r", '').Contains($message)) { throw "$log does not have the message that something stayed" }
         # What it cannot remove or check is all that stays.
         if (Get-Entries) { throw "after ${log}, Windows still lists $env:PRODUCT" }
         if (Test-Path -LiteralPath $serviceKey) { throw "after ${log}, $serviceKey is still there" }
@@ -575,7 +580,9 @@ function Clear-Product {
     if (Test-Path -LiteralPath $dataDir) {
         if ((Get-Item -LiteralPath $dataDir -Force).LinkType) { (Get-Item -LiteralPath $dataDir -Force).Delete() } else { Remove-Data $dataDir }
     }
-    foreach ($path in $leftFile, $installDir) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
+    Get-ChildItem -LiteralPath $programData -Force -Filter ".$updaterName-*" | ForEach-Object { if ($_.LinkType) { $_.Delete() } else { Remove-Data $_.FullName } }
+    if (Test-Path -LiteralPath "$dataDir-moved") { Remove-Data "$dataDir-moved" }
+    foreach ($path in $leftFile, $installDir, $updateRecord) { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force } }
 }
 
 $pendingBefore = @()
@@ -747,16 +754,16 @@ if ($env:PART -in 'all', 'install') {
         }
     }
 
-    Test-Case 'PURGE=1 with somebody else''s folder' {
-        # A folder that somebody else owns is not the one the installer made.
+    # A folder in the data directory's place goes whoever owns it, because the name is
+    # the product's. The product itself does not read it, so it cannot say which
+    # certificate was its own.
+    Test-Case 'PURGE=1 with a data directory that somebody else owns' {
         Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'owned-install.log')
         Stop-Service $env:SERVICE
         icacls.exe $dataDir /setowner '*S-1-5-32-545' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "icacls could not change the owner of $dataDir" }
-        Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'owned.log')
-        if (-not (Test-Path -LiteralPath $dataDir)) { throw "PURGE=1 deleted $dataDir, which somebody else owned" }
-        if (-not (Select-String -LiteralPath (Join-Path $logs 'owned.log') -SimpleMatch "QuietExec:  Left alone, not the product's: $dataDir" -Quiet)) { throw "owned.log does not say that $dataDir stayed" }
-        Remove-Data $dataDir
+        Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'owned.log') 'certlm.msc'
+        Assert-Purged 'After a purge of what somebody else owns' (Join-Path $logs 'owned.log')
     }
 }
 
