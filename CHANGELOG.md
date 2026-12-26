@@ -1,5 +1,32 @@
 # Changelog
 
+## [2.0.0](https://github.com/MustardSeedNetworks/.github/compare/v1.42.0...v2.0.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **windows-msi:** windows-msi needs github.com/MustardSeedNetworks/roots v0.80.0 or newer in the product's go.mod. Raise roots in the same change that adopts this release, or before it; with an older version the package build stops and says so. windows-msi and windows-msi-smoke no longer have the input purge-profile-dirs. A product that sets it removes it, and an administrator deletes those folders by hand.
+
+### Features
+
+* **windows-msi:** run the installer's steps in one small program ([#643](https://github.com/MustardSeedNetworks/.github/issues/643)) ([1df2386](https://github.com/MustardSeedNetworks/.github/commit/1df2386ff8b22d46560c7879e8b69be1f67036df))
+
+
+### Bug Fixes
+
+* **windows-msi:** say that a certificate stayed trusted, and test starts by hand ([#635](https://github.com/MustardSeedNetworks/.github/issues/635)) ([fea81a4](https://github.com/MustardSeedNetworks/.github/commit/fea81a489ccda67bef5b80a786bb0a590a18091c))
+
+
+### Continuous Integration
+
+* run the Windows tests with the temp folder on the fast disk ([#639](https://github.com/MustardSeedNetworks/.github/issues/639)) ([1f0f593](https://github.com/MustardSeedNetworks/.github/commit/1f0f5930b726526cb86d71460e3a1ea4d60e6053))
+* try a refused tool download again ([#642](https://github.com/MustardSeedNetworks/.github/issues/642)) ([093a215](https://github.com/MustardSeedNetworks/.github/commit/093a215336f227dca9a2bdb1bee616ef61fe8ca4))
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v1.42.0 ([#637](https://github.com/MustardSeedNetworks/.github/issues/637)) ([c6d8456](https://github.com/MustardSeedNetworks/.github/commit/c6d8456313c3234a68a9e3d1fed165bc16d6b4ff))
+
 ## [1.42.0](https://github.com/MustardSeedNetworks/.github/compare/v1.41.0...v1.42.0) (2026-12-26)
 
 
