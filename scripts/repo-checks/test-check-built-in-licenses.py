@@ -227,6 +227,28 @@ class BuiltInLicensesTest(unittest.TestCase):
         put(self.root, {".goreleaser.yml": "env: [CGO_LDFLAGS=/opt/x/lib/libpcap.a]\n"})
         self.assert_red(self.run_tool("write"), "libpcap.a", "no [[part]]")
 
+    def test_data_without_a_license_says_where_it_is_from(self) -> None:
+        numbers = '\n[[part]]\nname = "numbers"\nversion = "2026-12"\n'
+        put(self.root, {"scripts/built-in-software.toml": CONFIG + numbers})
+        self.assert_red(self.run_tool("write"), "numbers needs a text, or a note")
+
+        put(self.root, {"scripts/built-in-software.toml": CONFIG + numbers + 'note = "From a public listing."\n'})
+        self.assertIn("\n  numbers 2026-12\n      From a public listing.\n", self.write())
+        done = self.run_tool("check", *self.build())
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_program_packed_beside_it_has_its_own_heading(self) -> None:
+        tool = '\n[[part]]\nname = "tool"\nversion = "3.2"\nsystems = ["Linux"]\ntext = "texts/tool.txt"\nin = "beside"\n'
+        put(self.root, {"texts/tool.txt": "License of tool\n", "scripts/built-in-software.toml": CONFIG + tool})
+        text = self.write()
+        self.assertRegex(text, r"\n\nBeside the program\n\n  tool 3\.2 \(Linux\)  \[\d+\]\n")
+        self.assertIn("License of tool", text)
+        done = self.run_tool("check", *self.build())
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+        put(self.root, {"scripts/built-in-software.toml": CONFIG + tool.replace("beside", "elsewhere")})
+        self.assert_red(self.run_tool("write"), "elsewhere")
+
     def test_a_page_without_its_own_list_is_red(self) -> None:
         (self.root / "ui/.vite/license.json").unlink()
         self.assert_red(self.run_tool("write"), "build.license")
