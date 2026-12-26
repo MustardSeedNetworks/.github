@@ -1,7 +1,7 @@
 # After an upgrade that is cut off, does a newer installer leave one entry and a complete
 # uninstall? Every line says what was expected before the run.
 # For a throwaway runner only: it kills installers.
-param([Parameter(Mandatory)][ValidateSet('stop', 'stop-over-today', 'others', 'as-today')][string]$Case)
+param([Parameter(Mandatory)][ValidateSet('stop', 'stop-over-today', 'others', 'as-today', 'stop-shown', 'others-shown', 'unreadable')][string]$Case)
 $ErrorActionPreference = 'Stop'
 # The hand test's own helpers: everything before its first part.
 $text = Get-Content -Raw ./scripts/test-windows-msi-upgrade.ps1
@@ -62,66 +62,6 @@ function Measure-Case([string]$name, [scriptblock]$do) {
   try { Clear-Product; & $do } catch { $script:wrong++; Write-Host "::error::${name}: $_"; Write-Host $_.ScriptStackTrace }
 }
 
-# Waits at five places of the upgrade, and once where the old one has left the list and
-# still has its claims.
-$places = [ordered]@{
-  'before the old one leaves the list' = @{ of = 'new'; at = { param($sequence) (& $sequence 'InstallExecute') - 1 }; when = '1' }
-  'when the old one has left the list, not its claims' = @{ of = 'old'; at = { param($sequence) (& $sequence 'ProcessComponents') - 1 }; when = 'REMOVE~="ALL"' }
-  'when the old one has left the list and its claims' = @{ of = 'old'; at = { param($sequence) 1 + (& $sequence 'ProcessComponents') }; when = 'REMOVE~="ALL"' }
-  'when the old one is gone' = @{ of = 'new'; at = { param($sequence) 1 + (& $sequence 'RemoveExistingProducts') }; when = '1' }
-  'when the new files are there' = @{ of = 'new'; at = { param($sequence) 1 + (& $sequence 'InstallServices') }; when = '1' }
-  'just before the end' = @{ of = 'new'; at = { param($sequence) (& $sequence 'InstallFinalize') - 1 }; when = '1' }
-}
-$i = 0
-function Measure-Places([string]$old, [string]$new, [string[]]$nexts) {
-  foreach ($place in $places.Keys) {
-    $script:i++; $p = $places[$place]
-    $of = if ($p.of -eq 'old') { Get-Package $old '0.0.1' } else { Get-Package $new '0.0.2' }
-    $waits = New-Package "waits-$($script:i)" $run $wait $p.at -of $of -condition $p.when
-    $first, $upgrade = if ($p.of -eq 'old') { $waits, (Get-Package $new '0.0.2') } else { (Get-Package $old '0.0.1'), $waits }
-    foreach ($next in $nexts) {
-      $msi, $version = switch ($next) {
-        'a newer one' { (Get-Package $new '0.0.3'), '0.0.3' }
-        'the same one' { $upgrade, '0.0.2' }
-        'the old one' { $first, '0.0.1' }
-      }
-      Measure-Case "old $old, new $new, cut $place, then $next" {
-        $null = Go '/i' $first; Expect 'the old version' '0.0.1: all'
-        Cut $upgrade; Write-Host "after the cut: $(Now)"
-        $code = Go '/i' $msi
-        if ($next -eq 'a newer one' -and $place -ne 'before the old one leaves the list') {
-          Expect 'then a newer one, which stops' '0.0.1: all'
-          $said = Select-String -LiteralPath "$logs\$Case-$($script:n)-$([IO.Path]::GetFileNameWithoutExtension($msi)).log" -Pattern 'has just undone an earlier upgrade' -Quiet
-          if ($code -ne 1603 -or -not $said) { $script:wrong++; Write-Host "::error::OTHERWISE it ended with $code, and the log says why: $said" }
-          $code = Go '/i' $msi
-        }
-        if ($code) { $script:wrong++; Write-Host "::error::OTHERWISE it ended with $code" }
-        Expect "then $next" "${version}: all"
-        Write-Host "ended with $(Go '/x' $msi 'PURGE=1')"; Expect 'then the uninstall' 'none: nothing'
-      }
-    }
-  }
-}
-
-switch ($Case) {
-  'stop' {
-    Measure-Places 'stop' 'stop' 'a newer one'
-    # The undone upgrade puts a version back that is newer than the installer.
-    $waits = New-Package 'waits-0.0.3' $run $wait $places['when the old one is gone'].at -of (Get-Package 'stop' '0.0.3')
-    Measure-Case 'cut on the way from 0.0.2 to 0.0.3, then 0.0.1' {
-      $null = Go '/i' (Get-Package 'stop' '0.0.2'); Cut $waits; Write-Host "after the cut: $(Now)"
-      foreach ($try in 'first', 'second') {
-        $code = Go '/i' (Get-Package 'stop' '0.0.1'); Expect "the $try try ended with $code" '0.0.2: all'
-        if ($code -ne 1603) { $script:wrong++; Write-Host "::error::OTHERWISE the $try try ended with $code" }
-      }
-      $null = Go '/x' (Get-Package 'stop' '0.0.2') 'PURGE=1'; Expect 'then the uninstall' 'none: nothing'
-    }
-  }
-  'stop-over-today' { Measure-Places 'shared' 'stop' 'a newer one' }
-  'others' { Measure-Places 'stop' 'stop' 'the same one', 'the old one'; Measure-Places 'shared' 'stop' 'the same one', 'the old one' }
-}
-
-if ($Case -eq 'as-today') {
   Add-Type -Namespace Native -Name Window -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, IntPtr l);
 [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr w, EnumProc proc, IntPtr l);
@@ -160,6 +100,97 @@ public delegate bool EnumProc(IntPtr w, IntPtr l);
     $script:said = @($seen | Where-Object { $_ -match 'newer version|just undone' } | Select-Object -Unique)
     $p.ExitCode
   }
+# Waits at five places of the upgrade, and once where the old one has left the list and
+# still has its claims.
+$places = [ordered]@{
+  'before the old one leaves the list' = @{ of = 'new'; at = { param($sequence) (& $sequence 'InstallExecute') - 1 }; when = '1' }
+  'when the old one has left the list, not its claims' = @{ of = 'old'; at = { param($sequence) (& $sequence 'ProcessComponents') - 1 }; when = 'REMOVE~="ALL"' }
+  'when the old one has left the list and its claims' = @{ of = 'old'; at = { param($sequence) 1 + (& $sequence 'ProcessComponents') }; when = 'REMOVE~="ALL"' }
+  'when the old one is gone' = @{ of = 'new'; at = { param($sequence) 1 + (& $sequence 'RemoveExistingProducts') }; when = '1' }
+  'when the new files are there' = @{ of = 'new'; at = { param($sequence) 1 + (& $sequence 'InstallServices') }; when = '1' }
+  'just before the end' = @{ of = 'new'; at = { param($sequence) (& $sequence 'InstallFinalize') - 1 }; when = '1' }
+}
+$i = 0
+$shown = $Case -like '*-shown'
+function Go-Next([string]$msi) { if ($shown) { $script:said = @(); Go-Shown '/i' $msi } else { Go '/i' $msi } }
+# Everything an operator can set, and that the service answers with it.
+function Set-Own {
+  Set-Environment 18446
+  $null = Invoke-Checked sc.exe @('failure', 'Trellis', 'reset=', '3600', 'actions=', 'restart/60000/restart/120000/restart/300000')
+  $null = Invoke-Checked sc.exe @('failureflag', 'Trellis', '0')
+  $null = Disable-ScheduledTask -TaskName $tasks[1]
+  Restart-Service Trellis; Assert-Answer 'before the cut' 18446
+  $script:settings = Get-Settings
+}
+function Expect-Own([string]$when) {
+  Assert-Answer $when 18446
+  $differ = Compare-Object $script:settings (Get-Settings)
+  if ($differ) { $script:wrong++; Write-Host "::error::OTHERWISE $when, other settings: $($differ | Out-String)" } else { Write-Host "AS EXPECTED $when, the settings and tasks are the operator's, and the service answers" }
+}
+function Measure-Places([string]$old, [string]$new, [string[]]$nexts) {
+  foreach ($place in $places.Keys) {
+    $script:i++; $p = $places[$place]
+    $of = if ($p.of -eq 'old') { Get-Package $old '0.0.1' } else { Get-Package $new '0.0.2' }
+    $waits = New-Package "waits-$($script:i)" $run $wait $p.at -of $of -condition $p.when
+    $first, $upgrade = if ($p.of -eq 'old') { $waits, (Get-Package $new '0.0.2') } else { (Get-Package $old '0.0.1'), $waits }
+    foreach ($next in $nexts) {
+      $msi, $version = switch ($next) {
+        'a newer one' { (Get-Package $new '0.0.3'), '0.0.3' }
+        'the same one' { $upgrade, '0.0.2' }
+        'the old one' { $first, '0.0.1' }
+      }
+      Measure-Case "old $old, new $new, cut $place, then $next" {
+        $null = Go '/i' $first; Expect 'the old version' '0.0.1: all'; Set-Own
+        Cut $upgrade; Write-Host "after the cut: $(Now)"
+        $code = Go-Next $msi
+        if ($next -eq 'a newer one' -and $place -ne 'before the old one leaves the list') {
+          Expect 'then a newer one, which stops' '0.0.1: all'; Expect-Own 'between the two starts'
+          $log = (Get-ChildItem $logs -Filter "$Case-$($script:n)-*").FullName
+          if ($shown) { Write-Host "RESULT window: $($script:said -join ' | ')"; if (-not ($script:said -match 'Start this installer again')) { $script:wrong++; Write-Host '::error::OTHERWISE the window does not say it' } }
+          $said = Select-String -LiteralPath $log -Pattern 'has just undone an earlier upgrade' -Quiet
+          if ($code -ne 1603 -or -not $said) { $script:wrong++; Write-Host "::error::OTHERWISE it ended with $code, and the log says why: $said" }
+          $code = Go-Next $msi
+        }
+        if ($code) { $script:wrong++; Write-Host "::error::OTHERWISE it ended with $code" }
+        Expect "then $next" "${version}: all"; Expect-Own "after $next"
+        Write-Host "ended with $(Go '/x' $msi 'PURGE=1')"; Expect 'then the uninstall' 'none: nothing'
+      }
+    }
+  }
+}
+
+switch ($Case) {
+  'stop-shown' { Measure-Places 'stop' 'stop' 'a newer one' }
+  'others-shown' { Measure-Places 'stop' 'stop' 'the same one', 'the old one' }
+  'stop' {
+    Measure-Places 'stop' 'stop' 'a newer one'
+    # The undone upgrade puts a version back that is newer than the installer.
+    $waits = New-Package 'waits-0.0.3' $run $wait $places['when the old one is gone'].at -of (Get-Package 'stop' '0.0.3')
+    Measure-Case 'cut on the way from 0.0.2 to 0.0.3, then 0.0.1' {
+      $null = Go '/i' (Get-Package 'stop' '0.0.2'); Cut $waits; Write-Host "after the cut: $(Now)"
+      foreach ($try in 'first', 'second') {
+        $code = Go '/i' (Get-Package 'stop' '0.0.1'); Expect "the $try try ended with $code" '0.0.2: all'
+        if ($code -ne 1603) { $script:wrong++; Write-Host "::error::OTHERWISE the $try try ended with $code" }
+      }
+      $null = Go '/x' (Get-Package 'stop' '0.0.2') 'PURGE=1'; Expect 'then the uninstall' 'none: nothing'
+    }
+  }
+  'stop-over-today' { Measure-Places 'shared' 'stop' 'a newer one' }
+  'others' { Measure-Places 'stop' 'stop' 'the same one', 'the old one'; Measure-Places 'shared' 'stop' 'the same one', 'the old one' }
+}
+
+if ($Case -eq 'unreadable') {
+  # A step that fails, as one does that cannot read the list. The install goes on and says so.
+  $blind = New-Package 'cannot-read' $run "$env:SystemRoot\System32\cmd.exe /c exit 0" $atTheEnd -of (Get-Package 'stop' '0.0.1') -also "UPDATE ``CustomAction`` SET ``Target`` = 'NoSuchStep' WHERE ``Action`` = 'CheckVersions'"
+  Measure-Case 'the list cannot be read' {
+    $code = Go '/i' $blind; Expect "an install that ended with $code" '0.0.1: all'
+    $line = Select-String -LiteralPath "$logs\$Case-$($script:n)-cannot-read.log" -Pattern 'Not every installed version could be read' | Select-Object -First 1
+    Write-Host "RESULT the log: $($line.Line)"
+    if (-not $line) { $script:wrong++; Write-Host '::error::OTHERWISE the log says nothing' }
+  }
+}
+
+if ($Case -eq 'as-today') {
   function Get-Pid { (Get-CimInstance Win32_Service -Filter "Name='Trellis'").ProcessId }
   foreach ($kind in 'shared', 'stop') {
     foreach ($shown in $false, $true) {
@@ -183,6 +214,16 @@ public delegate bool EnumProc(IntPtr w, IntPtr l);
         if ((Get-Listed) -or (Now) -ne 'none: only data') { $script:wrong++; Write-Host "::error::OTHERWISE $how, the uninstall leaves $(Now), expected only the data" }
         Write-Host "RESULT $how times: $($times -join ', ')"
       }
+    }
+  }
+  # From here on a stop is wanted. None of the installs so far may have had one.
+  $alarms = Get-ChildItem $logs -Filter 'as-today-*.log' | Select-String -Pattern 'has just undone an earlier upgrade that was interrupted|Not every installed version could be read' | Where-Object Line -notmatch 'PROPERTY CHANGE|Property\(' 
+  if ($alarms) { $script:wrong++; Write-Host "::error::OTHERWISE a false alarm: $($alarms[0].Filename) $($alarms[0].Line)" } else { Write-Host 'RESULT no false alarm' }
+  Measure-Case 'today''s package, then the new one' {
+    foreach ($how in 'silent', 'window') {
+      $null = Go '/i' (Get-Package 'shared' '0.0.1'); $code = if ($how -eq 'window') { Go-Shown '/i' (Get-Package 'stop' '0.0.2') } else { Go '/i' (Get-Package 'stop' '0.0.2') }
+      Expect "over today's package, $how, ended with $code" '0.0.2: all'
+      $null = Go '/x' (Get-Package 'stop' '0.0.2') 'PURGE=1'; Expect 'then the uninstall' 'none: nothing'
     }
   }
   Measure-Case 'cut, then a newer one with a window' {

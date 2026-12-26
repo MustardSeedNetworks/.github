@@ -222,9 +222,9 @@ jobs:
     needs: windows-msi-package
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 6
       matrix:
-        case: [stop, stop-over-today, others, as-today]
+        case: [stop, stop-over-today, others, as-today, stop-shown, others-shown, unreadable]
     runs-on: windows-latest
     timeout-minutes: 50
     steps:
@@ -309,5 +309,81 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: existing-${{ matrix.part }}-${{ matrix.old }}
+          path: ${{ runner.temp }}/msi-logs
+          retention-days: 7
+
+  # The new package with the programs of each product's latest release, over that release.
+  released:
+    name: Over the released ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { repo: seed, file: seed, name: Seed, code: 30FD0766-C044-453A-8E22-0E96F336FEDE, exe: seed.exe, data: Seed, service: SeedNetworkDiagnostics, port: '8443', npcap: 'true', extra: '', dirs: '', run: '', target: '' }
+          - { repo: stem, file: stem, name: Stem, code: 99B66717-EB8F-47E6-A974-F3F57F1FE4F5, exe: stem.exe, data: stem, service: Stem, port: '8444', npcap: 'false', extra: '', dirs: '', run: '', target: '' }
+          - { repo: niac-go, file: niac, name: NiAC, code: EFE13CD1-D0A3-4C3F-8472-45E4B792E7BE, exe: niac.exe, data: NiAC, service: NiACSimulator, port: '8445', npcap: 'true', extra: '', dirs: '', run: '', target: '' }
+          - { repo: trellis, file: trellisd, name: Trellis, code: 6B0C1C5E-3D0F-4B7A-9E52-7C1F0A84D2B6, exe: trellisd.exe, data: Trellis, service: Trellis, port: '8446', npcap: 'false', extra: 'dist/bin/trellis-scanhelper.exe=trellis-scanhelper.exe', dirs: 'run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)', run: 'TrellisScanHelper', target: 'trellis-scanhelper.exe' }
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch the release and take its programs out
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ matrix.repo }}
+          FILE: ${{ matrix.file }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $null = New-Item -ItemType Directory -Force dist/bin
+          $tag = gh release view -R "MustardSeedNetworks/$env:REPO" --json tagName --jq .tagName
+          if ($LASTEXITCODE) { throw 'no release' }
+          $version = $tag.TrimStart('v')
+          gh release download $tag -R "MustardSeedNetworks/$env:REPO" -p "$env:FILE-$version-windows-amd64.msi" -p "$env:FILE-$version-windows-amd64.zip" -D dist
+          if ($LASTEXITCODE) { throw 'the download failed' }
+          Move-Item "dist/$env:FILE-$version-windows-amd64.msi" dist/released.msi
+          Expand-Archive "dist/$env:FILE-$version-windows-amd64.zip" dist/unpacked
+          Get-ChildItem dist/unpacked -Recurse -Filter *.exe | Copy-Item -Destination dist/bin
+          Get-ChildItem dist/bin | ForEach-Object Name | Write-Host
+          "RELEASED=$version" >> $env:GITHUB_ENV
+      - name: Build the new package
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: ${{ matrix.name }}
+          version: 99.0.0
+          upgrade-code: ${{ matrix.code }}
+          go-module: .github/actions/windows-msi-smoke/helper
+          binary: dist/bin/${{ matrix.exe }}
+          binary-name: ${{ matrix.exe }}
+          install-dir-name: ${{ matrix.name }}
+          data-dir-name: ${{ matrix.data }}
+          service-name: ${{ matrix.service }}
+          service-display-name: ${{ matrix.name }}
+          service-description: ${{ matrix.name }} (proof)
+          port: ${{ matrix.port }}
+          npcap: ${{ matrix.npcap }}
+          update-task-name: ${{ matrix.name }} Update
+          update-task-args: update --scheduled
+          boot-task-name: ${{ matrix.name }} Update after start
+          boot-task-args: update --settle
+          extra-binaries: ${{ matrix.extra }}
+          extra-dirs: ${{ matrix.dirs }}
+          run-key-name: ${{ matrix.run }}
+          run-key-target: ${{ matrix.target }}
+          shortcut-args: open
+          output: dist/new.msi
+      - name: Upgrade, repair, downgrade, uninstall, install
+        shell: pwsh
+        env:
+          NAME: ${{ matrix.name }}
+          SERVICE: ${{ matrix.service }}
+        run: ./proof/released.ps1 -Name $env:NAME -Service $env:SERVICE
+      - name: Upload the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: released-${{ matrix.name }}
           path: ${{ runner.temp }}/msi-logs
           retention-days: 7
