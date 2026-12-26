@@ -60,10 +60,6 @@ inputs:
     description: 'The boot-task-name the MSI was built with; empty if none.'
     required: false
     default: ''
-  purge-profile-dirs:
-    description: 'The purge-profile-dirs the MSI was built with; empty if none.'
-    required: false
-    default: ''
   extra-binaries:
     description: 'The extra-binaries the MSI was built with (only the names are used); empty if none.'
     required: false
@@ -106,7 +102,6 @@ runs:
         PORT: ${{ inputs.port }}
         UPDATE_TASK: ${{ inputs.update-task-name }}
         BOOT_TASK: ${{ inputs.boot-task-name }}
-        PROFILE_DIRS: ${{ inputs.purge-profile-dirs }}
         EXTRA_BINARIES: ${{ inputs.extra-binaries }}
         RUN_KEY_NAME: ${{ inputs.run-key-name }}
         RUN_KEY_TARGET: ${{ inputs.run-key-target }}
