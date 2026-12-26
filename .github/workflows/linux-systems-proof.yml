@@ -1,4 +1,4 @@
-name: The per-system test must be able to fail
+name: readelf in the release build container
 
 on:
   push:
@@ -8,31 +8,22 @@ permissions:
   contents: read
 
 jobs:
-  red:
-    name: Red (${{ matrix.fault }})
+  readelf:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        fault: [none, does-not-start, another-version]
-    env:
-      GH_TOKEN: ${{ github.token }}
-      FAULT: ${{ matrix.fault }}
+    timeout-minutes: 15
+    container: ghcr.io/mustardseednetworks/goreleaser-cross:v1.27.3-6-v2.20.5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Break it
+      - name: Check real programs of both processors
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          case "$FAULT" in
-            does-not-start) sed -i 's/^        self.start()$/&\n        self.sh("systemctl mask stem.service")/' scripts/release-acceptance/systems.py ;;
-            another-version) sed -i 's/wanted = plain(.*/wanted = "0.1.0"/' scripts/release-acceptance/systems.py ;;
-          esac
-          git diff
-      - name: Install and start the packages
-        run: |
-          code=0
-          python3 scripts/release-acceptance/systems.py --system debian-13 --product seed --product stem || code=$?
-          echo "exit $code"
-          if [ "$FAULT" = none ]; then [ $code = 0 ]; else [ $code != 0 ]; fi
+          command -v readelf
+          mkdir dist
+          for arch in amd64 arm64; do
+            url=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/MustardSeedNetworks/niac-go/releases/latest | grep -o "https://[^\"]*linux-$arch.tar.gz" | head -1)
+            mkdir "dist/$arch"; curl -fsSL "$url" | tar xz -C "dist/$arch"
+          done
+          bash scripts/repo-checks/run.sh glibc -- dist
