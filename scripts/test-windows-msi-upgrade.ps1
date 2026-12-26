@@ -35,8 +35,9 @@ function Invoke-Checked([string]$program, [string[]]$arguments) {
   $said
 }
 
-# A copy of a package, the newer one if none is named, with one more action.
-function New-Package([string]$name, [int]$type, [string]$command, [scriptblock]$place, [string]$of = $new, [string]$condition = '1', [string[]]$also) {
+# A copy of a package, the newer one if none is named, with one more action. Windows takes
+# it for the same package, unless it gets codes of its own: a product code and a package code.
+function New-Package([string]$name, [int]$type, [string]$command, [scriptblock]$place, [string]$of = $new, [string]$condition = '1', [string[]]$also, [string]$codes) {
   $msi = "$work\$name.msi"
   Copy-Item -LiteralPath $of -Destination $msi
   $installer = New-Object -ComObject WindowsInstaller.Installer
@@ -50,6 +51,13 @@ function New-Package([string]$name, [int]$type, [string]$command, [scriptblock]$
     $record.GetType().InvokeMember('IntegerData', 'GetProperty', $null, $record, 1)
     $null = $view.Close()
     foreach ($object in $record, $view) { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
+  }
+  if ($codes) {
+    $also += "UPDATE ``Property`` SET ``Value`` = '$codes' WHERE ``Property`` = 'ProductCode'"
+    $summary = $database.GetType().InvokeMember('SummaryInformation', 'GetProperty', $null, $database, 1)
+    $null = $summary.GetType().InvokeMember('Property', 'SetProperty', $null, $summary, @(9, $codes))
+    $null = $summary.Persist()
+    $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($summary)
   }
   $at = & $place $sequence
   $source = if ($type -eq 19) { '' } else { 'TARGETDIR' }
@@ -611,9 +619,8 @@ if ($Part -eq 'cut-off-removal') {
   # The packages released until 2026-12 have the same component codes in every version. The
   # same cut between two of them leaves files that no uninstall of theirs removes. The next
   # version has to take them over and remove them.
-  $shared = New-Package 'has-the-codes-of-the-older-one' 19 'never' $atTheEnd -condition '0' -also (@(Get-CodesOf $old) + @(
-      "UPDATE ``Property`` SET ``Value`` = '{0A6B7C1E-52D9-4F3B-9E84-1D7C3A9F2B60}' WHERE ``Property`` = 'ProductCode'"
-      "UPDATE ``Property`` SET ``Value`` = '0.0.1' WHERE ``Property`` = 'ProductVersion'"))
+  $shared = New-Package 'has-the-codes-of-the-older-one' 19 'never' $atTheEnd -condition '0' -codes '{0A6B7C1E-52D9-4F3B-9E84-1D7C3A9F2B60}' -also (@(Get-CodesOf $old) +
+    "UPDATE ``Property`` SET ``Value`` = '0.0.1' WHERE ``Property`` = 'ProductVersion'")
   Test-Case 'files without an owner' {
     Stop-Removal $orphans $shared $false
     Install '/i' $shared 0
