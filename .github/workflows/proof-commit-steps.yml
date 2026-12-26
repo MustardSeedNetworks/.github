@@ -114,7 +114,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [cancel, cut, second, window]
+        part: [nowait, control]
     runs-on: windows-latest
     timeout-minutes: 45
     steps:

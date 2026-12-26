@@ -1,6 +1,6 @@
 # What Windows Installer does with Cancel, a cut and a second installer while a commit
 # step runs. For a throwaway runner only.
-param([Parameter(Mandatory)][ValidateSet('cancel', 'cut', 'second', 'window')][string]$Part)
+param([Parameter(Mandatory)][ValidateSet('cancel', 'cut', 'second', 'window', 'nowait', 'control')][string]$Part)
 $ErrorActionPreference = 'Stop'
 $old = "$PWD\dist\trellis-selftest.msi"; $new = "$PWD\dist\trellis-selftest-newer.msi"; $other = "$PWD\dist\other.msi"
 $work = "$env:RUNNER_TEMP\measure"; $logs = "$env:RUNNER_TEMP\msi-logs"
@@ -70,7 +70,7 @@ public static class Win {
 
 # The newer package with one more step, run as the package's own are, through WixQuietExec.
 # 1 is a DLL in the package, 64 ignores a failure, 1024 is deferred, 2048 as the system, 512 a commit.
-function New-Package([string]$name, [bool]$commit) {
+function New-Package([string]$name, [string]$kind) {
   $msi = "$work\$name.msi"
   Copy-Item -LiteralPath $new -Destination $msi
   $installer = New-Object -ComObject WindowsInstaller.Installer
@@ -79,9 +79,16 @@ function New-Package([string]$name, [bool]$commit) {
     $view = $database.OpenView("SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action`` = '$action'"); $null = $view.Execute(); $record = $view.Fetch()
     $record.GetType().InvokeMember('IntegerData', 'GetProperty', $null, $record, 1); $null = $view.Close()
     foreach ($object in $record, $view) { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) } }
-  if ($commit) { $type = 1 + 64 + 1024 + 2048 + 512; $sequence = (& $at 'ForgetServiceAtEnd') - 1 }
+  $source, $target = 'Wix4UtilCA_X64', 'WixQuietExec'
+  if ($kind -eq 'commit') { $type = 1 + 64 + 1024 + 2048 + 512; $sequence = (& $at 'ForgetServiceAtEnd') - 1 }
+  elseif ($kind -eq 'nowait') {
+    # A program that the installer starts and does not wait for: 34, and 128 with 64.
+    $type = 34 + 64 + 128 + 1024 + 2048 + 512; $sequence = (& $at 'ForgetServiceAtEnd') - 1
+    $source, $target = 'TARGETDIR', $command
+  }
+  elseif ($kind -eq 'before the last') { $type = 1 + 64 + 1024 + 2048; $sequence = (& $at 'SettleService') - 1 }
   else { $type = 1 + 64 + 1024 + 2048; $sequence = (& $at 'InstallFinalize') - 1 }
-  foreach ($change in "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('SelfTest', $type, 'Wix4UtilCA_X64', 'WixQuietExec')",
+  foreach ($change in "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('SelfTest', $type, '$source', '$target')",
     "INSERT INTO ``CustomAction`` (``Action``, ``Type``, ``Source``, ``Target``) VALUES ('SetSelfTest', 51, 'SelfTest', '$command')",
     "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('SetSelfTest', '1', $((& $at 'CostFinalize') + 1))",
     "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Condition``, ``Sequence``) VALUES ('SelfTest', '1', $sequence)") {
@@ -125,8 +132,8 @@ function Case([string]$name, [scriptblock]$case) {
   try { & $case } catch { $script:broken = $true; Write-Host "::error::${name}: $_"; Write-Host $_.ScriptStackTrace }
 }
 
-$commit = New-Package 'commit' $true
-$deferred = New-Package 'deferred' $false
+$commit = New-Package 'commit' 'commit'
+$deferred = New-Package 'deferred' 'deferred'
 $kinds = [ordered]@{ deferred = $deferred; commit = $commit }
 
 if ($Part -eq 'cancel') {
@@ -201,6 +208,46 @@ if ($Part -eq 'window') {
     [Win]::Look($install.Id, 'Cancel') | ForEach-Object { Write-Host "  in the step $_" }
     foreach ($second in 1..14) { Start-Sleep 3; if ($install.HasExited) { break }; [Win]::Look($install.Id, $(if ($second -gt 9) { 'Yes' } else { '' })) | ForEach-Object { Write-Host "  +$($second * 3)s $_" } }
     if (-not $install.WaitForExit(60000)) { [Win]::Look($install.Id, 'OK') | ForEach-Object { Write-Host "  at the end $_" }; $null = $install.WaitForExit(20000) }
+    Write-Host "RESULT ended=$($install.HasExited) exit=$(if ($install.HasExited) { $install.ExitCode })"
+    Show 'after'
+  } } }
+}
+if ($Part -eq 'nowait') {
+  $nowait = New-Package 'nowait' 'nowait'
+  foreach ($older in $true, $false) { foreach ($next in 'nothing', 'other', 'uninstall') { Case "the installer does not wait, older version there: $older, then: $next" {
+    Reset $older
+    Set-Content $hold 60
+    $began = Get-Date
+    $install = Run '/i', "`"$nowait`"", '/qn'
+    Wait-Marker
+    Write-Host "  the step began after $([int]((Get-Date) - $began).TotalSeconds)s"
+    End $install 'the installer'
+    Write-Host "  the installer ended after $([int]((Get-Date) - $began).TotalSeconds)s"
+    $running = Get-CimInstance Win32_Process -Filter "ProcessId=$([int](Get-Content $marker))"
+    Write-Host "RESULT the step still runs: $([bool]$running), as $(if ($running) { (Invoke-CimMethod -InputObject $running -MethodName GetOwner).User })"
+    Show 'right after the installer'
+    # A cut now: everything of the installer, and the step, is ended.
+    Get-Process msiexec -ErrorAction SilentlyContinue | Stop-Process -Force
+    if ($next -eq 'other') {
+      if ($running) { Stop-Process -Id $running.ProcessId -Force }
+      End (Run '/i', "`"$other`"", '/qn') 'another product'
+    }
+    if ($next -eq 'uninstall') { End (Run '/x', "`"$nowait`"", '/qn') 'the uninstall while the step runs' }
+    if ($next -eq 'nothing') { New-Item $release | Out-Null; Start-Sleep 3; Write-Host "RESULT the step ended by itself: $(-not (Get-Process -Id $running.ProcessId -ErrorAction SilentlyContinue))" }
+    Show "after $next"
+  } } }
+}
+
+if ($Part -eq 'control') {
+  $before = New-Package 'before-the-last' 'before the last'
+  foreach ($older in $true, $false) { foreach ($level in '/qb', '/qf') { Case "Cancel pressed in the step where the slow ones are today, $level, older version there: $older" {
+    Reset $older
+    Set-Content $hold 15
+    $install = Run '/i', "`"$before`"", $level
+    Wait-Marker
+    Start-Sleep 5
+    [Win]::Look($install.Id, 'Cancel') | Select-String 'pressed' | ForEach-Object { Write-Host "  $_" }
+    if (-not $install.WaitForExit(120000)) { [Win]::Look($install.Id, 'OK') | ForEach-Object { Write-Host "  at the end $_" }; $null = $install.WaitForExit(20000) }
     Write-Host "RESULT ended=$($install.HasExited) exit=$(if ($install.HasExited) { $install.ExitCode })"
     Show 'after'
   } } }
