@@ -316,10 +316,46 @@ jobs:
           PRE_COMMAND: ${{ inputs.pre-command }}
         run: sh -euc "$PRE_COMMAND"
 
+      # The action gives up when GitHub refuses the download, so the install gets
+      # three tries of its own. The lint runs once, with the installed binary.
+      - &lint-install
+        name: Install golangci-lint
+        id: lint-install
+        continue-on-error: true
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with: &lint-install-with
+          version: ${{ inputs.golangci-lint-version }}
+          install-only: true
+          skip-cache: true
+
+      - &lint-install-wait
+        name: Wait before the second try
+        if: ${{ steps.lint-install.outcome == 'failure' }}
+        run: sleep 15
+
+      - &lint-install-2
+        name: Install golangci-lint (second try)
+        id: lint-install-2
+        if: ${{ steps.lint-install.outcome == 'failure' }}
+        continue-on-error: true
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with: *lint-install-with
+
+      - &lint-install-wait-2
+        name: Wait before the last try
+        if: ${{ steps.lint-install-2.outcome == 'failure' }}
+        run: sleep 45
+
+      - &lint-install-3
+        name: Install golangci-lint (last try)
+        if: ${{ steps.lint-install-2.outcome == 'failure' }}
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with: *lint-install-with
+
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: ${{ inputs.golangci-lint-version }}
+          install-mode: none
           args: ${{ inputs.golangci-lint-args }}
           # The action's cache key carries no GOOS, so this job and the
           # cross-GOOS lint jobs would share one entry while analysing three
@@ -541,12 +577,19 @@ jobs:
               fh.write(f"list={' '.join(rel(d) for d in keep)}\n")
           PY
 
+      # The same install steps as in the Linux job.
+      - *lint-install
+      - *lint-install-wait
+      - *lint-install-2
+      - *lint-install-wait-2
+      - *lint-install-3
+
       - name: Run golangci-lint for GOOS=${{ matrix.goos }}
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         env:
           GOOS: ${{ matrix.goos }}
           CGO_ENABLED: "0"
         with:
-          version: ${{ inputs.golangci-lint-version }}
+          install-mode: none
           args: ${{ inputs.golangci-lint-args }} ${{ steps.packages.outputs.list }}
           skip-cache: true
