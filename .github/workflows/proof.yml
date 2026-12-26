@@ -230,3 +230,48 @@ jobs:
           path: ${{ runner.temp }}/msi-logs
           retention-days: 7
 
+  helper-tests:
+    name: Helper tests on Windows
+    needs: parse
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/roots
+          ref: feat/installer-helper
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run them
+        shell: pwsh
+        run: |
+          go test -json ./internal/msihelper ./internal/keptsettings ./internal/opendir ./pkg/securedir > "$env:RUNNER_TEMP/tests.json"
+          $status = $LASTEXITCODE
+          $events = Get-Content "$env:RUNNER_TEMP/tests.json" | ConvertFrom-Json | Where-Object { $_.PSObject.Properties['Test'] }
+          foreach ($action in 'pass', 'skip', 'fail') { "$action $(@($events | Where-Object Action -EQ $action).Count)" }
+          $events | Where-Object Action -EQ 'skip' | ForEach-Object { "SKIPPED $($_.Test)" }
+          $failed = @($events | Where-Object Action -EQ 'fail' | ForEach-Object Test)
+          $events | Where-Object { $_.Action -EQ 'output' -and $_.Test -in $failed } | ForEach-Object { $_.Output.TrimEnd() }
+          $events | Where-Object { $_.Action -EQ 'pass' -and $_.Test -match 'Purge|Foreign|Update|Tasks|Link|Stopped' } | ForEach-Object { "PASSED $($_.Test)" }
+          if ($status) { exit $status }
+
+      # A link in the place of the data folder must not pass for the folder.
+      - name: See them fail without the comparison of the data folder
+        shell: pwsh
+        run: |
+          $file = 'internal/msihelper/purge.go'
+          $text = Get-Content -Raw $file
+          $changed = $text.Replace('if !strings.EqualFold(real, s.data) {', 'if real == "" {')
+          if ($changed -eq $text) { throw 'the comparison is not there' }
+          [IO.File]::WriteAllText((Resolve-Path $file).Path, $changed)
+          go test -count=1 -run Purge ./internal/msihelper | Tee-Object -Variable said
+          if ($LASTEXITCODE -eq 0) { throw 'the tests pass without the comparison' }
+          if (-not ($said -match '^\s*--- FAIL')) { throw 'no test failed, so this proves nothing' }
+          exit 0
+
