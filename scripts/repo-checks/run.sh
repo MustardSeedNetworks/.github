@@ -25,7 +25,7 @@ resolve() {
 	case "$1" in
 		banned-vocabulary | component-variants | npm-deps | output-escaping | playwright-pin | skipped-tests | tsconfig-flags | release-notes | token-discipline)
 			command=(python3 "$HERE/check-$1.py") ;;
-		file-size | filename-policy | govulncheck | json-casing | npm-audit | openapi-drift | package-reachability | schema-drift | stale-tests | types-drift | untracked-todo)
+		file-size | filename-policy | glibc | govulncheck | json-casing | npm-audit | openapi-drift | package-reachability | schema-drift | stale-tests | types-drift | untracked-todo)
 			command=(bash "$HERE/check-$1.sh") ;;
 		release-go)
 			command=(bash "$HERE/assert-release-go.sh") ;;

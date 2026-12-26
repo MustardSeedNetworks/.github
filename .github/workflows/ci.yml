@@ -159,6 +159,7 @@ jobs:
           python3 scripts/repo-checks/test-check-json-casing.py
           python3 scripts/repo-checks/test-check-generated-docs.py
           python3 scripts/repo-checks/test-check-skipped-tests.py
+          python3 scripts/repo-checks/test-check-glibc.py
           python3 scripts/repo-checks/test-check-token-discipline.py
           python3 scripts/repo-checks/test-check-untracked-todo.py
           python3 scripts/repo-checks/test-run.py
