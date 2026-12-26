@@ -869,6 +869,7 @@ if ($env:PART -in 'all', 'unfinished') {
             Write-Host "The same installer put a cut-off upgrade right."
             Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'cut-off-purge.log')
             Compare-HostState $before (Get-HostState) 'After removing what a cut-off upgrade left'
+            Assert-Removed 'After removing what a cut-off upgrade left'
             Assert-Purged 'After removing what a cut-off upgrade left' (Join-Path $logs 'cut-off-purge.log')
         }
 
