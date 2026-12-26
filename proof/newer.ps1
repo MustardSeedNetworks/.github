@@ -69,6 +69,8 @@ function Measure-Case([string]$name, [scriptblock]$do) {
 [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr w, out uint id);
 [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
+[DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr w);
+[DllImport("user32.dll")] public static extern IntPtr GetParent(IntPtr w);
 public delegate bool EnumProc(IntPtr w, IntPtr l);
 '@
   # What the installer's own windows say. One that asks to be confirmed is closed. Windows
@@ -80,17 +82,20 @@ public delegate bool EnumProc(IntPtr w, IntPtr l);
     $null = [Native.Window]::EnumWindows({ param($w, $l)
       [uint32]$id = 0; $null = [Native.Window]::GetWindowThreadProcessId($w, [ref]$id)
       if ($id -in $ids -and [Native.Window]::IsWindowVisible($w)) {
-        $said = @(& $text $w)
-        $null = [Native.Window]::EnumChildWindows($w, { param($c, $l) $script:child += @(& $text $c); $true }, 0)
+        $said = @(& $text $w); $script:button = [IntPtr]::Zero
+        $null = [Native.Window]::EnumChildWindows($w, { param($c, $l) $t = & $text $c; $script:child += @($t); if ($t -eq $script:answer) { $script:button = $c }; $true }, 0)
         $said += $script:child; $script:child = @()
         $script:texts += ($said | Where-Object { $_ }) -join ' / '
         if ($close -and "$said" -match 'newer version|just undone') { $null = [Native.Window]::PostMessage($w, 0x10, 0, 0) }
-        if ($close -and "$said" -match 'currently suspended') { $null = [Native.Window]::PostMessage($w, 0x111, $script:answer, 0) }
+        if ($close -and "$said" -match 'currently suspended') {
+          $null = [Native.Window]::PostMessage($script:button, 0xF5, 0, 0) # BM_CLICK
+          $null = [Native.Window]::PostMessage([Native.Window]::GetParent($script:button), 0x111, [Native.Window]::GetDlgCtrlID($script:button), $script:button)
+        }
       }
       $true }, 0)
     $script:texts
   }
-  $script:child = @(); $script:answer = 6 # yes
+  $script:child = @(); $script:answer = '&Yes'
   function Go-Shown([string]$verb, [string]$msi) {
     $script:n++
     $p = Start-Process msiexec.exe -PassThru -ArgumentList $verb, "`"$msi`"", '/l*v', "`"$logs\$Case-$($script:n)-shown.log`"", 'OPENSETUP=0', $(if ($verb -eq '/x') { '/qb' } else { '/qf' }) # without /qb Windows asks first
@@ -251,7 +256,7 @@ if ($Case -eq 'as-today') {
     $null = Go '/i' (Get-Package 'stop' '0.0.1')
     Cut (New-Package 'waits-no' $run $wait $places['when the old one is gone'].at -of (Get-Package 'stop' '0.0.2'))
     $was = Now
-    $script:answer = 7; try { $code = Go-Shown '/i' (Get-Package 'stop' '0.0.3') } finally { $script:answer = 6 }
+    $script:answer = '&No'; try { $code = Go-Shown '/i' (Get-Package 'stop' '0.0.3') } finally { $script:answer = '&Yes' }
     Write-Host "RESULT after No, ended with $code; window: $($script:said -join ' | ')"; Expect 'after No' $was
     $code = Go-Shown '/i' (Get-Package 'stop' '0.0.3'); Expect "then Yes, ended with $code" '0.0.1: all'
     $code = Go-Shown '/i' (Get-Package 'stop' '0.0.3'); Expect "then again, ended with $code" '0.0.3: all'
