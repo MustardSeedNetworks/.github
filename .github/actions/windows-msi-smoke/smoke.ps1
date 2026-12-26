@@ -658,11 +658,12 @@ if ($env:PART -in 'all', 'install') {
         Set-UpdateRecord
         # An upgrade removes the older version too, and must not purge with it.
         Invoke-Msi @('/i', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'upgrade.log')
+        Assert-UpdateRecord 'After an upgrade'
+        # The rest has no update to finish.
+        Remove-Item -LiteralPath $updateRecord, $settingsFolder -Recurse -Force
         Assert-Installed $before
         Assert-ProfileDirs 'an upgrade with PURGE=1'
         Assert-ServiceEnvironment 'After an upgrade'
-        Assert-UpdateRecord 'After an upgrade'
-        Remove-Item -LiteralPath $settingsFolder -Recurse -Force
         Write-Host "The upgrade kept the service's environment."
     }
     Start-Copies
