@@ -872,16 +872,32 @@ if ($env:PART -in 'all', 'unfinished') {
         }
 
         Test-Case 'two versions on record' {
-            # The newer package, except that it looks for no other version.
+            # The newer package, except that it looks for no other version and, like the
+            # packages of that time, has the older one's component codes.
             $besides = Join-Path $env:RUNNER_TEMP 'besides.msi'
             Copy-Item -LiteralPath $msi -Destination $besides
             $installer = New-Object -ComObject WindowsInstaller.Installer
             $database = $installer.OpenDatabase($besides, 1)
-            $view = $database.OpenView('DELETE FROM `Upgrade`')
-            $null = $view.Execute()
-            $null = $view.Close()
+            $older = $installer.OpenDatabase($firstMsi, 0)
+            $codes = $older.OpenView('SELECT `Component`, `ComponentId` FROM `Component`')
+            $null = $codes.Execute()
+            $changes = @(
+                'DELETE FROM `Upgrade`'
+                while ($row = $codes.Fetch()) {
+                    $name, $code = 1, 2 | ForEach-Object { $row.GetType().InvokeMember('StringData', 'GetProperty', $null, $row, $_) }
+                    if ($code) { "UPDATE ``Component`` SET ``ComponentId`` = '$code' WHERE ``Component`` = '$name'" }
+                    $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($row)
+                }
+            )
+            $null = $codes.Close()
+            foreach ($change in $changes) {
+                $view = $database.OpenView($change)
+                $null = $view.Execute()
+                $null = $view.Close()
+                $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($view)
+            }
             $null = $database.Commit()
-            foreach ($object in $view, $database, $installer) { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
+            foreach ($object in $codes, $older, $database, $installer) { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
             Invoke-Msi @('/i', "`"$firstMsi`"") (Join-Path $logs 'older-of-two.log')
             Invoke-Msi @('/i', "`"$besides`"") (Join-Path $logs 'besides.log')
             $entries = Get-Entries

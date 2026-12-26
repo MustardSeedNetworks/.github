@@ -16,6 +16,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
+# The end of a component's GUID, whose start is this version's; product.wxs uses 1 to 4.
+function Get-Code([int]$number) { 'Guid="$(var.ComponentCodes)-{0:x12}"' -f $number }
+
 $plainName = '^[A-Za-z0-9][A-Za-z0-9 ._-]*$'
 
 function Get-Lines([string]$value) {
@@ -96,14 +99,16 @@ if ($ShortcutArgs) {
 }
 
 [void]$x.AppendLine('    <ComponentGroup Id="Extras">')
+$i = 0
 foreach ($name in $binaries.Keys) {
+    $i++
     $id = $fileIds[$name]
-    [void]$x.AppendLine("      <Component Id=`"$id`" Directory=`"INSTALLFOLDER`">")
+    [void]$x.AppendLine("      <Component Id=`"$id`" $(Get-Code (0x100 + $i)) Directory=`"INSTALLFOLDER`">")
     [void]$x.AppendLine("        <File Id=`"$id`" Name=`"$(Escape $name)`" Source=`"$(Escape $binaries[$name])`" KeyPath=`"yes`" />")
     [void]$x.AppendLine('      </Component>')
 }
 if ($RunKeyName) {
-    [void]$x.AppendLine('      <Component Id="RunKey" Directory="INSTALLFOLDER">')
+    [void]$x.AppendLine("      <Component Id=`"RunKey`" $(Get-Code 5) Directory=`"INSTALLFOLDER`">")
     [void]$x.AppendLine("        <RegistryValue Root=`"HKLM`" Key=`"Software\Microsoft\Windows\CurrentVersion\Run`" Name=`"$(Escape $RunKeyName)`"")
     [void]$x.AppendLine("                       Value=`"&quot;[#$($fileIds[$RunKeyTarget])]&quot;`" Type=`"string`" KeyPath=`"yes`" />")
     [void]$x.AppendLine('      </Component>')
@@ -113,7 +118,7 @@ if ($ShortcutArgs) {
     # removes the shortcut with nothing left to clean up. Minimized, so a
     # console binary does not open a window over the browser it starts.
     $iconAttr = if ($Icon) { ' Icon="ProductIcon.ico"' } else { '' }
-    [void]$x.AppendLine('      <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder">')
+    [void]$x.AppendLine("      <Component Id=`"StartMenuShortcut`" $(Get-Code 6) Directory=`"ProgramMenuFolder`">")
     [void]$x.AppendLine("        <Shortcut Id=`"StartMenuShortcut`" Name=`"`$(var.ProductName)`" Target=`"[#ProductExe]`" Arguments=`"$(Escape $ShortcutArgs)`"")
     [void]$x.AppendLine("                  WorkingDirectory=`"INSTALLFOLDER`" Show=`"minimized`"$iconAttr />")
     [void]$x.AppendLine("        <RegistryValue Root=`"HKLM`" Key=`"Software\`$(var.Manufacturer)\`$(var.ProductName)`" Name=`"StartMenuShortcut`"")
@@ -129,7 +134,7 @@ if ($ShortcutArgs) {
 $i = 0
 foreach ($name in $dirs.Keys) {
     $i++
-    [void]$x.AppendLine("      <Component Id=`"ExtraDir$i`" Directory=`"ExtraDir$i`">")
+    [void]$x.AppendLine("      <Component Id=`"ExtraDir$i`" $(Get-Code (0x200 + $i)) Directory=`"ExtraDir$i`">")
     [void]$x.AppendLine("        <CreateFolder><PermissionEx Sddl=`"$(Escape $dirs[$name])`" /></CreateFolder>")
     [void]$x.AppendLine("        <RemoveFile Id=`"ExtraDirFiles$i`" Name=`"*`" On=`"both`" />")
     [void]$x.AppendLine("        <RemoveFolder Id=`"ExtraDirSelf$i`" On=`"uninstall`" />")
