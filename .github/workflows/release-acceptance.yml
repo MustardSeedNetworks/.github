@@ -63,6 +63,24 @@ jobs:
           for build in $BUILDS; do args+=(--build "$build"); done
           python3 scripts/release-acceptance/linux.py "${args[@]}"
 
+  systems:
+    name: Every supported Linux (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install and start the packages
+        run: |
+          args=()
+          for version in $VERSIONS; do args+=(--version "$version"); done
+          python3 scripts/release-acceptance/systems.py "${args[@]}"
+
   macos:
     name: macOS
     runs-on: macos-latest
