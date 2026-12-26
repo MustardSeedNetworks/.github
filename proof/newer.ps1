@@ -198,6 +198,23 @@ if ($Case -eq 'unreadable') {
     Write-Host "RESULT the log: $($line.Line)"
     if (-not $line) { $script:wrong++; Write-Host '::error::OTHERWISE the log says nothing' }
   }
+  # Windows cannot start the helper: something else is where it was.
+  $blocked = New-Package 'cannot-start' $run "$env:SystemRoot\System32\cmd.exe /c exit 0" $atTheEnd -of (Get-Package 'stop' '0.0.2')
+  Set-Content -LiteralPath "$work\not-a-program.txt" -Value 'not a program'
+  $installer = New-Object -ComObject WindowsInstaller.Installer
+  $database = $installer.OpenDatabase($blocked, 1)
+  $view = $database.OpenView("UPDATE ``Binary`` SET ``Data`` = ? WHERE ``Name`` = 'Helper'")
+  $record = $installer.CreateRecord(1); $null = $record.SetStream(1, "$work\not-a-program.txt")
+  $null = $view.Execute($record); $null = $view.Close(); $null = $database.Commit()
+  foreach ($object in $record, $view, $database, $installer) { $null = [Runtime.InteropServices.Marshal]::FinalReleaseComObject($object) }
+  Measure-Case 'the helper cannot start' {
+    $null = Go '/i' (Get-Package 'stop' '0.0.1')
+    $code = Go '/i' $blocked; Expect "an upgrade that ended with $code" '0.0.1: all'
+    $shown = @(Select-String -LiteralPath "$logs\$Case-$($script:n)-cannot-start.log" -Pattern '^Error 17\d\d|Product: .* -- Error' | ForEach-Object Line)
+    $shown | ForEach-Object { Write-Host "RESULT $_" }
+    if ($code -ne 1603 -or -not ($shown -match 'Error 1721.*did not let') -or ($shown -match 'just undone')) { $script:wrong++; Write-Host '::error::OTHERWISE the text is another one' }
+    $null = Go '/x' (Get-Package 'stop' '0.0.1') 'PURGE=1'; Expect 'then the uninstall' 'none: nothing'
+  }
 }
 
 if ($Case -eq 'as-today') {

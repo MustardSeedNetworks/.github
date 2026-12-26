@@ -11,7 +11,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime/pprof"
 	"time"
 
 	"github.com/MustardSeedNetworks/roots/pkg/release"
@@ -63,6 +65,14 @@ func health(ctx context.Context, want string) error {
 }
 
 func main() {
+	// Says where it stands if it does not end.
+	time.AfterFunc(8*time.Minute, func() {
+		fmt.Println("HANGS")
+		_ = pprof.Lookup("goroutine").WriteTo(os.Stdout, 2)
+		list, _ := exec.Command("powershell", "-NoProfile", "-Command", "Get-CimInstance Win32_Process | Where-Object Name -match 'msiexec|trellis|helper|cmd|powershell|updater|sc.exe' | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate) $($_.CommandLine)\" }; (Get-Service Trellis,msiserver -ErrorAction SilentlyContinue | Out-String)").CombinedOutput()
+		fmt.Println(string(list))
+		os.Exit(3)
+	})
 	dir, running, latest := os.Args[1], os.Args[2], os.Args[3]
 	exe := filepath.Join(os.Getenv("ProgramFiles"), "Trellis", "trellisd.exe")
 	data := filepath.Join(os.Getenv("ProgramData"), "Trellis", "data")
