@@ -245,7 +245,8 @@
       <Custom Action="SetupReset" After="InstallFiles" Condition="$(var.Installing)" />
       <Custom Action="RemoveTasksOnUndo" After="InstallServices" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED AND $(var.Installing)" />
       <Custom Action="SetTasks" After="RemoveTasksOnUndo" Condition="$(var.Installing)" />
-      <Custom Action="UnwriteServiceOnUndo" After="SetTasks" Condition="$(var.Installing)" />
+      <!-- After the package's own settings of the service, which would replace them. -->
+      <Custom Action="UnwriteServiceOnUndo" After="MsiConfigureServices" Condition="$(var.Installing)" />
       <Custom Action="WriteService" After="UnwriteServiceOnUndo" Condition="$(var.Installing)" />
       <Custom Action="TrustCert" After="StartServices" Condition="TRUSTCERT = &quot;1&quot; AND $(var.Installing)" />
       <Custom Action="OpenSetup" After="TrustCert"

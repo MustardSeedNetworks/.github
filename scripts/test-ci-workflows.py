@@ -697,7 +697,8 @@ class WindowsMsiOrder(unittest.TestCase):
 
     # Windows Installer's own numbers. WiX puts an action next to the one it names.
     STANDARD = {"InstallInitialize": 1500, "StopServices": 1900, "DeleteServices": 2000, "RemoveFiles": 3500,
-                "InstallFiles": 4000, "InstallServices": 5800, "StartServices": 5900, "InstallFinalize": 6600}
+                "InstallFiles": 4000, "InstallServices": 5800, "MsiConfigureServices": 5850,
+                "StartServices": 5900, "InstallFinalize": 6600}
 
     def setUp(self) -> None:
         text = (ROOT / ".github/actions/windows-msi/product.wxs").read_text(encoding="utf-8")
@@ -732,7 +733,7 @@ class WindowsMsiOrder(unittest.TestCase):
     def test_the_settings_are_noted_before_the_older_version_goes(self) -> None:
         # In a rollback the steps run from the end, so the folder that they need goes last.
         self.assert_order("DropOnUndo", "Place", "FindProgram", "UndoServiceOnUndo", "KeepService", "InstallExecute", "StopServices")
-        self.assert_order("InstallServices", "UnwriteServiceOnUndo", "WriteService", "StartServices", "TrustCert", "OpenSetup",
+        self.assert_order("MsiConfigureServices", "UnwriteServiceOnUndo", "WriteService", "StartServices", "TrustCert", "OpenSetup",
                           "SettleService", "InstallFinalize")
         self.assert_order("ForgetServiceAtEnd", "FinishAtEnd")
         text = (ROOT / ".github/actions/windows-msi/product.wxs").read_text(encoding="utf-8")
