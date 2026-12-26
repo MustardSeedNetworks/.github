@@ -160,7 +160,8 @@ function Measure-Places([string]$old, [string]$new, [string[]]$nexts) {
         }
         # The newer version is on record by then, so the older one is refused.
         $refused = $next -eq 'the old one' -and $place -eq 'just before the end'
-        if ($refused) { $msi = $upgrade; $version = '0.0.2' }
+        # With a window that comes before Windows undoes the upgrade, silently after it.
+        if ($refused -and $shown) { $msi = $upgrade; $version = '0.0.2' }
         if ($code -ne $(if ($refused) { 1603 } else { 0 })) { $script:wrong++; Write-Host "::error::OTHERWISE it ended with $code" }
         Expect "then $next" "${version}: all"; Expect-Own "after $next"
         Write-Host "ended with $(Go '/x' $msi 'PURGE=1')"; Expect 'then the uninstall' 'none: nothing'
