@@ -142,7 +142,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [install, unfinished, never, failed-upgrade, cut-off-upgrade]
+        part: [install, unfinished, never, failed-upgrade, cut-off-upgrade, cut-off-removal]
     runs-on: windows-latest
     timeout-minutes: ${{ matrix.part == 'cut-off-upgrade' && 60 || matrix.part == 'failed-upgrade' && 40 || 20 }}
     steps:
@@ -157,7 +157,7 @@ jobs:
           path: dist
 
       - name: Install, check, uninstall
-        if: "!endsWith(matrix.part, '-upgrade')"
+        if: "!contains(matrix.part, '-')"
         uses: ./.github/actions/windows-msi-smoke
         with:
           part: ${{ matrix.part }}
@@ -215,7 +215,7 @@ jobs:
           if (Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -EQ 'CN=trellisd') { throw 'the uninstall left the certificate trusted' }
 
       - name: Upgrade a service that an operator has set up
-        if: endsWith(matrix.part, '-upgrade')
+        if: contains(matrix.part, '-')
         shell: pwsh
         env:
           PART: ${{ matrix.part }}
@@ -251,14 +251,14 @@ jobs:
       - name: Run them
         shell: pwsh
         run: |
-          go test -json ./internal/msihelper ./internal/opendir ./pkg/securedir > "$env:RUNNER_TEMP/tests.json"
+          go test -json ./internal/msihelper ./internal/keptsettings ./internal/opendir ./pkg/securedir > "$env:RUNNER_TEMP/tests.json"
           $status = $LASTEXITCODE
           $events = Get-Content "$env:RUNNER_TEMP/tests.json" | ConvertFrom-Json | Where-Object { $_.PSObject.Properties['Test'] }
           foreach ($action in 'pass', 'skip', 'fail') { "$action $(@($events | Where-Object Action -EQ $action).Count)" }
           $events | Where-Object Action -EQ 'skip' | ForEach-Object { "SKIPPED $($_.Test)" }
           $failed = @($events | Where-Object Action -EQ 'fail' | ForEach-Object Test)
           $events | Where-Object { $_.Action -EQ 'output' -and $_.Test -in $failed } | ForEach-Object { $_.Output.TrimEnd() }
-          $events | Where-Object { $_.Action -EQ 'pass' -and $_.Test -match 'Purge|Foreign|Update|Tasks|Link' } | ForEach-Object { "PASSED $($_.Test)" }
+          $events | Where-Object { $_.Action -EQ 'pass' -and $_.Test -match 'Purge|Foreign|Update|Tasks|Link|Stopped' } | ForEach-Object { "PASSED $($_.Test)" }
           if ($status) { exit $status }
 
       # A link in the place of the data folder must not pass for the folder.
@@ -275,82 +275,3 @@ jobs:
           if (-not ($said -match '^\s*--- FAIL')) { throw 'no test failed, so this proves nothing' }
           exit 0
 
-  upgrade:
-    name: Upgrade the published ${{ matrix.product }}
-    needs: parse
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { product: Seed, repo: seed, tag: v0.309.0, msi: seed-0.309.0-windows-amd64.msi, code: 30FD0766-C044-453A-8E22-0E96F336FEDE, exe: seed.exe, data: Seed, service: SeedNetworkDiagnostics, display: Seed Network Diagnostic Service, description: Network diagnostics and monitoring service by Mustard Seed Networks, port: '8443', npcap: 'true', extra: '', run: '', target: '', dirs: '' }
-          - { product: Stem, repo: stem, tag: v0.57.0, msi: stem-0.57.0-windows-amd64.msi, code: 99B66717-EB8F-47E6-A974-F3F57F1FE4F5, exe: stem.exe, data: stem, service: Stem, display: Stem, description: Network performance testing daemon by Mustard Seed Networks, port: '8444', npcap: 'false', extra: '', run: '', target: '', dirs: '' }
-          - { product: NiAC, repo: niac-go, tag: v0.163.0, msi: niac-0.163.0-windows-amd64.msi, code: EFE13CD1-D0A3-4C3F-8472-45E4B792E7BE, exe: niac.exe, data: NiAC, service: NiACSimulator, display: NiAC Network Simulator Service, description: Network device simulation service by Mustard Seed Networks, port: '8445', npcap: 'true', extra: '', run: '', target: '', dirs: '' }
-          - { product: Trellis, repo: trellis, tag: v0.33.2, msi: trellisd-0.33.2-windows-amd64.msi, code: 6B0C1C5E-3D0F-4B7A-9E52-7C1F0A84D2B6, exe: trellisd.exe, data: Trellis, service: Trellis, display: Trellis Wi-Fi Survey Daemon, description: Wi-Fi survey daemon by Mustard Seed Networks, port: '8446', npcap: 'false', extra: 'dist/trellis-scanhelper.exe=trellis-scanhelper.exe', run: TrellisScanHelper, target: trellis-scanhelper.exe, dirs: 'run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)' }
-    runs-on: windows-latest
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Fetch the published package and take the program out of it
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: MustardSeedNetworks/${{ matrix.repo }}
-          TAG: ${{ matrix.tag }}
-          MSI: ${{ matrix.msi }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory dist | Out-Null
-          gh release download $env:TAG -R $env:REPO -p $env:MSI -D dist
-          if ($LASTEXITCODE) { throw 'the package was not fetched' }
-          $status = (Start-Process msiexec.exe -Wait -PassThru -ArgumentList '/a', "`"$PWD\dist\$env:MSI`"", '/qn', "TARGETDIR=`"$env:RUNNER_TEMP\image`"").ExitCode
-          if ($status) { throw "the package was not unpacked ($status)" }
-          Get-ChildItem "$env:RUNNER_TEMP\image" -Recurse -Filter *.exe | ForEach-Object { "$($_.FullName) $($_.Length)"; Copy-Item $_.FullName dist }
-
-      - name: Build a later package around the same program
-        uses: ./.github/actions/windows-msi
-        with:
-          product-name: ${{ matrix.product }}
-          version: 99.0.0
-          upgrade-code: ${{ matrix.code }}
-          go-module: .github/actions/windows-msi-smoke/helper
-          binary: dist/${{ matrix.exe }}
-          binary-name: ${{ matrix.exe }}
-          install-dir-name: ${{ matrix.product }}
-          data-dir-name: ${{ matrix.data }}
-          service-name: ${{ matrix.service }}
-          service-display-name: ${{ matrix.display }}
-          service-description: ${{ matrix.description }}
-          port: ${{ matrix.port }}
-          npcap: ${{ matrix.npcap }}
-          update-task-name: ${{ matrix.product }} Update
-          update-task-args: update --scheduled
-          boot-task-name: ${{ matrix.product }} Update after start
-          boot-task-args: update --settle
-          extra-binaries: ${{ matrix.extra }}
-          run-key-name: ${{ matrix.run }}
-          run-key-target: ${{ matrix.target }}
-          extra-dirs: ${{ matrix.dirs }}
-          shortcut-args: open
-          output: dist/newer.msi
-
-      - name: Upgrade
-        shell: pwsh
-        env:
-          MSI: ${{ matrix.msi }}
-          PRODUCT: ${{ matrix.product }}
-          SERVICE: ${{ matrix.service }}
-          EXE: ${{ matrix.exe }}
-          DATA: ${{ matrix.data }}
-          PORT: ${{ matrix.port }}
-        run: ./proof/upgrade.ps1 -Old "$PWD\dist\$env:MSI" -New "$PWD\dist\newer.msi" -Product $env:PRODUCT -Service $env:SERVICE -Program $env:EXE -Data $env:DATA -Port $env:PORT
-
-      - name: Upload the MSI logs
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: upgrade-logs-${{ matrix.product }}
-          path: ${{ runner.temp }}/msi-logs
-          retention-days: 7

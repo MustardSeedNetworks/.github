@@ -19,14 +19,14 @@
       - name: Run them
         shell: pwsh
         run: |
-          go test -json ./internal/msihelper ./internal/opendir ./pkg/securedir > "$env:RUNNER_TEMP/tests.json"
+          go test -json ./internal/msihelper ./internal/keptsettings ./internal/opendir ./pkg/securedir > "$env:RUNNER_TEMP/tests.json"
           $status = $LASTEXITCODE
           $events = Get-Content "$env:RUNNER_TEMP/tests.json" | ConvertFrom-Json | Where-Object { $_.PSObject.Properties['Test'] }
           foreach ($action in 'pass', 'skip', 'fail') { "$action $(@($events | Where-Object Action -EQ $action).Count)" }
           $events | Where-Object Action -EQ 'skip' | ForEach-Object { "SKIPPED $($_.Test)" }
           $failed = @($events | Where-Object Action -EQ 'fail' | ForEach-Object Test)
           $events | Where-Object { $_.Action -EQ 'output' -and $_.Test -in $failed } | ForEach-Object { $_.Output.TrimEnd() }
-          $events | Where-Object { $_.Action -EQ 'pass' -and $_.Test -match 'Purge|Foreign|Update|Tasks|Link' } | ForEach-Object { "PASSED $($_.Test)" }
+          $events | Where-Object { $_.Action -EQ 'pass' -and $_.Test -match 'Purge|Foreign|Update|Tasks|Link|Stopped' } | ForEach-Object { "PASSED $($_.Test)" }
           if ($status) { exit $status }
 
       # A link in the place of the data folder must not pass for the folder.
