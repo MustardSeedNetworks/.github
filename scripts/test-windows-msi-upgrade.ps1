@@ -319,7 +319,8 @@ trap { Set-Content '$logs\deny.txt' `$_; exit 1 }
     Assert-Upgrade 'a service that waited for its delayed start, after a good upgrade' '0.0.2' 'Running'
   }
   Set-Content "$work\pause.ps1" "Set-Content '$marker' `$PID; Start-Sleep 5"
-  $pauses = New-Package 'pauses-at-the-end' $run "$powershell -NoProfile -ExecutionPolicy Bypass -File `"$work\pause.ps1`"" $atTheEnd
+  # Not at the end: Windows asks nobody between the last step and the point of no return.
+  $pauses = New-Package 'pauses-after-the-service-has-started' $run "$powershell -NoProfile -ExecutionPolicy Bypass -File `"$work\pause.ps1`"" { param($sequence) 1 + (& $sequence 'SettleService') }
   Test-Case 'Cancel after the new service has started' {
     Reset-Older
     Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
