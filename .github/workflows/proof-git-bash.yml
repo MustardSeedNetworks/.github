@@ -1,0 +1,63 @@
+name: Proof, update settings from Git Bash
+on:
+  push:
+    branches: [proof/git-bash-settings]
+permissions:
+  contents: read
+jobs:
+  niac:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # The installer's helper is built from the product's go.mod.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/niac-go
+          ref: 16606e4bc7aab621e785712d5b93b5d7b374ec53
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: proof
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.14.0"
+          package-manager-cache: false
+      - name: Fetch the release and the dry run's program
+        shell: bash
+        run: |
+          gh release download v0.163.0 -R MustardSeedNetworks/niac-go -p '*-windows-amd64.msi*' -p 'checksums.txt*' -p '*.intoto.jsonl' -D releases/v0.163.0
+          gh run download 52051218977 -R MustardSeedNetworks/niac-go -n niac-windows-amd64 -D .
+          mkdir -p releases/v0.164.0
+          sha256sum niac.exe
+      # A dry run's own .msi has version 0.0.0, which does not install over a release.
+      - uses: MustardSeedNetworks/.github/.github/actions/windows-msi@4489f0a63b82383e7eafde66f1b9f098e8945dd6 # v3.0.0
+        with:
+          product-name: NiAC
+          version: 0.164.0
+          upgrade-code: EFE13CD1-D0A3-4C3F-8472-45E4B792E7BE
+          binary: niac.exe
+          binary-name: niac.exe
+          install-dir-name: NiAC
+          data-dir-name: NiAC
+          service-name: NiACSimulator
+          service-display-name: NiAC Network Simulator Service
+          service-description: Network device simulation service by Mustard Seed Networks
+          port: '8445'
+          npcap: 'true'
+          update-task-name: NiAC Update
+          update-task-args: update --scheduled
+          boot-task-name: NiAC Update after start
+          boot-task-args: update --settle
+          shortcut-args: open
+          icon: deploy/windows/niac.ico
+          output: releases/v0.164.0/niac-0.164.0-windows-amd64.msi
+      - name: Update with settings from Git Bash
+        shell: pwsh
+        run: python -u proof/scripts/release-acceptance/git_bash_settings.py --product niac --old releases/v0.163.0/niac-0.163.0-windows-amd64.msi --new releases/v0.164.0/niac-0.164.0-windows-amd64.msi --releases releases
