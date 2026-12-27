@@ -10,6 +10,17 @@
   },
   "packageManager": "npm@12.2.3",
   "dependencies": {
-    "renovate": "45.35.2"
+    "renovate": "45.44.4"
+  },
+  "overrides": {
+    "@opentelemetry/resource-detector-gcp": {
+      "gcp-metadata": "9.3.0"
+    },
+    "@yarnpkg/core": {
+      "tar": "8.1.8"
+    },
+    "cacache": {
+      "glob": "14.0.9"
+    }
   }
 }
