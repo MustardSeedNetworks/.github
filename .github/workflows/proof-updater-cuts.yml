@@ -1,0 +1,148 @@
+name: Proof updater cuts
+
+# The packages get the updater and the installer's helper of roots main.
+on:
+  push:
+    branches: [proof/updater-cuts]
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/roots
+          ref: main
+          path: roots
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: roots/go.mod
+          cache: false
+
+      - name: Build the small product
+        shell: pwsh
+        run: |
+          git -C roots log --oneline -1
+          Copy-Item -Recurse proof/cutwidget roots/pkg/update/testdata/cutwidget
+          foreach ($version in '1.0.0', '2.0.0', '3.0.0') {
+            $flags = "-X main.version=$version" + $(if ($version -eq '3.0.0') { ' -X main.broken=never-healthy' })
+            go build -C roots -trimpath -ldflags $flags -o "$PWD\dist\$version\widget.exe" ./pkg/update/testdata/cutwidget
+            if ($LASTEXITCODE -ne 0) { throw "build $version failed" }
+          }
+          Remove-Item -Recurse roots/pkg/update/testdata/cutwidget
+
+      - name: Package 1.0.0
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: Widget
+          version: 1.0.0
+          upgrade-code: 5E0A8C51-7F6B-4C0E-9D34-2B1C7A90E6F2
+          go-module: roots
+          license: roots/LICENSE
+          binary: dist/1.0.0/widget.exe
+          binary-name: widget.exe
+          install-dir-name: Widget
+          data-dir-name: Widget
+          service-name: Widget
+          service-display-name: Widget
+          service-description: Small product for the update proof
+          port: '9123'
+          update-task-name: Widget Update
+          update-task-args: update --scheduled
+          boot-task-name: Widget Update after start
+          boot-task-args: update --settle
+          output: dist/widget-1.0.0-windows-amd64.msi
+
+      - name: Package 2.0.0
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: Widget
+          version: 2.0.0
+          upgrade-code: 5E0A8C51-7F6B-4C0E-9D34-2B1C7A90E6F2
+          go-module: roots
+          license: roots/LICENSE
+          binary: dist/2.0.0/widget.exe
+          binary-name: widget.exe
+          install-dir-name: Widget
+          data-dir-name: Widget
+          service-name: Widget
+          service-display-name: Widget
+          service-description: Small product for the update proof
+          port: '9123'
+          update-task-name: Widget Update
+          update-task-args: update --scheduled
+          boot-task-name: Widget Update after start
+          boot-task-args: update --settle
+          output: dist/widget-2.0.0-windows-amd64.msi
+
+      - name: Package 3.0.0
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: Widget
+          version: 3.0.0
+          upgrade-code: 5E0A8C51-7F6B-4C0E-9D34-2B1C7A90E6F2
+          go-module: roots
+          license: roots/LICENSE
+          binary: dist/3.0.0/widget.exe
+          binary-name: widget.exe
+          install-dir-name: Widget
+          data-dir-name: Widget
+          service-name: Widget
+          service-display-name: Widget
+          service-description: Small product for the update proof
+          port: '9123'
+          update-task-name: Widget Update
+          update-task-args: update --scheduled
+          boot-task-name: Widget Update after start
+          boot-task-args: update --settle
+          output: dist/widget-3.0.0-windows-amd64.msi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: dist/*.msi
+          if-no-files-found: error
+          retention-days: 1
+
+  cuts:
+    name: Cuts (${{ matrix.part }})
+    needs: packages
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        part: [update, undo, rollback, second]
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: C:\cutproof
+
+      - name: Cut, start again, look
+        shell: pwsh
+        env:
+          PART: ${{ matrix.part }}
+        run: ./proof/cuts.ps1 -Part $env:PART
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: logs-${{ matrix.part }}
+          path: ${{ runner.temp }}/cut-logs
+          retention-days: 7
