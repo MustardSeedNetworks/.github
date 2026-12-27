@@ -17,6 +17,10 @@ from common import CHANGED_A_FORMAT, FIRST, HERE, browser_result, changed_a_form
 # The first release whose files every later one reads. An update from an older release loses them, which its release page says.
 # A product here has a program, and each needs one before it updates from its v1.0.0.
 KEEPS = {"stem": "0.58.0", "trellis": "0.36.0"}
+# What an update has to start again on Linux.
+RESUMES = {"stem": "the paused reflector"}
+# What a product leaves out of a backup on purpose, as its help says.
+IN_NO_BACKUP = {"stem": {"the API token"}, "trellis": {"the adapter choice"}}
 SAVED = "it saves what this looks for later"
 
 
@@ -30,6 +34,19 @@ def from_first(product: str, release: str) -> bool:
 
 def kept(when: str) -> str:
     return f"what it saved is all there {when}"
+
+
+def restored(old: str) -> str:
+    return f"after a backup that {old} made is restored"
+
+
+def restores(old: str) -> str:
+    return f"the new release restores a backup that {old} made"
+
+
+def backup_checks(product: str, old: str) -> list[str]:
+    """On Linux only. Restoring on macOS and Windows is not covered."""
+    return [f"{old} makes a backup", restores(old), kept(restored(old))] if since(KEEPS, product, old) or from_first(product, old) else []
 
 
 def checks_of_files(product: str, old: str, new: str) -> list[str]:
@@ -102,11 +119,12 @@ class SavedFiles:
         if error:
             self.check(False, f"{self.product}: {what}", str(error))
 
-    def look(self, when: str) -> None:
-        got = self.ask({"do": "look", "linux": self.linux, "reflecting": "the paused reflector" in self.saved})
+    def look(self, when: str, without: set[str] | None = None) -> None:
+        saved = {name: was for name, was in self.saved.items() if name not in (without or set())}
+        got = self.ask({"do": "look", "linux": self.linux, "reflecting": "the paused reflector" in saved})
         now = dict(got.get("files") or {})
-        lost = [f"{name}: was {was}, is {now.get(name, 'gone')}" for name, was in self.saved.items() if now.get(name) != was]
-        self.check(bool(self.saved) and not lost, f"{self.product}: {kept(when)}", "\n".join([str(got.get("error", "")), *lost]))
+        lost = [f"{name}: was {was}, is {now.get(name, 'gone')}" for name, was in saved.items() if now.get(name) != was]
+        self.check(bool(saved) and not lost, f"{self.product}: {kept(when)}", "\n".join([str(got.get("error", "")), *lost]))
         for change in raised(self.formats, dict(got.get("formats") or {})):
             print(f"::warning::{self.product}: this release changes a format, so it has to go into {CHANGED_A_FORMAT.name}: {change}", flush=True)
 

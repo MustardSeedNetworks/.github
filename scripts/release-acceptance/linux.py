@@ -50,7 +50,7 @@ from common import (
     the_package,
     turned_down,
 )
-from saved_files import KEEPS, SavedFiles, check_listed, checks_of_files, listed_checks, program, settings_checks
+from saved_files import IN_NO_BACKUP, KEEPS, RESUMES, SavedFiles, backup_checks, check_listed, checks_of_files, listed_checks, program, restored, restores, settings_checks
 
 BROWSER_IMAGE = "accept-browser"
 # certutil gives a browser a certificate the way its own import dialog does.
@@ -124,6 +124,14 @@ LISTEN = {
     "stem": f"ExecStart=\nExecStart=/usr/bin/stem web --host {OWN_ADDRESS}",
     "niac": f"ExecStart=\nExecStart=/usr/bin/niac daemon --listen {OWN_ADDRESS}:8445",
     "trellis": f"Environment=TRELLIS_ADDR={OWN_ADDRESS}:8446",
+}
+
+# How each product backs up its data, restores them, and the folders that are empty on a computer without them.
+BACKUP = "/root/gate-backup.tar.gz"
+BACKUPS = {
+    "seed": (f"seed backup -o {BACKUP}", f"seed restore --yes {BACKUP}", "/var/lib/seed /etc/seed"),
+    "stem": (f"stem backup -o {BACKUP}", f"stem restore {BACKUP}", "/var/lib/stem"),
+    "trellis": (f"trellisd backup -o {BACKUP}", f"trellisd restore {BACKUP}", "/var/lib/trellis"),
 }
 
 START_SIMULATION = "niac simulation start basic-network -i sim0 --attachment-mode direct --approve-interface --session gate"
@@ -475,6 +483,7 @@ systemctl daemon-reload; systemctl restart {product.service}""")
             if files and keeps:
                 files.save()
                 self.formats.setdefault(product.name, {})[old] = files.formats
+                self.back_up(product, old)
                 files.pause()
             name = self.rename(OTHER_NAME)
             timer = f"{product.service}-update-boot.timer"
@@ -506,6 +515,8 @@ systemctl daemon-reload; systemctl restart {product.service}""")
                 self.reachable(product)
             if files and not keeps:
                 self.install_again(product, files)
+            elif files:
+                self.restore(product, files, old)
             self.rename(name)
 
     def update_itself(self, releases: str, manual: bool) -> None:
@@ -624,6 +635,26 @@ ip link set sim0 up; ip link set sim1 up
                                                  input=json.dumps(request), capture_output=True, text=True, timeout=400, check=False))
 
         return SavedFiles(product.name, self.check, ask, linux=True)
+
+    def while_stopped(self, product: Product, script: str) -> subprocess.CompletedProcess[str]:
+        """systemd refuses a service that starts often within a short time, as these checks have it do. That is not their subject."""
+        run = self.sh(f"systemctl reset-failed {product.service}; systemctl stop {product.service}; ({script}) 2>&1; was=$?\n"
+                      f"systemctl start {product.service}; exit $was")
+        self.wait_up(product)
+        return run
+
+    def back_up(self, product: Product, old: str) -> None:
+        run = self.while_stopped(product, f"rm -f {BACKUP}; {BACKUPS[product.name][0]}")
+        self.check(run.returncode == 0, f"{product.name}: {old} makes a backup", run.stdout)
+
+    def restore(self, product: Product, files: SavedFiles, old: str) -> None:
+        """The new release restores the backup of the old one on a computer that has none of its data."""
+        _, restore, data = BACKUPS[product.name]
+        # What is left of the data would be found later, as if the backup had held it.
+        emptied = self.while_stopped(product, f'find {data} -mindepth 1 -delete && left=$(find {data} -mindepth 1) && echo "left: $left" && test -z "$left"')
+        run = self.while_stopped(product, restore)
+        self.check(emptied.returncode == 0 and run.returncode == 0, f"{product.name}: {restores(old)}", f"{emptied.stdout}\n{run.stdout[-1500:]}")
+        files.look(restored(old), IN_NO_BACKUP[product.name] | {RESUMES.get(product.name, "")})
 
     def install_again(self, product: Product, files: SavedFiles) -> None:
         """Without an older release that keeps its files, a restart and a second install show whether this one finds them."""
@@ -794,7 +825,7 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
             checks += [*(f"{check} ({start})" for check in first_run), f"the upgrade from {start} runs {new}",
                        f"the upgrade from {start} offers no new setup link", f"the upgrade from {start} keeps its data, settings and logs",
                        f"the upgrade from {start} keeps the choice about updates", kept_certificate(start),
-                       f"sign-in works after the upgrade from {start}", *checks_of_files(product.name, start, new)]
+                       f"sign-in works after the upgrade from {start}", *checks_of_files(product.name, start, new), *backup_checks(product.name, start)]
         with_timer = repeats_from(product.name, new)
         again = with_timer and distro == "ubuntu"
         if with_timer:
