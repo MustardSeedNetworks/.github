@@ -91,11 +91,11 @@ jobs:
 
       - name: Set up Go
         id: go
-        uses: MustardSeedNetworks/.github/.github/actions/setup-go@4489f0a63b82383e7eafde66f1b9f098e8945dd6 # v3.0.0
+        uses: MustardSeedNetworks/.github/.github/actions/setup-go@15485b006c2bc0c8a2758e2c47a838124aaf9444 # v3.1.0
 
       - name: Install build dependencies
         if: steps.go.outputs.cache-hit != 'true' && inputs.apt-packages != ''
-        uses: MustardSeedNetworks/.github/.github/actions/apt-install@4489f0a63b82383e7eafde66f1b9f098e8945dd6 # v3.0.0
+        uses: MustardSeedNetworks/.github/.github/actions/apt-install@15485b006c2bc0c8a2758e2c47a838124aaf9444 # v3.1.0
         with:
           packages: ${{ inputs.apt-packages }}
 
@@ -132,7 +132,7 @@ jobs:
       - name: Set up Node.js
         id: node
         if: steps.lock.outputs.present == 'true'
-        uses: MustardSeedNetworks/.github/.github/actions/setup-node@4489f0a63b82383e7eafde66f1b9f098e8945dd6 # v3.0.0
+        uses: MustardSeedNetworks/.github/.github/actions/setup-node@15485b006c2bc0c8a2758e2c47a838124aaf9444 # v3.1.0
         with:
           working-directory: ${{ inputs.ui-dir }}
 
