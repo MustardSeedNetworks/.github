@@ -138,7 +138,10 @@ class Machine:
         extra = f" gcc make {kind}-devel-{version}" if "control" in plan else ""
         package = f" /var/tmp/{seed.name}" if "seed" in plan else ""
         self.must(f"sudo dnf install -y --refresh {kernel} {PACKAGES}{extra}{package}", 1200)
-        self.must(f"sudo grubby --set-default /boot/vmlinuz-{version}.x86_64{'+debug' if debug else ''}")
+        full = f"{version}.x86_64{'+debug' if debug else ''}"
+        # The package does not always leave an initramfs on this image.
+        self.must(f"sudo test -s /boot/initramfs-{full}.img || sudo dracut --force /boot/initramfs-{full}.img {full}", 300)
+        self.must(f"sudo test -s /boot/initramfs-{full}.img && sudo grubby --set-default /boot/vmlinuz-{full} && sudo grubby --info /boot/vmlinuz-{full} | grep initrd && sync")
         self.must("printf 'kernel.hung_task_timeout_secs=30\\nkernel.hung_task_warnings=-1\\nkernel.sysrq=1\\nkernel.printk=7 4 1 7\\n' | sudo tee /etc/sysctl.d/90-load.conf")
         if "containers" in plan:
             self.must("mkdir -p /var/tmp/image && printf 'FROM registry.fedoraproject.org/fedora:45\\nRUN dnf install -y systemd && dnf clean all\\nCMD [\"/sbin/init\"]\\n' "
