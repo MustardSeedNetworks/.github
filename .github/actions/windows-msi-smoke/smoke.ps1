@@ -478,6 +478,9 @@ function Assert-Installed($before) {
     Assert-Shortcut
     Assert-ArpIcon
     if (-not (Test-Path -LiteralPath (Join-Path $installDir 'LICENSE'))) { throw "$installDir has no LICENSE" }
+    $wanted = $env:THIRD_PARTY -eq 'all' -or ($env:THIRD_PARTY -eq 'newer' -and $msi -eq $lastMsi)
+    $listed = Test-Path -LiteralPath (Join-Path $installDir 'third-party-licenses.txt')
+    if ($listed -ne $wanted) { throw "third-party-licenses.txt in ${installDir}: $listed, want $wanted" }
 
     foreach ($name in @($env:UPDATE_TASK, $env:BOOT_TASK) | Where-Object { $_ }) {
         $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
@@ -702,6 +705,25 @@ if ($env:PART -in 'all', 'install') {
         Remove-Item -LiteralPath $shared -Recurse -Force
         Remove-Item -LiteralPath $notOurs -Recurse -Force
         Write-Host "PURGE=1 removed $dataDir and the updater's copies of it."
+    }
+
+    if ($env:NEWER_MSI) {
+        Test-Case 'an upgrade and the way back' {
+            # As the products' updater goes back: it removes the newer package first.
+            Invoke-Msi @('/i', "`"$firstMsi`"") (Join-Path $logs 'back-older.log')
+            $msi = $lastMsi
+            Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'back-upgrade.log')
+            Assert-Installed $before
+            Invoke-Msi @('/x', "`"$msi`"") (Join-Path $logs 'back-remove.log')
+            Assert-Removed 'After removing the newer version'
+            $msi = $firstMsi
+            Invoke-Msi @('/i', "`"$msi`"") (Join-Path $logs 'back.log')
+            Assert-Installed $before
+            Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'back-purge.log')
+            Compare-HostState $before (Get-HostState) 'After going back and a purge'
+            Assert-Removed 'After going back and a purge'
+            Assert-Purged 'After going back and a purge' (Join-Path $logs 'back-purge.log')
+        }
     }
 
     Test-Case 'PURGE=1 while the service writes' {
