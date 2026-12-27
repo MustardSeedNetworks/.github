@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +10,7 @@ from pathlib import Path
 
 RUN = Path(__file__).with_name("run.sh")
 MODULE = "example.test/product"
+TAGGED = "//go:build integration\n\n"
 
 
 class PackageReachabilityTest(unittest.TestCase):
@@ -38,7 +38,6 @@ class PackageReachabilityTest(unittest.TestCase):
         return subprocess.run(
             ["bash", str(RUN), "package-reachability"],
             cwd=self.root,
-            env={**os.environ, "GOWORK": "off", "GOFLAGS": ""},
             capture_output=True,
             text=True,
             check=False,
@@ -90,6 +89,64 @@ class PackageReachabilityTest(unittest.TestCase):
         self.write("fixtures/fixtures.go", self.go("fixtures"))
         self.write("store/store_test.go", self.go("store", "fixtures"))
         self.assert_unreachable("fixtures")
+
+    def test_a_helper_that_only_a_tagged_test_imports_passes(self) -> None:
+        self.write("storetest/helper.go", self.go("storetest"))
+        self.write("store/store_test.go", TAGGED + self.go("store", "storetest"))
+        self.assert_passes(helpers=1)
+
+    def test_a_tagged_test_does_not_excuse_a_package_without_the_name(self) -> None:
+        self.write("lost/lost.go", self.go("lost"))
+        self.write("store/store_test.go", TAGGED + self.go("store", "lost"))
+        self.assert_unreachable("lost")
+
+    def test_a_helper_that_a_tagged_program_file_also_imports_fails(self) -> None:
+        self.write("storetest/helper.go", self.go("storetest"))
+        self.write("store/store_test.go", self.go("store", "storetest"))
+        self.write("lost/lost.go", self.go("lost"))
+        self.write("lost/extra.go", TAGGED + self.go("lost", "storetest"))
+        self.assert_unreachable("lost", "storetest")
+
+    def test_a_package_that_only_a_tagged_program_uses_passes(self) -> None:
+        self.write("probe/probe.go", self.go("probe"))
+        self.write("cmd/probe/main.go", TAGGED + self.go("main", "probe") + "func main() {}\n")
+        self.assert_passes(helpers=0)
+
+    def test_a_package_that_only_a_windows_program_file_uses_passes(self) -> None:
+        self.write("service/service.go", self.go("service"))
+        self.write("store/store_windows.go", self.go("store", "service"))
+        self.assert_passes(helpers=0)
+
+    def test_a_package_with_only_test_files_passes(self) -> None:
+        self.write("tests/whole_test.go", self.go("tests", "store"))
+        self.write("wire/wire_test.go", TAGGED + self.go("wire_test", "store"))
+        self.assert_passes(helpers=0)
+
+    def test_every_way_to_write_an_import_counts(self) -> None:
+        for written in (
+            'import "{}"',
+            'import _ "{}"',
+            'import name "{}"',
+            "import `{}`",
+            'import (\n\t"fmt"\n\n\t// why ) it is here\n\tname "{}" // note\n)',
+            '/* a comment */ import /* and */ ("{}")',
+            'import "C"\nimport "{}"',
+        ):
+            with self.subTest(written=written):
+                self.write("kept/kept.go", self.go("kept"))
+                self.write("store/store.go", "// Package store.\npackage store\n\n" + written.format(f"{MODULE}/kept"))
+                self.assert_passes(helpers=0)
+
+    def test_an_import_in_a_string_does_not_count(self) -> None:
+        self.write("lost/lost.go", self.go("lost"))
+        self.write("store/store.go", f'package store\n\nconst s = `\nimport "{MODULE}/lost"\n`\n')
+        self.assert_unreachable("lost")
+
+    def test_what_the_go_command_passes_over_does_not_count(self) -> None:
+        for path in ("store/testdata/lost.go", "_old/lost.go", "tool/lost.go"):
+            self.write(path, self.go("lost"))
+        self.write("tool/go.mod", "module example.test/tool\n")
+        self.assert_passes(helpers=0)
 
     def test_a_listed_package_still_passes(self) -> None:
         self.write("lost/lost.go", self.go("lost"))

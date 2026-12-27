@@ -35,7 +35,7 @@
 #       windows-test-command: go test ./internal/api/ -run 'IsAddrInUse|BindWithFallback' -v
 #       windows-on-pull-request: ${{ fromJSON(needs.changes.outputs.filters).windows_go == 'true' }}
 #       darwin-test-command: go test -race ./internal/wifi/...
-#       extra-command: ./scripts/check-package-reachability.sh
+#       extra-command: ./scripts/check-route-policy.sh
 #       tidy-command: |
 #         go mod tidy
 #         git diff --exit-code go.mod go.sum

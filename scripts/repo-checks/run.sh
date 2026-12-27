@@ -23,9 +23,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 resolve() {
 	case "$1" in
-		banned-vocabulary | built-in-licenses | component-variants | npm-deps | output-escaping | playwright-pin | skipped-tests | tsconfig-flags | release-notes | token-discipline)
+		banned-vocabulary | built-in-licenses | component-variants | npm-deps | output-escaping | package-reachability | playwright-pin | skipped-tests | tsconfig-flags | release-notes | token-discipline)
 			command=(python3 "$HERE/check-$1.py") ;;
-		file-size | filename-policy | glibc | govulncheck | json-casing | npm-audit | openapi-drift | package-reachability | schema-drift | stale-tests | types-drift | untracked-todo)
+		file-size | filename-policy | glibc | govulncheck | json-casing | npm-audit | openapi-drift | schema-drift | stale-tests | types-drift | untracked-todo)
 			command=(bash "$HERE/check-$1.sh") ;;
 		release-go)
 			command=(bash "$HERE/assert-release-go.sh") ;;
