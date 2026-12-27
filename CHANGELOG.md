@@ -1,5 +1,35 @@
 # Changelog
 
+## [3.1.0](https://github.com/MustardSeedNetworks/.github/compare/v3.0.0...v3.1.0) (2026-12-27)
+
+
+### Features
+
+* list the software built into a product, with its licenses ([#661](https://github.com/MustardSeedNetworks/.github/issues/661)) ([734d2a5](https://github.com/MustardSeedNetworks/.github/commit/734d2a556b005618322fb08d85e6d6ea157a0724))
+
+
+### Bug Fixes
+
+* **repo-checks:** recognize a test helper by who imports it ([#670](https://github.com/MustardSeedNetworks/.github/issues/670)) ([594e616](https://github.com/MustardSeedNetworks/.github/commit/594e616b6be82ecea63a0495cce236ea248bc0c2))
+
+
+### Tests
+
+* **release-gate:** install a release by hand after an undone update ([#672](https://github.com/MustardSeedNetworks/.github/issues/672)) ([9256753](https://github.com/MustardSeedNetworks/.github/commit/925675385b284e6ad37c86f5d73235b3b2ad9c41))
+* **release-gate:** press install on linux and macos, and update niac beside a simulation ([#668](https://github.com/MustardSeedNetworks/.github/issues/668)) ([e7270d4](https://github.com/MustardSeedNetworks/.github/commit/e7270d43b74cc43b97dc1805f2e8ca217f11cc5c))
+* **release-gate:** update a product on fedora 45 and almalinux 10 ([#674](https://github.com/MustardSeedNetworks/.github/issues/674)) ([8c9390d](https://github.com/MustardSeedNetworks/.github/commit/8c9390d8f3f31e75b578433268933ab991332662))
+* **release:** say why a product shows no app switcher ([#664](https://github.com/MustardSeedNetworks/.github/issues/664)) ([8b8d097](https://github.com/MustardSeedNetworks/.github/commit/8b8d0970a529b1f0a8a1d6a3dee2e91802f3d752))
+
+
+### Continuous Integration
+
+* scan the CI tools' own lockfiles, and update the Renovate check ([#666](https://github.com/MustardSeedNetworks/.github/issues/666)) ([25de18c](https://github.com/MustardSeedNetworks/.github/commit/25de18c298504eb3e7baa6976f76243035457af4))
+
+
+### Miscellaneous
+
+* **deps:** pin the shared actions to v3.0.0 ([#659](https://github.com/MustardSeedNetworks/.github/issues/659)) ([10b4efd](https://github.com/MustardSeedNetworks/.github/commit/10b4efd6842ce876805a8be6993673ae816570df))
+
 ## [3.0.0](https://github.com/MustardSeedNetworks/.github/compare/v2.0.0...v3.0.0) (2026-12-26)
 
 
