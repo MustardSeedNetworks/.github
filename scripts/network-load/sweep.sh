@@ -8,7 +8,7 @@ phy=$(basename "$(readlink "/sys/class/net/$sta/phy80211")")
 num=$(cat "/sys/class/net/$sta/phy80211/index")
 p2p() { iw dev | awk -v p="phy#$num" '/^phy#/{on=($1==p)} on&&/wdev/{w=$2} on&&/type P2P-device/{print w; exit}'; }
 say() { echo "$(date -u +%T.%3N) $*" | tee /dev/kmsg; }
-try() { local said; said=$("$@" 2>&1) || say "FAILED: $1 $2 $3 $4: $said"; }
+try() { local said; said=$("$@" 2>&1) || say "FAILED: $1 $2 $3 $4: $said, link $(cat "/sys/class/net/$sta/operstate" "/sys/class/net/$sta/flags" | xargs)"; }
 
 sweep() {
   local w t; w=$(p2p)

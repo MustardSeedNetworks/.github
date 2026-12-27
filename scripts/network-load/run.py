@@ -217,21 +217,25 @@ class Machine:
         run("scp", *self.options("-P"), self.work / f"{name}.c", "tester@localhost:/var/tmp/")
         self.must(f"mkdir -p /var/tmp/{name} && cd /var/tmp/{name} && cp ../{name}.c . && echo 'obj-m := {name}.o' > Makefile && "
                   "make -C /lib/modules/$(uname -r)/build M=$PWD modules", 300)
-        self.must(f"sudo systemd-run --quiet --collect --unit={name} insmod /var/tmp/{name}/{name}.ko")
+        self.must(f"sudo sh -c 'nohup insmod /var/tmp/{name}/{name}.ko > /var/tmp/{name}/said 2>&1 &'")
         time.sleep(3)
 
-    def control(self, debug: bool) -> None:
-        """Holds the kernel's network lock for 100 s, and takes two locks in the wrong order. Both have to be noticed."""
+    def hold(self) -> None:
+        """Holds the kernel's network lock for 100 s. It has to be noticed."""
         self.record("=== control: the network lock is held for 100 s")
         self.module("hold", HOLD)
         good, what = self.health(thorough=True)
         self.record(f"control: {'NOT NOTICED' if good else 'noticed'}: {what}")
         self.stuck("control")
-        if debug:
-            time.sleep(60)
-            self.module("order", ORDER)
-            said = self.health(thorough=True)[1]
-            self.record(f"control: wrong lock order {'noticed' if 'circular locking' in said else 'NOT NOTICED'}: {said}")
+        time.sleep(60)
+        self.record(f"insmod said: {self.ssh('cat /var/tmp/hold/said', 30)}; afterwards: {self.health(thorough=True)[1]}")
+
+    def order(self) -> None:
+        """Takes two locks in the wrong order. Lock checking has to report it; it is off from then on."""
+        self.record("=== control: two locks in the wrong order")
+        self.module("order", ORDER)
+        said = self.health(thorough=True)[1]
+        self.record(f"control: {'noticed' if 'circular locking' in said else 'NOT NOTICED'}: {said}; insmod said: {self.ssh('cat /var/tmp/order/said', 30)}")
 
 
 def main() -> int:
@@ -254,8 +258,8 @@ def main() -> int:
         say("ready")
         for number, step in enumerate(steps, 1):
             say(f"step {number} of {len(steps)}")
-            if step == "control":
-                machine.control(args.debug)
+            if step in ("control-hold", "control-order"):
+                (machine.hold if step == "control-hold" else machine.order)()
             elif not machine.step(step.split("+"), int(args.minutes * 60), args.rounds):
                 break
         (record.folder / "dmesg.txt").write_text(machine.ssh("sudo dmesg", 60)[1])

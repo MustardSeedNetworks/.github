@@ -80,6 +80,15 @@ def lab() -> None:
     else:
         raise SystemExit(f"the client does not join: {said}")
     (WORK / "client").write_text(names[1])
+    # Joining again looks at one channel, so it takes seconds, as on a real card that knows its network.
+    must(f"nmcli connection modify load 802-11-wireless.band bg 802-11-wireless.channel 6; nmcli connection up load ifname {names[1]}")
+    print("devices as the supplicant made them:", must("iw dev; cat /sys/module/mac80211_hwsim/parameters/support_p2p_device"))
+    print(must(f"iw phy {phys[-1]} info | grep -A14 -E 'interface modes|interface combinations'"))
+    if "P2P-device" not in must("iw dev"):
+        print("P2P device by hand:", do(f"iw phy {phys[-1]} interface add p2p0 type __p2pdev && iw wdev $(iw dev | awk '/wdev/{{w=$2}} /type P2P-device/{{print w}}') p2p start"))
+    start = time.monotonic()
+    must(f"ip link set {names[1]} down; sleep 1; ip link set {names[1]} up; until [ $(cat /sys/class/net/{names[1]}/operstate) = up ]; do sleep 0.1; done", 60)
+    print(f"joined again after {time.monotonic() - start - 1:.1f} s")
     print(must("uname -r; ip -br link; iw dev; nmcli -t device"))
 
 
@@ -215,7 +224,7 @@ def load_sweep(order: str, rounds: str, pauses: list[str]) -> None:
     for size in re.findall(r"heard=(\d+)", said):
         count("sweep heard frames" if int(size) > 24 else "sweep heard nothing")
     for what in re.findall(r"FAILED: (.*)", said):
-        count("command failed", what)
+        count(f"command failed: {what[:120]}")
     count("finished" if "finished" in said else "NOT FINISHED")
 
 
