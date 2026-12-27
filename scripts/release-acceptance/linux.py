@@ -178,7 +178,7 @@ class Acceptance(Report):
         self.stop()
         self.host = "localhost"
         subprocess.run(["podman", "run", "-d", "--name", self.name, "--systemd=always", "--privileged",
-                        "-v", f"{self.packages}:/packages:ro,Z", *self.spec["mounts"], image], check=True, stdout=subprocess.DEVNULL)
+                        "-v", f"{self.packages}:/packages:ro,Z", "-v", f"{HERE}:/acceptance:ro,z", *self.spec["mounts"], image], check=True, stdout=subprocess.DEVNULL)
         self.wait_booted()
 
     def stop(self) -> None:
@@ -620,10 +620,10 @@ ip link set sim0 up; ip link set sim1 up
     def saved_files(self, product: Product) -> SavedFiles:
         def ask(request: dict[str, object]) -> dict[str, object]:
             request |= {"origin": f"https://{self.host}:{product.port}", "username": self.usernames.get(product.name, "admin"), "password": self.password}
-            return browser_result(subprocess.run(["podman", "exec", "-i", self.name, "python3", "-c", program(product.name).read_text(encoding="utf-8")],
+            return browser_result(subprocess.run(["podman", "exec", "-i", self.name, "python3", "-B", f"/acceptance/{program(product.name).name}"],
                                                  input=json.dumps(request), capture_output=True, text=True, timeout=400, check=False))
 
-        return SavedFiles(product.name, self.check, ask, packets=True)
+        return SavedFiles(product.name, self.check, ask, linux=True)
 
     def install_again(self, product: Product, files: SavedFiles) -> None:
         """Without an older release that keeps its files, a restart and a second install show whether this one finds them."""

@@ -16,7 +16,7 @@ from common import CHANGED_A_FORMAT, FIRST, HERE, browser_result, changed_a_form
 
 # The first release whose files every later one reads. An update from an older release loses them, which its release page says.
 # A product here has a program, and each needs one before it updates from its v1.0.0.
-KEEPS = {"stem": "0.58.0"}
+KEEPS = {"stem": "0.58.0", "trellis": "0.36.0"}
 SAVED = "it saves what this looks for later"
 
 
@@ -65,45 +65,45 @@ def raised(before: dict[str, int], after: dict[str, int]) -> list[str]:
 class SavedFiles:
     """What one installation of a product saved. ask runs its program there."""
 
-    def __init__(self, product: str, check: Callable[[bool, str, str], bool], ask: Callable[[dict[str, object]], dict[str, object]], packets: bool):
-        """packets: whether Stem tests and reflects on this system."""
-        self.product, self.check, self.ask, self.packets = product, check, ask, packets
+    def __init__(self, product: str, check: Callable[[bool, str, str], bool], ask: Callable[[dict[str, object]], dict[str, object]], linux: bool):
+        """linux: the program runs as root there, and Stem tests and reflects."""
+        self.product, self.check, self.ask, self.linux = product, check, ask, linux
         self.saved: dict[str, object] = {}
         # The format of each kind of file, as they were saved.
         self.formats: dict[str, int] = {}
 
     @classmethod
     def here(cls, product: str, check: Callable[[bool, str, str], bool], account: dict[str, object]) -> SavedFiles:
-        """The product on this computer, a Mac or Windows, where Stem neither tests nor reflects."""
+        """The product on this computer, a Mac or Windows."""
         def ask(request: dict[str, object]) -> dict[str, object]:
             return browser_result(subprocess.run([sys.executable, str(program(product))], input=json.dumps(request | account), capture_output=True,
                                                  text=True, encoding="utf-8", timeout=400, check=False))
-        return cls(product, check, ask, packets=False)
+        return cls(product, check, ask, linux=False)
 
     def save(self) -> None:
-        got = self.ask({"do": "save", "packets": self.packets})
+        got = self.ask({"do": "save", "linux": self.linux})
         self.saved, self.formats = dict(got.get("files") or {}), dict(got.get("formats") or {})
         self.check(bool(self.saved) and None not in self.saved.values(), f"{self.product}: {SAVED}", f"{got}")
 
     def pause(self) -> None:
         """Leaves the mark of an update that paused the reflector. The next start of Stem has to start it."""
-        if self.packets:
+        if self.product == "stem" and self.linux:
             self.say("pause")
             self.saved["the paused reflector"] = "runs"
 
     def reflect(self) -> None:
         """Starts the reflector, for a real update to pause."""
-        if self.packets:
+        if self.product == "stem" and self.linux:
             self.say("reflect")
             self.saved["the paused reflector"] = "runs"
 
     def say(self, what: str) -> None:
-        error = self.ask({"do": what, "packets": self.packets}).get("error")
+        error = self.ask({"do": what, "linux": self.linux}).get("error")
         if error:
             self.check(False, f"{self.product}: {what}", str(error))
 
     def look(self, when: str) -> None:
-        got = self.ask({"do": "look", "packets": self.packets, "reflecting": "the paused reflector" in self.saved})
+        got = self.ask({"do": "look", "linux": self.linux, "reflecting": "the paused reflector" in self.saved})
         now = dict(got.get("files") or {})
         lost = [f"{name}: was {was}, is {now.get(name, 'gone')}" for name, was in self.saved.items() if now.get(name) != was]
         self.check(bool(self.saved) and not lost, f"{self.product}: {kept(when)}", "\n".join([str(got.get("error", "")), *lost]))
