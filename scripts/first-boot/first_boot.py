@@ -33,6 +33,7 @@ PORTS = {"seed": 8443, "stem": 8444}
 SSH_PORT = 2222
 HERE = Path(__file__).resolve().parent
 TRIAL = "sudo systemctl stop seed; sudo -u seed env -C /var/lib/seed seed license trial 2>&1; sudo systemctl start seed"
+TRIAL_FILE = "$(sudo find /etc/seed /var/lib/seed -name .license)"
 RESULTS: list[bool] = []
 
 
@@ -214,14 +215,15 @@ class Machine:
         return hashlib.sha256(ssl.get_server_certificate(("localhost", self.port)).encode()).hexdigest()
 
     def identity(self) -> str:
-        """The Device ID as the program shows it. Seed shows one only once it has a license or a trial."""
+        """The Device ID as the program shows it. Seed shows one only with a license, so for Seed
+        this is the tier: its trial is sealed with the Device ID and opens on no other computer."""
         if self.product == "stem":
             # Without an administrator the service does not say, so the program is asked while it is stopped.
             said = self.ssh("sudo systemctl stop stem; sudo -u stem env -C /var/lib/stem stem license 2>&1; sudo systemctl start stem")
             found = re.search(r"Device ID:\s*(\S+)", said)
         else:
             said = self.ssh("sudo -u seed env -C /var/lib/seed seed license status 2>&1")
-            found = re.search(r"this device \(([^)]+)\)", said)
+            found = re.search(r"Tier:\s*(Trial)", said)
         self.answers("after it was asked for its Device ID", 60)
         if not found:
             print(f"      no Device ID in: {said[:300]}", flush=True)
@@ -294,11 +296,13 @@ def prove(system: str, product: str, base: Path, package: Path, work: Path) -> N
             print("      trial: " + " ".join(first.ssh(TRIAL).split())[:200], flush=True)
         wait_up(first)
         before = first.certificate(), first.identity(), first.ssh("cat /etc/machine-id")
+        trial = first.ssh(f"sudo base64 -w0 {TRIAL_FILE}") if product == "seed" else ""
         first.reboot()
         first.answers("after a second boot")
         first.service("after a second boot")
         first.setup("after a second boot")
         after = first.certificate(), first.identity(), first.ssh("cat /etc/machine-id")
+        check(bool(before[2]) and before[2] == after[2], f"{label}: the second boot has the same machine ID")
         check(before[0] == after[0], f"{label}: the second boot has the same certificate")
         check(bool(before[1]) and before[1] == after[1], f"{label}: the second boot has the same Device ID", f"known: {[bool(before[1]), bool(after[1])]}")
     finally:
@@ -311,6 +315,12 @@ def prove(system: str, product: str, base: Path, package: Path, work: Path) -> N
                 other.ssh(TRIAL)
             wait_up(other)
             copy = other.certificate(), other.identity(), other.ssh("cat /etc/machine-id")
+            if product == "seed":
+                # Its own trial opens. The one of the first copy must not.
+                other.ssh(f"sudo systemctl stop seed; echo {trial} | base64 -d | sudo -u seed tee {TRIAL_FILE} >/dev/null")
+                said = other.ssh("sudo -u seed env -C /var/lib/seed seed license status 2>&1; sudo systemctl start seed")
+                check(bool(trial) and "Tier:" in said and "Trial" not in said, f"{label}: the first copy's trial does not open on another copy", said[:300])
+                before, copy = (before[0], "first", before[2]), (copy[0], "other", copy[2])
             equal = sum(a == b for a, b in zip(before, copy, strict=True) if a)
             check(equal == 0 and all(copy) and all(before), f"{label}: another copy of the image is an installation of its own",
                   f"{equal} equal, {copy.count('')} not known")
@@ -322,12 +332,13 @@ def prove(system: str, product: str, base: Path, package: Path, work: Path) -> N
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--system", choices=sorted(IMAGES), required=True)
+    parser.add_argument("--product", choices=sorted(PORTS), action="append")
     parser.add_argument("--packages", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
     args = parser.parse_args()
     args.work.mkdir(parents=True, exist_ok=True)
     base = download(args.system, args.work.resolve())
-    for product in PORTS:
+    for product in args.product or PORTS:
         (package,) = args.packages.rglob(f"{product}*{'.x86_64.rpm' if args.system == 'fedora' else '_amd64.deb'}")
         try:
             prove(args.system, product, base, package, args.work.resolve())
