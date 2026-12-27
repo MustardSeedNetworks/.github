@@ -48,7 +48,7 @@ SYSTEMS = {
 # linux.py updates the products on Ubuntu 26.04 and on one Fedora. Other versions of rpm are here.
 UPDATES = ("almalinux-10", f"fedora-{FEDORA}")
 # The first releases whose updater can install where rpm wants a signature inside the package, as on Fedora 45.
-UNSIGNED = {"seed": "0.312.0", "stem": "0.59.0", "niac": "0.165.0", "trellis": "0.36.0"}
+UNSIGNED = {"seed": "0.312.0", "stem": "0.59.0", "niac": "0.166.0", "trellis": "0.37.0"}
 PROCESSORS = {"x86_64": ("_amd64.deb", ".x86_64.rpm"), "aarch64": ("_arm64.deb", ".aarch64.rpm")}
 
 
