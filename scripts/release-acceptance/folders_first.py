@@ -10,6 +10,8 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 from common import prepare_browser
@@ -155,15 +157,60 @@ class Proof(Acceptance):
         self.wait_up(self.product)
         print(f"RESULT installer passed: {ok}; {was} before; {self.state()}\n{detail[-300:]}\n{self.service_errors(self.product)[-900:]}", flush=True)
 
+    def under_the_updater(self, releases: Path) -> None:
+        """A file that the service refuses appears after the updater has stopped the service, so only the installer's step sees it."""
+        self.install(self.product, self.old, "previous release")
+        self.set_up(self.product)
+        was, before = self.version(self.product), self.data()
+        planted = DATA / self.product.data / "planted.txt"
+
+        def plant() -> None:
+            until = time.monotonic() + 300
+            while time.monotonic() < until:
+                if "RUNNING" not in subprocess.run(["sc.exe", "query", self.product.service], capture_output=True, text=True, check=False).stdout:
+                    planted.write_text("planted", encoding="utf-8")
+                    subprocess.run(["icacls.exe", str(planted), "/grant", "*S-1-5-32-545:M"], capture_output=True, check=True)
+                    print("      planted once the service had stopped", flush=True)
+                    return
+                time.sleep(0.05)
+
+        planter = threading.Thread(target=plant)
+        planter.start()
+        code, said = self.update(releases)
+        planter.join()
+        print(f"      update exited {code}: {said[-2500:]}\n      event log: {self.said()}\n      {self.state()}", flush=True)
+        self.check(code != 0, self.named("the update fails"), said[-600:])
+        self.check("planted.txt" in self.said(), self.named("the installer's step refused the file"), self.said())
+        print(f"RESULT after the refusal under the updater: {self.state()}; the file is there: {planted.exists()}\n{self.service_errors(self.product)[-1500:]}", flush=True)
+        planted.unlink(missing_ok=True)
+        if not self.version(self.product):
+            started = self.ps(f"Start-Service {self.product.service}")
+            print("      started by hand:", started.stderr[-300:], flush=True)
+        self.check(self.wait_up(self.product) and self.version(self.product) == was, self.named("the older version runs without the file"), self.state())
+        self.sign_in(self.product, "after the undone update")
+        self.compare_data(before, "after the undone update")
+        code, said = self.update(releases)
+        self.wait_up(self.product)
+        print(f"      update exited {code}: {said[-1500:]}", flush=True)
+        self.check(code == 0 and self.version(self.product) not in ("", was), self.named("the next update goes through"), self.state())
+        self.sign_in(self.product, "after the update")
+
+    def update(self, releases: Path) -> tuple[int, str]:
+        run = subprocess.run([str(self.exe), "update", "--source", str(releases)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
+        return run.returncode, (run.stdout + run.stderr).strip()
+
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--product", required=True)
 parser.add_argument("--old", type=Path, required=True)
 parser.add_argument("--new", type=Path, required=True)
 parser.add_argument("--published", action="store_true")
+parser.add_argument("--updater", type=Path)
 args = parser.parse_args()
 proof = Proof(next(p for p in PRODUCTS if p.name == args.product), args.old.resolve(), args.new.resolve())
-if args.published:
+if args.updater:
+    proof.under_the_updater(args.updater.resolve())
+elif args.published:
     proof.published()
 else:
     proof.refused_then_repaired()

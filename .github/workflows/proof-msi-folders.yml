@@ -48,7 +48,7 @@ jobs:
             gh release download "v$NEW" -R "MustardSeedNetworks/$REPO" -p "$PRODUCT-$NEW-windows-amd64.msi" -D new
           else
             gh release download "v$NEW" -R "MustardSeedNetworks/$REPO" -p "$PRODUCT-$NEW-windows-amd64.zip" -D zip
-            unzip -o -q "zip/$PRODUCT-$NEW-windows-amd64.zip" -d unpacked
+            python -m zipfile -e "zip/$PRODUCT-$NEW-windows-amd64.zip" unpacked
             mkdir -p new
             find unpacked -name "$PRODUCT.exe" -exec cp {} "$PRODUCT.exe" \;
           fi
@@ -82,3 +82,120 @@ jobs:
         shell: bash
         run: |
           python -u scripts/release-acceptance/folders_first.py --product "$PRODUCT" --old "old/$PRODUCT-$OLD-windows-amd64.msi" --new "new/$PRODUCT-$NEW-windows-amd64.msi" ${PUBLISHED:+"$PUBLISHED"}
+
+  updater:
+    name: a refusal under the updater
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/niac-go
+          ref: v0.164.0
+          path: niac
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: niac/go.mod
+          cache: false
+      # Test builds of one version under two numbers. Their updater takes packages that are
+      # not signed; that change is made here only.
+      - name: Build NIAC twice
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          npm ci --prefix niac/ui && npm run build --prefix niac/ui
+          cd niac
+          roots=github.com/MustardSeedNetworks/roots
+          go mod download "$roots"
+          copy=$(cygpath -u "$RUNNER_TEMP")/roots
+          cp -R "$(cygpath -u "$(go list -m -f '{{.Dir}}' "$roots")")" "$copy"
+          chmod -R u+w "$copy"
+          python - "$(cygpath -w "$copy/pkg/release/verify.go")" <<'P'
+          import sys
+          source = open(sys.argv[1], encoding="utf-8").read()
+          head = "func (v *Verifier) verifyDigest(tag, dir, asset string, digest []byte) error {\n"
+          assert source.count(head) == 1
+          open(sys.argv[1], "w", encoding="utf-8", newline="\n").write(source.replace(head, head + "\tif len(digest) > 0 {\n\t\treturn nil\n\t}\n"))
+          P
+          go mod edit -replace "$roots=$(cygpath -m "$copy")"
+          for v in 0.164.0 0.165.0; do
+            go build -trimpath -ldflags "-X github.com/MustardSeedNetworks/niac-go/internal/version.Version=$v -X github.com/MustardSeedNetworks/niac-go/internal/version.UIBuildHash=proof" -o "../built/$v/niac.exe" ./cmd/niac
+            mkdir -p "../releases/v$v"
+            for name in "niac-$v-windows-amd64.msi.cosign.bundle" checksums.txt checksums.txt.cosign.bundle niac-provenance.intoto.jsonl niac-slsa-provenance.intoto.jsonl; do
+              : > "../releases/v$v/$name"
+            done
+          done
+      - uses: ./.github/actions/windows-msi
+        with:
+          product-name: NiAC
+          version: 0.164.0
+          upgrade-code: EFE13CD1-D0A3-4C3F-8472-45E4B792E7BE
+          go-module: .github/actions/windows-msi-smoke/helper
+          license: niac/LICENSE
+          binary: built/0.164.0/niac.exe
+          binary-name: niac.exe
+          install-dir-name: NiAC
+          data-dir-name: NiAC
+          service-name: NiACSimulator
+          service-display-name: NiAC
+          service-description: NiAC by Mustard Seed Networks
+          port: '8445'
+          npcap: 'true'
+          update-task-name: NiAC Update
+          update-task-args: update --scheduled
+          boot-task-name: NiAC Update after start
+          boot-task-args: update --settle
+          shortcut-args: open
+          output: releases/v0.164.0/niac-0.164.0-windows-amd64.msi
+      - uses: ./.github/actions/windows-msi
+        with:
+          product-name: NiAC
+          version: 0.165.0
+          upgrade-code: EFE13CD1-D0A3-4C3F-8472-45E4B792E7BE
+          go-module: .github/actions/windows-msi-smoke/helper
+          license: niac/LICENSE
+          binary: built/0.165.0/niac.exe
+          binary-name: niac.exe
+          install-dir-name: NiAC
+          data-dir-name: NiAC
+          service-name: NiACSimulator
+          service-display-name: NiAC
+          service-description: NiAC by Mustard Seed Networks
+          port: '8445'
+          npcap: 'true'
+          update-task-name: NiAC Update
+          update-task-args: update --scheduled
+          boot-task-name: NiAC Update after start
+          boot-task-args: update --settle
+          shortcut-args: open
+          output: releases/v0.165.0/niac-0.165.0-windows-amd64.msi
+      - name: Update while a file is planted
+        shell: bash
+        run: python -u scripts/release-acceptance/folders_first.py --product niac --old releases/v0.164.0/niac-0.164.0-windows-amd64.msi --new releases/v0.165.0/niac-0.165.0-windows-amd64.msi --updater releases
+
+  # The roots tests by name.
+  names:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/roots
+          ref: fix/check-folders-first
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: git log --format=%H -1
+      - run: go test -count=1 -v ./internal/msihelper ./pkg/servicefiles ./pkg/httpserver
