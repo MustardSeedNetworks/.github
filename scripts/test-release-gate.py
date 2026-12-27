@@ -243,6 +243,22 @@ class UpdateFromSettings(unittest.TestCase):
                 _, sent = self.update(product, [True], "1.0.1")
                 self.assertEqual([("update", product.name)], [(request["mode"], request["product"]) for request in sent])
 
+    def test_linux_and_macos_tell_it_too(self) -> None:
+        answer = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+        for script, releases in ((linux, "/releases"), (macos, Path())):
+            for product in script.PRODUCTS:
+                with self.subTest(f"{script.__name__}: {product.name}"):
+                    run = mock.MagicMock(spec=script.Acceptance, usernames={}, password="", browser_dir=Path(), work=Path(), distro="ubuntu",
+                                         host="localhost", packages={product.name: (Path(), Path())}, versions={product.name: ("1.0.0", "1.0.1", "0.9.0")})
+                    run.name = "accept-ubuntu"
+                    run.browser = lambda *args, run=run, script=script, **request: script.Acceptance.browser(run, *args, **request)
+                    run.version.return_value, run.updating.return_value, run.sh.return_value.stdout = "1.0.1", False, "inactive"
+                    with mock.patch(f"{script.__name__}.subprocess.run", return_value=answer) as started, mock.patch("common.time.sleep"):
+                        script.Acceptance.press_install(run, product, releases)
+                    sent = [json.loads(call.kwargs["input"]) for call in started.call_args_list if "input" in call.kwargs]
+                    self.assertEqual([("update", product.name)], [(request["mode"], request["product"]) for request in sent])
+                    self.assertTrue(all(call.args[0] for call in run.check.call_args_list))
+
     def test_the_updater_has_the_last_word(self) -> None:
         for why, updating, after, passed in (
             ("the new version stays", [True, True], "1.0.1", True),

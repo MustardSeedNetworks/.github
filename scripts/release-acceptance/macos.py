@@ -100,7 +100,7 @@ class Acceptance(Report):
         return subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=timeout, check=False)
 
     def browser(self, product: Product, mode: str, **request: object) -> dict[str, object]:
-        body = {"mode": mode, "origin": f"https://localhost:{product.port}", "username": self.usernames.get(product.name, "admin"),
+        body = {"mode": mode, "product": product.name, "origin": f"https://localhost:{product.port}", "username": self.usernames.get(product.name, "admin"),
                 "password": self.password, "ignoreCertificate": True,
                 "screenshot": str(self.browser_dir / f"{product.name}-{mode}.png"), **request}
         return browser_result(subprocess.run(["node", "browser.ts"], cwd=self.browser_dir, input=json.dumps(body),
@@ -259,7 +259,7 @@ class Acceptance(Report):
         self.set_up(product)
         # Looks for releases there; the button installs one.
         looked = self.sh(f"sudo '{product.binary}' update --mode check --source '{releases}' 2>&1")
-        pressed = self.browser(product, "update", product=product.name)
+        pressed = self.browser(product, "update")
         self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", f"{json.dumps(pressed)}\n{looked.stdout[-600:]}")
         late = after_install(lambda: self.version(product), lambda: self.updating(product), was) if pressed["ok"] else ""
         self.wait_up(product)
