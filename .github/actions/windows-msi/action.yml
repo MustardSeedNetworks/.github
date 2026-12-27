@@ -103,8 +103,8 @@ inputs:
       Helper executables installed beside the binary, one `path=name` per line,
       e.g. `dist/trellis-scanhelper.exe=trellis-scanhelper.exe`. Every user's
       running copy is stopped before files are replaced or removed (install,
-      upgrade, repair, uninstall), so a helper never forces a reboot. A
-      version number in one has to be the package's own.
+      upgrade, repair, uninstall), so a helper never forces a reboot. None
+      may have a version number.
     required: false
     default: ''
   run-key-name:
@@ -306,7 +306,7 @@ runs:
         )
         & wix @arguments @thirdParty
         if ($LASTEXITCODE -ne 0) { throw "wix build failed ($LASTEXITCODE)" }
-        & (Join-Path $env:GITHUB_ACTION_PATH 'file-versions.ps1') -Msi $env:OUTPUT -Version $version
+        & (Join-Path $env:GITHUB_ACTION_PATH 'file-versions.ps1') -Msi $env:OUTPUT
 
     - name: Sign the MSI
       if: ${{ inputs.sign == 'true' }}
