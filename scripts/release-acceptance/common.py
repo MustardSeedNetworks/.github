@@ -78,6 +78,14 @@ def is_version(running: str, tag: str) -> bool:
     return running == wanted or (wanted.startswith(DRY_RUN) and running.startswith(wanted))
 
 
+def since(firsts: dict[str, str], product: str, release: str) -> bool:
+    """Whether the release is the product's first in this table, or a later one. What a dry run built always is."""
+    first = firsts.get(product)
+    if first is None or release.startswith(DRY_RUN):
+        return first is not None
+    return tuple(map(int, plain(release).split("."))) >= tuple(map(int, first.split(".")))
+
+
 class Report:
     """The checks made on one system. Nothing it prints holds a setup code."""
 

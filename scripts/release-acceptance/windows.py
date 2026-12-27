@@ -50,9 +50,11 @@ from common import (
     pairs,
     plain,
     prepare_browser,
+    since,
     turned_down,
     version_in,
 )
+from stem_files import KEEPS, StemFiles, again_checks, checks_of_files, settings_checks
 
 
 def program_hashes(program: bytes) -> list[str]:
@@ -402,17 +404,37 @@ Restart-Service {product.service}""")
             self.install(product, old, "previous release")
             self.set_up(product)
             was, wanted = self.versions[product.name]
+            files = self.stem_files() if checks_of_files(product.name, was, wanted) else None
+            keeps = since(KEEPS, product.name, was)
+            if files and keeps:
+                files.save()
             certificate, name = fingerprint(product.port), self.rename(OTHER_NAME)
             self.install(product, new, "new release over it")
             self.kept_certificate(product.name, was, certificate, fingerprint(product.port))
             now = self.version(product)
             self.check(is_version(now, wanted), f"{product.name}: the upgrade from {was} runs {wanted}", f"{now or 'nothing'} runs")
             self.sign_in(product, "after the upgrade")
+            if files and keeps:
+                files.look(f"after the upgrade from {was}")
+            elif files:
+                files.save()
+                self.ps(f"Restart-Service {product.service} -WarningAction SilentlyContinue")
+                self.wait_up(product)
+                files.look("after a restart")
+                # Without these, Windows leaves a version that is there already as it is.
+                ok, detail = self.msi("/i", new, "REINSTALL=ALL", "REINSTALLMODE=vamus")
+                self.check(ok, f"{product.name}: install the new release over itself", detail)
+                self.check(self.wait_up(product), f"{product.name}: the new release over itself answers")
+                files.look("after it is installed again")
             if product.name == "trellis":
                 self.reachable(product)
             self.rename(name)
             self.uninstall(product, new, purge=True)
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and a purge")
+
+    def stem_files(self) -> StemFiles:
+        port = next(product.port for product in PRODUCTS if product.name == "stem")
+        return StemFiles.here(self.check, {"origin": f"https://localhost:{port}", "username": self.usernames.get("stem", "admin"), "password": self.password})
 
     def service_errors(self, product: Product) -> str:
         """What Windows recorded about the service: the updater cannot say why it did not start."""
@@ -437,6 +459,9 @@ Restart-Service {product.service}""")
                    "Settings": [str(program), "update", "--mode", "check", "--source", str(releases)]}[shell]
         pid = self.pid(product)
         run = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
+        files = self.stem_files() if shell == "Settings" and settings_checks(product.name, was) else None
+        if files:
+            files.save()
         if shell == "Settings":
             pressed = self.browser(product, "update")
             self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", json.dumps(pressed))
@@ -458,6 +483,8 @@ Restart-Service {product.service}""")
             self.check(updated, f"{product.name}: {was} updates itself to {wanted} from {shell}",
                        "" if updated else f"{now or 'nothing'} runs\n{(run.stdout + run.stderr)[-1500:]}{self.service_errors(product)}")
         self.sign_in(product, "after a refused update" if manual else "after it updated itself")
+        if files:
+            files.look("after an update from Settings")
         if not manual:
             # Files that only the account which updated can use show when the service opens them again.
             self.restart(product)
@@ -645,7 +672,7 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], buil
         if product.name not in built:
             checks += [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {old} runs {new}",
                        kept_certificate(old), *([REACHABLE] if product.name == "trellis" else []),
-                       "sign-in works after the upgrade", *purge, "after an upgrade and a purge, the system is as it was before the install"]
+                       "sign-in works after the upgrade", *again_checks(product.name, old, new), *purge, "after an upgrade and a purge, the system is as it was before the install"]
         if manual:
             checks += [*previous, turned_down(old, new), "sign-in works after a refused update", *purge,
                        "after an update from PowerShell and a purge, the system is as it was before the install"]
@@ -653,7 +680,7 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], buil
             for shell in ("PowerShell", "Git Bash", "Settings"):
                 checks += [*previous, f"{old} updates itself to {new} from {shell}", "sign-in works after it updated itself", *restarted, *purge,
                            f"after an update from {shell} and a purge, the system is as it was before the install"]
-            checks += [f"an update is rolled back to {old}", "sign-in works after an update was rolled back", *restarted,
+            checks += [*settings_checks(product.name, old), f"an update is rolled back to {old}", "sign-in works after an update was rolled back", *restarted,
                        "Install can be pressed in Settings", *previous, f"the update gets as far as starting {new}",
                        f"an update that does not start is undone, and {old} runs again", "sign-in works after an update that was undone",
                        f"{new} installed by hand after an undone update stays, with its data", "sign-in works after that install by hand"]

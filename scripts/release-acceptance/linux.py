@@ -46,9 +46,11 @@ from common import (
     pairs,
     plain,
     releases_in,
+    since,
     the_package,
     turned_down,
 )
+from stem_files import KEEPS, PROGRAM, StemFiles, checks_of_files, settings_checks
 
 BROWSER_IMAGE = "accept-browser"
 # certutil gives a browser a certificate the way its own import dialog does.
@@ -87,6 +89,7 @@ RUN apt-get update && apt-get install -y systemd systemd-sysv dbus curl ca-certi
 """,
         "mounts": [],
         "install": "apt-get update -qq && apt-get install -y",
+        "again": "apt-get update -qq && apt-get install -y --reinstall",
         "older": "--allow-downgrades",
         "remove": "apt-get remove -y",
         "purge": "apt-get purge -y",
@@ -101,6 +104,7 @@ RUN dnf install -y systemd dbus-daemon curl ca-certificates xdg-utils glib2 \\
         # A volume is on the disk's own file system. The other distribution's data is on the container's overlay.
         "mounts": ["-v", "/var/lib"],
         "install": "dnf install -y",
+        "again": "dnf reinstall -y",
         "older": "--allow-downgrade",
         "remove": "dnf remove -y",
         "purge": "dnf remove -y",
@@ -199,11 +203,12 @@ class Acceptance(Report):
     def package(self, product: Product, which: int) -> str:
         return shlex.quote(f"/packages/{product.name}/{self.versions[product.name][which]}/{self.distro}")
 
-    def install(self, products: list[Product], which: int, *options: str) -> str:
+    def install(self, products: list[Product], which: int, again: bool = False) -> str:
+        """again: the version that is there already, which is an upgrade to the package."""
         files = " ".join(f"{self.package(p, which)}/*" for p in products)
         # A dry run's version sorts below the release it upgrades from.
         older = self.spec["older"] if any(self.versions[p.name][which].startswith(DRY_RUN) for p in products) else ""
-        run = self.sh(f"{self.spec['install']} {' '.join(options)} {older} {files} 2>&1", timeout=900)
+        run = self.sh(f"{self.spec['again' if again else 'install']} {older} {files} 2>&1", timeout=900)
         names = ", ".join(p.name for p in products)
         self.check(run.returncode == 0, f"install {names} {('previous', 'new', 'older')[which]} release", run.stdout[-1500:])
         return run.stdout
@@ -449,7 +454,7 @@ systemctl daemon-reload; systemctl restart {product.service}""")
         # A second installation of the same package is an upgrade to dpkg. systemd calls a timer that is
         # masked while it runs failed, so it is stopped first.
         self.sh(f"systemctl stop {timer}; systemctl mask {timer}")
-        self.install([product], 1, "--reinstall")
+        self.install([product], 1, again=True)
         state = " ".join(self.sh(f"systemctl is-enabled {timer}; systemctl is-active {timer}").stdout.split())
         self.check(state == "masked inactive", f"{product.name}: {STAYS_MASKED}", f"it is {state}")
 
@@ -464,6 +469,11 @@ systemctl daemon-reload; systemctl restart {product.service}""")
             settings = f"find {product.data} -name update.json -exec cat {{}} +"
             chosen = self.sh(settings).stdout
             certificate = self.fingerprint(product)
+            files = self.stem_files() if checks_of_files(product.name, old, new) else None
+            keeps = since(KEEPS, product.name, old)
+            if files and keeps:
+                files.save()
+                files.pause()
             name = self.rename(OTHER_NAME)
             timer = f"{product.service}-update-boot.timer"
             with_timer = repeats_from(product.name, new)
@@ -489,6 +499,10 @@ systemctl daemon-reload; systemctl restart {product.service}""")
                 self.kept_off(product, old)
             if product.name == "trellis" and start == 0:
                 self.reachable(product)
+            if files and keeps:
+                files.look(f"after the upgrade from {old}")
+            elif files:
+                self.install_again(product, files)
             self.rename(name)
 
     def update_itself(self, releases: str, manual: bool) -> None:
@@ -554,6 +568,10 @@ systemctl daemon-reload; systemctl restart {product.service}""")
         unit = f"{product.service}-update.service"
         # Looks for releases there; the button installs one.
         looked = self.sh(f"{product.binary} update --mode check --source {releases} 2>&1")
+        files = self.stem_files() if settings_checks(product.name, old) else None
+        if files:
+            files.save()
+            files.reflect()
         pressed = self.browser(mode="update", product=product.name, origin=f"https://{self.host}:{product.port}", username=self.usernames.get(product.name, "admin"))
         self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", f"{json.dumps(pressed)}\n{looked.stdout[-600:]}")
         late = after_install(lambda: self.version(product), lambda: self.sh(f"systemctl is-active {unit}").stdout.strip() not in ("inactive", "failed"),
@@ -563,6 +581,8 @@ systemctl daemon-reload; systemctl restart {product.service}""")
         self.check(not late and is_version(now, new), f"{product.name}: {old} updates itself to {new} from Settings",
                    f"{now or 'nothing'} runs {late}\n{self.sh(f'journalctl --no-pager -n 30 -u {unit}').stdout[-1500:]}")
         self.sign_in(product, "after an update from Settings")
+        if files:
+            files.look("after an update from Settings")
 
     def simulation(self) -> tuple[bool, str]:
         """Starts NIAC's built-in scenario on an interface of its own. Returns whether it runs, and what was said."""
@@ -593,6 +613,30 @@ ip link set sim0 up; ip link set sim1 up
         self.check(now > ran >= 0 and self.main_pid(product) == pid, f"{product.name}: the simulation runs on after that", f"for {ran} seconds before, {now} after")
         stopped = self.sh(STOP_SIMULATION)
         self.check(stopped.returncode == 0 and self.running_for() < 0, f"{product.name}: the simulation can be stopped", stopped.stdout)
+
+    def stem_files(self) -> StemFiles:
+        def ask(request: dict[str, object]) -> dict[str, object]:
+            port = next(product.port for product in PRODUCTS if product.name == "stem")
+            request |= {"origin": f"https://{self.host}:{port}", "username": self.usernames.get("stem", "admin"), "password": self.password}
+            return browser_result(subprocess.run(["podman", "exec", "-i", self.name, "python3", "-c", PROGRAM.read_text(encoding="utf-8")],
+                                                 input=json.dumps(request), capture_output=True, text=True, timeout=400, check=False))
+
+        return StemFiles(self.check, ask, packets=True)
+
+    def install_again(self, product: Product, files: StemFiles) -> None:
+        """Without an older release that keeps its files, a restart and a second install show whether this one finds them."""
+        files.save()
+        # systemd refuses a service that starts often within a short time, as these checks have it do. That is not their subject.
+        rested = f"systemctl reset-failed {product.service}"
+        files.pause()
+        self.sh(f"{rested}; systemctl restart {product.service}")
+        self.wait_up(product)
+        files.look("after a restart")
+        files.pause()
+        self.sh(rested)
+        self.install([product], 1, again=True)
+        self.wait_up(product)
+        files.look("after it is installed again")
 
     def refuse(self, product: Product) -> None:
         """From here on systemd cannot start the new release. /run/refused gets a line for each time it tried."""
@@ -715,14 +759,6 @@ def repeats_from(product: str, release: str) -> bool:
     return since(REPEATS, product, release)
 
 
-def since(firsts: dict[str, str], product: str, release: str) -> bool:
-    """Whether the release is the product's first in this table, or a later one. What a dry run built always is."""
-    first = firsts.get(product)
-    if first is None or release.startswith(DRY_RUN):
-        return first is not None
-    return tuple(map(int, plain(release).split("."))) >= tuple(map(int, first.split(".")))
-
-
 def required(distro: str, products: list[Product], versions: dict[str, tuple[str, ...]], gate: bool, manual: bool = False) -> list[str]:
     """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
     names = []
@@ -754,7 +790,7 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
             checks += [*(f"{check} ({start})" for check in first_run), f"the upgrade from {start} runs {new}",
                        f"the upgrade from {start} offers no new setup link", f"the upgrade from {start} keeps its data, settings and logs",
                        f"the upgrade from {start} keeps the choice about updates", kept_certificate(start),
-                       f"sign-in works after the upgrade from {start}"]
+                       f"sign-in works after the upgrade from {start}", *checks_of_files(product.name, start, new)]
         with_timer = repeats_from(product.name, new)
         again = with_timer and distro == "ubuntu"
         if with_timer:
@@ -773,14 +809,16 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
                        *first_run, f"the update gets as far as starting {new}",
                        f"an update to {new} that does not start is undone, and {old} runs again", "sign-in works after an update that was undone",
                        f"{new} installed by hand after an undone update stays, with its data", "sign-in works after that install by hand",
-                       *first_run, "Install can be pressed in Settings", f"{old} updates itself to {new} from Settings", "sign-in works after an update from Settings"]
+                       *first_run, "Install can be pressed in Settings", f"{old} updates itself to {new} from Settings", "sign-in works after an update from Settings",
+                       *settings_checks(product.name, old)]
             if product.name == "niac":
                 checks += ["a simulation starts", "an update refuses while a simulation runs", "the simulation runs on after that",
                            "the simulation can be stopped", "the same simulation starts again after the update"]
             if own_address(distro, product):
                 checks.append("it listens on an address of its own, and nowhere else")
         names += [f"{product.name}: {check}" for check in checks]
-        names += [f"install {product.name} new release"] * ((5 if again else 4) + (gate and not manual)) + [f"install {product.name} older release"] + [f"install {product.name} previous release"] * (2 if manual else 4 if gate else 1)
+        twice = sum(not since(KEEPS, product.name, start) and since(KEEPS, product.name, new) for start in (old, older))
+        names += [f"install {product.name} new release"] * ((5 if again else 4) + twice + (gate and not manual)) + [f"install {product.name} older release"] + [f"install {product.name} previous release"] * (2 if manual else 4 if gate else 1)
     names.append(f"After {'a purge' if distro == 'ubuntu' else 'an uninstall and deleting the data'}, the system is as it was before the install")
     return names + ["purge"] * (distro == "ubuntu")
 
