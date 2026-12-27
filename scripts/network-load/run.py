@@ -137,7 +137,9 @@ class Machine:
         kernel = " ".join(f"{kind}{part}-{version}" for part in ("", "-core", "-modules", "-modules-core", "-modules-internal"))
         extra = f" gcc make {kind}-devel-{version}" if "control" in plan else ""
         package = f" /var/tmp/{seed.name}" if "seed" in plan else ""
-        self.must(f"sudo dnf install -y --refresh {kernel} {PACKAGES}{extra}{package}", 1200)
+        # All of it: with only some packages new, zstd refuses its library and no initramfs is built.
+        self.must("sudo dnf upgrade -y --refresh --exclude='kernel*'", 1200)
+        self.must(f"sudo dnf install -y {kernel} {PACKAGES}{extra}{package}", 1200)
         full = f"{version}.x86_64{'+debug' if debug else ''}"
         # The package does not always leave an initramfs on this image.
         self.must(f"sudo test -s /boot/initramfs-{full}.img || sudo dracut --force /boot/initramfs-{full}.img {full}", 300)
