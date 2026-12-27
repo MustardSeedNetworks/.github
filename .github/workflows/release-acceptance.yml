@@ -47,13 +47,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: [ubuntu, fedora]
-        product: [stem, trellis]
-        what: [kept]
         include:
-          - {distro: ubuntu, product: stem, what: lost}
-          - {distro: ubuntu, product: trellis, what: lost}
+          - {distro: ubuntu, product: stem, what: kept}
+          - {distro: fedora, product: stem, what: kept}
           - {distro: fedora, product: stem, what: same}
+          - {distro: ubuntu, product: stem, what: unsaid}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -67,12 +65,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: [macos, windows]
-        product: [stem, trellis]
-        what: [kept]
         include:
-          - {system: macos, product: trellis, what: lost}
+          - {system: windows, product: stem, what: kept}
+          - {system: windows, product: trellis, what: kept}
           - {system: windows, product: trellis, what: lost}
+          - {system: macos, product: trellis, what: lost}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

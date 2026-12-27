@@ -1,9 +1,9 @@
 """Proof for what Trellis keeps, on packages that CI built, and that Stem's program still works after the move.
 
-    proof.py linux DISTRO stem|trellis kept|lost|same
+    proof.py linux DISTRO stem|trellis kept|lost|same|unsaid
     proof.py macos|windows stem|trellis kept|lost
 
-same: the restore is on the same computer, so the license has to be missed.
+same: the restore is on the same computer, so the license has to be missed. unsaid: 0.60.0 does not have the sentence yet.
 
 Trellis's builds are named 0.37.0 to 0.40.0. 0.37.0 stands for the first release that everything updates from. 0.39.0 adds a
 column to its database, and 0.40.0 forgets the combined maps: the run has to name those, and nothing else.
@@ -22,7 +22,7 @@ import saved_files
 
 NAME = "stem" if "stem" in sys.argv else "trellis"
 common.FIRST = saved_files.FIRST = {"stem": "v0.58.0", "trellis": "v0.37.0"}[NAME]
-RUNS = dict(zip(("v0.58.0", "v0.59.0", "v0.60.0", "v0.61.0", "v0.62.0", "v0.37.0", "v0.38.0", "v0.39.0", "v0.40.0"), os.environ["BUILDS"].split(), strict=True))
+RUNS = dict(zip(("v0.58.0", "v0.59.0", "v0.60.0", "v0.61.0", "v0.62.0", "v0.63.0", "v0.37.0", "v0.38.0", "v0.39.0", "v0.40.0"), os.environ["BUILDS"].split(), strict=True))
 WORK = Path(os.environ["RUNNER_TEMP"]) / "proof"
 
 
@@ -45,7 +45,7 @@ def linux(distro: str, _: str, what: str) -> bool:
     import linux as script
 
     product = [p for p in script.PRODUCTS if p.name == NAME]
-    tags = {"stem kept": ("v0.59.0", "v0.60.0", "v0.58.0"), "stem same": ("v0.59.0", "v0.60.0", "v0.58.0"), "stem lost": ("v0.61.0", "v0.62.0", "v0.60.0", "v0.58.0"),
+    tags = {"stem kept": ("v0.59.0", "v0.63.0", "v0.58.0"), "stem same": ("v0.59.0", "v0.63.0", "v0.58.0"), "stem unsaid": ("v0.59.0", "v0.60.0", "v0.58.0"), "stem lost": ("v0.61.0", "v0.62.0", "v0.60.0", "v0.58.0"),
             "trellis kept": ("v0.38.0", "v0.39.0", "v0.37.0"), "trellis lost": ("v0.39.0", "v0.40.0", "v0.38.0", "v0.37.0")}[f"{NAME} {what}"]
     packages, browser = WORK / "packages", WORK / "browser"
     browser.mkdir(parents=True)
@@ -83,7 +83,8 @@ def linux(distro: str, _: str, what: str) -> bool:
     file = {"trellis": "surveys.db: format 10, then 11", "stem": "campaigns: format 1, then 2"}[NAME]
     # Stem's 0.61.0 already writes what 0.62.0 reads.
     from_ = {"trellis": ("v0.39.0", "v0.38.0", "v0.37.0"), "stem": ("v0.60.0", "v0.58.0")}[NAME]
-    expected = {f"stem: {saved_files.kept(saved_files.restored(old))}": "the trial: was wrong_device, is 20" for old in ("v0.59.0", "v0.58.0")} if what == "same" else {} if what != "lost" else {
+    unsaid = {f"stem: {saved_files.names_license(old)}": "State restored from" for old in ("v0.59.0", "v0.58.0")}
+    expected = unsaid if what == "unsaid" else unsaid | {f"stem: {saved_files.kept(saved_files.restored(old))}": "the trial: was wrong_device, is 20" for old in ("v0.59.0", "v0.58.0")} if what == "same" else {} if what != "lost" else {
         **{f"{NAME}: {saved_files.kept(when)}": lost for old in from_ for when in (f"after the upgrade from {old}", saved_files.restored(old))},
         f"{NAME}: {previous} is in format-releases.txt if it changed the format of a file": file}
     good = named(run, details, expected) and not missing and all(run.ran[name] for name in expected)
