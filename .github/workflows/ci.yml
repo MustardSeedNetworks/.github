@@ -147,6 +147,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/repo-checks/test-check-banned-vocabulary.py
+          python3 scripts/repo-checks/test-check-built-in-licenses.py
           python3 scripts/repo-checks/test-check-component-variants.py
           python3 scripts/repo-checks/test-check-output-escaping.py
           python3 scripts/repo-checks/test-check-playwright-pin.py
@@ -629,6 +630,7 @@ jobs:
           upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
           go-module: .github/actions/windows-msi-smoke/helper
           license: trellis/LICENSE
+          third-party-licenses: trellis/README.md
           binary: dist/trellisd.exe
           binary-name: trellisd.exe
           install-dir-name: Trellis
@@ -700,6 +702,7 @@ jobs:
           extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
           shortcut-args: open
           icon: 'true'
+          third-party-licenses: newer
 
       # msiexec's command line can choose the folder.
       - name: Install into a folder whose name needs quoting

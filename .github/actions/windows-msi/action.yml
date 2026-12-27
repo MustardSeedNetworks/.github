@@ -43,6 +43,10 @@ inputs:
     description: 'Path to the product''s license file, installed as LICENSE beside the executable.'
     required: false
     default: 'LICENSE'
+  third-party-licenses:
+    description: 'Path to the list of the software built into the product, installed as third-party-licenses.txt beside the executable; empty for none.'
+    required: false
+    default: ''
   go-module:
     description: 'Folder of the product''s go.mod, which names the roots version that the installer''s own program is built from.'
     required: false
@@ -196,6 +200,7 @@ runs:
         BINARY: ${{ inputs.binary }}
         BINARY_NAME: ${{ inputs.binary-name }}
         LICENSE_FILE: ${{ inputs.license }}
+        THIRD_PARTY_FILE: ${{ inputs.third-party-licenses }}
         INSTALL_DIR: ${{ inputs.install-dir-name }}
         DATA_DIR: ${{ inputs.data-dir-name }}
         SERVICE: ${{ inputs.service-name }}
@@ -235,6 +240,11 @@ runs:
         }
         if (-not (Test-Path -LiteralPath $env:BINARY -PathType Leaf)) { throw "binary '$env:BINARY' not found" }
         if (-not (Test-Path -LiteralPath $env:LICENSE_FILE -PathType Leaf)) { throw "license '$env:LICENSE_FILE' not found" }
+        $thirdParty = @()
+        if ($env:THIRD_PARTY_FILE) {
+          if (-not (Test-Path -LiteralPath $env:THIRD_PARTY_FILE -PathType Leaf)) { throw "third-party-licenses '$env:THIRD_PARTY_FILE' not found" }
+          $thirdParty = '-d', "ThirdPartySource=$((Resolve-Path -LiteralPath $env:THIRD_PARTY_FILE).Path)"
+        }
 
         # What the helper knows is fixed here: it takes no names from the command line.
         $product = [ordered]@{
@@ -293,7 +303,7 @@ runs:
           '-d', "NpcapVersion=$env:NPCAP_VERSION",
           '-o', $env:OUTPUT
         )
-        & wix @arguments
+        & wix @arguments @thirdParty
         if ($LASTEXITCODE -ne 0) { throw "wix build failed ($LASTEXITCODE)" }
 
     - name: Sign the MSI
