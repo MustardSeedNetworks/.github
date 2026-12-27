@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: 4253fa272128cf16558a551eca9b63fb30bb3aec
+          ref: c3f00b097cb2918cc0d82e48a462b5d659d07e04
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -39,7 +39,7 @@ jobs:
         shell: pwsh
         run: go test -v -count=1 -timeout 10m -run 'TestALaterRelease|TestAnUpdateThatWindowsInstaller|TestARequest|TestANewerRequest|TestAnInstallByHand|TestAnUpdateThatIs|TestAnAutomaticR' ./pkg/update
 
-      - name: The whole package, and the installer's helper
+      - name: The whole package, and the installer's helper, as the queue runs them
         if: ${{ !cancelled() }}
         shell: pwsh
-        run: go test -count=1 -timeout 30m ./pkg/update ./internal/...
+        run: go run ./scripts/testparts -parts 3 -split ./pkg/update go test -count=1 ./pkg/update ./internal/...
