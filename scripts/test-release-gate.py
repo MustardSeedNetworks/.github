@@ -191,6 +191,8 @@ class Judgement(unittest.TestCase):
                       macos.required(stem[macos], versions, True), windows.required(stem[windows], versions, set(), True)):
             self.assertIn("stem: the update gets as far as starting 0.55.0", names)
             self.assertIn("stem: sign-in works after an update that was undone", names)
+            self.assertIn("stem: Install can be pressed in Settings", names)
+            self.assertIn("stem: 0.54.0 updates itself to 0.55.0 from Settings", names)
 
 
 GH = """#!/bin/bash

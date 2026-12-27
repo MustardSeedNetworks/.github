@@ -36,6 +36,7 @@ from common import (
     SETUP_LINK,
     SIBLINGS_TTL,
     Report,
+    after_install,
     browser_result,
     by_hand,
     download,
@@ -509,6 +510,25 @@ systemctl daemon-reload; systemctl restart {product.service}""")
             self.start()
             self.first_run(product, self.install([product], 0))
             self.undo(product, update)
+            self.start()
+            self.first_run(product, self.install([product], 0))
+            self.press_install(product, releases)
+
+    def press_install(self, product: Product, releases: str) -> None:
+        """The previous release installs the new one when an administrator asks for it in Settings."""
+        old, new = map(plain, self.versions[product.name][:2])
+        unit = f"{product.service}-update.service"
+        # Looks for releases there; the button installs one.
+        looked = self.sh(f"{product.binary} update --mode check --source {releases} 2>&1")
+        pressed = self.browser(mode="update", product=product.name, origin=f"https://localhost:{product.port}", username=self.usernames.get(product.name, "admin"))
+        self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", f"{json.dumps(pressed)}\n{looked.stdout[-600:]}")
+        late = after_install(lambda: self.version(product), lambda: self.sh(f"systemctl is-active {unit}").stdout.strip() not in ("inactive", "failed"),
+                             old) if pressed["ok"] else ""
+        self.wait_up(product)
+        now = self.version(product)
+        self.check(not late and is_version(now, new), f"{product.name}: {old} updates itself to {new} from Settings",
+                   f"{now or 'nothing'} runs {late}\n{self.sh(f'journalctl --no-pager -n 30 -u {unit}').stdout[-1500:]}")
+        self.sign_in(product, "after an update from Settings")
 
     def refuse(self, product: Product) -> None:
         """From here on systemd cannot start the new release. /run/refused gets a line for each time it tried."""
@@ -652,9 +672,10 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
                        "an update that was cut off is settled after the boot", "sign-in works after an update that was cut off",
                        f"an update that was cut off is rolled back to {old}", "sign-in works after an update that was cut off was rolled back",
                        *first_run, f"the update gets as far as starting {new}",
-                       f"an update to {new} that does not start is undone, and {old} runs again", "sign-in works after an update that was undone"]
+                       f"an update to {new} that does not start is undone, and {old} runs again", "sign-in works after an update that was undone",
+                       *first_run, "Install can be pressed in Settings", f"{old} updates itself to {new} from Settings", "sign-in works after an update from Settings"]
         names += [f"{product.name}: {check}" for check in checks]
-        names += [f"install {product.name} new release"] * (5 if again else 4) + [f"install {product.name} older release"] + [f"install {product.name} previous release"] * (2 if manual else 3 if gate else 1)
+        names += [f"install {product.name} new release"] * (5 if again else 4) + [f"install {product.name} older release"] + [f"install {product.name} previous release"] * (2 if manual else 4 if gate else 1)
     names.append(f"After {'a purge' if distro == 'ubuntu' else 'an uninstall and deleting the data'}, the system is as it was before the install")
     return names + ["purge"] * (distro == "ubuntu")
 

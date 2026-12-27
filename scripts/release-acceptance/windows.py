@@ -37,6 +37,7 @@ from common import (
     SETUP_LINK,
     SIBLINGS_TTL,
     Report,
+    after_install,
     browser_result,
     by_hand,
     fetched_packages,
@@ -441,21 +442,10 @@ Restart-Service {product.service}""")
         if shell == "Settings":
             pressed = self.browser(product, "update")
             self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", json.dumps(pressed))
-            for _ in range(300):
-                if not pressed["ok"] or self.version(product) not in ("", was):
-                    break
-                time.sleep(1)
-            # The new version answers before the updater has judged it and may still undo it.
-            # One process can hand over to the next, so 10 seconds without any are the end.
-            quiet = 0
-            for _ in range(300):
-                quiet = 0 if self.updating(product) else quiet + 1
-                if quiet > 10:
-                    break
-                time.sleep(1)
-            else:
+            late = after_install(lambda: self.version(product), lambda: self.updating(product), was) if pressed["ok"] else ""
+            if late:
                 run.returncode = 1
-                run.stderr += "\nthe updater still runs after 5 minutes"
+                run.stderr += f"\n{late}"
             # It ran as a scheduled task, so what it said is only here.
             with contextlib.suppress(OSError):
                 run.stderr += "\n" + self.update_status(product)
