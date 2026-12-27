@@ -20,14 +20,14 @@ inputs:
       package-reachability, types-drift, untracked-todo,
       govulncheck, npm-audit, npm-deps, json-casing, openapi-drift, schema-drift,
       token-discipline, release-notes (the
-      pending-release gate), release-go, glibc.
+      pending-release gate), release-go, glibc, built-in-licenses.
       package-reachability, types-drift, openapi-drift, schema-drift, govulncheck and release-go need Go (and
-      types-drift Node) set up by the calling job.
+      types-drift Node) set up by the calling job. built-in-licenses needs Go and Python 3.11.
     required: true
   args:
     description: >-
-      Arguments for a single check, such as `dist` for release-go and glibc, or a tag
-      for release-notes. With args, `checks` must name exactly one check.
+      Arguments for a single check, such as `dist` for release-go and glibc, a tag
+      for release-notes, or `write` for built-in-licenses. With args, `checks` must name exactly one check.
     required: false
     default: ''
 
