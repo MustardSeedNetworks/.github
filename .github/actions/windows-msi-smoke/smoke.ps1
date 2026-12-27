@@ -492,9 +492,13 @@ function Assert-Installed($before) {
         }
     }
     if ($env:BOOT_TASK) {
-        $trigger = @((Get-ScheduledTask -TaskName $env:BOOT_TASK).Triggers)
-        if ($trigger.Count -ne 1 -or $trigger[0].CimClass.CimClassName -ne 'MSFT_TaskBootTrigger' -or $trigger[0].Delay -ne 'PT2M') {
-            throw "scheduled task '$env:BOOT_TASK' does not run two minutes after a start: $($trigger | Out-String)"
+        # Products on a later roots also run it every five minutes, without an end.
+        $boot, $other = @((Get-ScheduledTask -TaskName $env:BOOT_TASK).Triggers).Where({ $_.CimClass.CimClassName -eq 'MSFT_TaskBootTrigger' }, 'Split')
+        if ($boot.Count -ne 1 -or $boot[0].Delay -ne 'PT2M') {
+            throw "scheduled task '$env:BOOT_TASK' does not run two minutes after a start: $($boot | Out-String)"
+        }
+        if ($other.Count -gt 1 -or ($other.Count -and ($other[0].CimClass.CimClassName -ne 'MSFT_TaskTimeTrigger' -or $other[0].Repetition.Interval -ne 'PT5M' -or $other[0].Repetition.Duration))) {
+            throw "scheduled task '$env:BOOT_TASK' runs at times that it should not: $($other | Out-String)"
         }
         # With nothing to finish it has to succeed, and quietly.
         $result = Invoke-BootTask

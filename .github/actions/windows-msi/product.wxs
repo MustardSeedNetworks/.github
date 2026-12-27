@@ -49,6 +49,8 @@
            on when, and Report is the step after an uninstall. -->
       <Error Id="1721" Message="[HelperDidNotStart]" />
       <Error Id="1722" Message="[HelperFailed]" />
+      <!-- The window has one text for every language, so both are in it. -->
+      <ProgressText Action="KeepService" Message="Stopping the service. This can take a minute. / Deteniendo el servicio. Puede tardar un minuto." />
     </UI>
     <Property Id="HelperDidNotStart" Value="This computer did not let the installer's own program run, and nothing was changed. An administrator has to allow the program first." />
     <!-- CheckUndone borrows this text for its own answer. -->
