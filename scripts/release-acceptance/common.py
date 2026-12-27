@@ -28,6 +28,9 @@ OTHER_NAME = "other-name"
 # Prints the fingerprint of the certificate a port of this computer serves.
 FINGERPRINT = "import hashlib, ssl; print(hashlib.sha256(ssl.get_server_certificate(('localhost', {port})).encode()).hexdigest())"
 OLD_PROVENANCE, NEW_PROVENANCE = "-slsa-provenance.intoto.jsonl", "-provenance.intoto.jsonl"
+# From here on a release takes over the data of every earlier one.
+FIRST = "v1.0.0"
+CHANGED_A_FORMAT = HERE / "format-releases.txt"
 
 REACHABLE = "opened to other computers, its certificate covers the computer's new name"
 
@@ -254,13 +257,20 @@ def version_key(tag: str) -> tuple[int, ...]:
     return tuple(int(part) for part in plain(tag).split("."))
 
 
-def last_releases(repo: str, chosen: str | None, before: int = 1) -> tuple[str, ...]:
-    """The release before the one under test, the one under test, and with before=2 the one two before it.
+def changed_a_format(repo: str) -> set[str]:
+    """The releases after the first that changed what a data file looks like."""
+    lines = [line.split() for line in CHANGED_A_FORMAT.read_text(encoding="utf-8").splitlines() if line.strip() and not line.startswith("#")]
+    return {tag for name, tag in lines if name == repo}
 
-    By version, not by date: a release under test may be older than the latest one.
+
+def last_releases(repo: str, chosen: str | None, before: int = 1) -> tuple[str, ...]:
+    """The release before the one under test, the one under test, and the others whose data it has to take over.
+
+    With before=2, for Linux, those are the one two before it, the first one, and every one between that changed a data format.
+    With before=1 only the first one. By version, not by date: a release under test may be older than the latest one.
     """
     run = subprocess.run(["gh", "release", "list", "-R", f"MustardSeedNetworks/{repo}", "--exclude-drafts", "--exclude-pre-releases",
-                          "-L", "30", "--json", "tagName", "-q", ".[].tagName"], check=True, capture_output=True, text=True)
+                          "-L", "1000", "--json", "tagName", "-q", ".[].tagName"], check=True, capture_output=True, text=True)
     published = sorted((tag for tag in run.stdout.split() if re.fullmatch(r"v\d+\.\d+\.\d+", tag)), key=version_key, reverse=True)
     if not chosen and not published:
         raise SystemExit(f"::error::{repo} has no published release")
@@ -268,7 +278,8 @@ def last_releases(repo: str, chosen: str | None, before: int = 1) -> tuple[str, 
     earlier = [tag for tag in published if version_key(tag) < version_key(new)]
     if len(earlier) < before:
         raise SystemExit(f"::error::{repo} has {len(earlier)} published releases before {new}, and this run needs {before}")
-    return earlier[0], new, *earlier[1:before]
+    kept = {FIRST, *(changed_a_format(repo) if before > 1 else ())}
+    return earlier[0], new, *earlier[1:before], *(tag for tag in earlier[before:] if tag in kept)
 
 
 def version_in(package: Path) -> str:
@@ -281,7 +292,8 @@ def version_in(package: Path) -> str:
 
 def releases_in(folder: Path, before: int = 1) -> tuple[str, ...]:
     """The same, from a folder that fetch.py filled."""
-    return tuple((folder / name).read_text(encoding="utf-8").strip() for name in ("previous", "latest", "older")[:before + 1])
+    previous, new, *older = "\n".join((folder / name).read_text(encoding="utf-8").strip() for name in ("previous", "latest", "older")).split()
+    return previous, new, *(older if before > 1 else [tag for tag in older if tag == FIRST])
 
 
 def by_hand(folder: Path) -> bool:
@@ -290,7 +302,7 @@ def by_hand(folder: Path) -> bool:
     Releases built on roots 0.77 name that file anew. The release that starts
     with it has to be installed by hand, so refusing it is right.
     """
-    old, new = ({path.name for path in (folder / tag).glob("*.intoto.jsonl")} for tag in releases_in(folder))
+    old, new = ({path.name for path in (folder / tag).glob("*.intoto.jsonl")} for tag in releases_in(folder)[:2])
     return bool(old) and all(name.endswith(OLD_PROVENANCE) for name in old) and new == {name.replace(OLD_PROVENANCE, NEW_PROVENANCE) for name in old}
 
 
@@ -328,27 +340,32 @@ def pairs(values: list[str]) -> dict[str, str]:
 
 
 def packages_under_test(name: str, repo: str, tags: tuple[str, ...], run_id: str | None, pattern: str, artifact: str,
-                        work: Path) -> tuple[Path, Path]:
-    """The package to upgrade from and the one under test: two releases, or the
-    latest release and what the release dry run run_id built."""
+                        work: Path) -> tuple[Path, ...]:
+    """The package to upgrade from, the one under test, and that of the first release: published ones, or for the one
+    under test what the release dry run run_id built. That one follows the latest release."""
     found = []
-    for tag in tags[1:] if run_id else tags:
+    previous, new, *first = tags
+    if run_id:
+        previous, first = new, [tag for tag in (previous, *first) if tag == FIRST]
+    for tag in (previous, *([] if run_id else [new]), *first):
         into = work / "packages" / name / tag
         download(repo, tag, [pattern], into)
         found.append(the_package(into, pattern))
     if run_id:
         into = work / "packages" / name / run_id
         subprocess.run(["gh", "run", "download", run_id, "-R", f"MustardSeedNetworks/{repo}", "-p", artifact, "-D", str(into)], check=True)
-        found.append(next(path for path in into.rglob("*") if path.suffix == Path(pattern).suffix))
-    print(f"{name}: {found[0].name} -> {found[1].name}", flush=True)
-    return found[0], found[1]
+        found.insert(1, next(path for path in into.rglob("*") if path.suffix == Path(pattern).suffix))
+    return announced(name, found)
 
 
-def fetched_packages(name: str, folder: Path, pattern: str) -> tuple[Path, Path]:
+def announced(name: str, packages: list[Path]) -> tuple[Path, ...]:
+    print(f"{name}: {', '.join(old.name for old in (packages[0], *packages[2:]))} -> {packages[1].name}", flush=True)
+    return tuple(packages)
+
+
+def fetched_packages(name: str, folder: Path, pattern: str) -> tuple[Path, ...]:
     """packages_under_test, from a folder that fetch.py filled."""
-    old, new = (the_package(folder / tag, pattern) for tag in releases_in(folder))
-    print(f"{name}: {old.name} -> {new.name}", flush=True)
-    return old, new
+    return announced(name, [the_package(folder / tag, pattern) for tag in releases_in(folder)])
 
 
 def prepare_browser(work: Path) -> Path:

@@ -1,0 +1,8 @@
+# Releases after v1.0.0 that changed the format of a file or a database a product keeps, one a line,
+# such as: stem v1.4.0
+#
+# Every later release is updated to from each of them, from v1.0.0 and from the two before it, so that
+# somebody who skips releases keeps their data. The run after such a release is red until it is here.
+#
+# A product's gate uses the version of this repository that the product pins. Add the line here, then
+# raise that product's pin before its next release.

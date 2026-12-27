@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetches a release that is still a draft, and the two before it, for the gate.
+"""Fetches a release that is still a draft, and those it is updated from, for the gate.
 
     fetch.py --repo stem --tag v0.55.0 --into DIR
 
@@ -21,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from common import NEW_PROVENANCE, OLD_PROVENANCE, download, last_releases
+from common import FIRST, NEW_PROVENANCE, OLD_PROVENANCE, download, last_releases
 
 # The installers a gate runs, with everything the products check them by. It does
 # not install the release's other files: the packages for arm64 on Linux and
@@ -61,15 +61,15 @@ def main() -> int:
     parser.add_argument("--tag", help="the release to test (default: the latest one published)")
     parser.add_argument("--into", type=Path, required=True)
     args = parser.parse_args()
-    previous, new, older = last_releases(args.repo, args.tag, before=2)
-    listed = {tag: assets(args.repo, tag) for tag in (previous, older, new)}
+    previous, new, *older = last_releases(args.repo, args.tag, before=2)
+    listed = {tag: assets(args.repo, tag) for tag in (previous, *older, new)}
     go_mod = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw", f"repos/MustardSeedNetworks/{args.repo}/contents/go.mod?ref={new}"],
                             check=True, capture_output=True, text=True).stdout
     if wrong := misnamed(args.repo, go_mod, {line.split(" ")[0] for line in listed[new].splitlines()}):
         print(f"::error::{args.repo} {new}: {wrong}")
         return 1
-    # Only the Linux run starts from the older one.
-    for tag, patterns in ((previous, PATTERNS), (older, LINUX), (new, PATTERNS)):
+    # Only the Linux run starts from the older ones, all three from the first.
+    for tag, patterns in ((previous, PATTERNS), *((tag, PATTERNS if tag == FIRST else LINUX) for tag in older), (new, PATTERNS)):
         download(args.repo, tag, patterns, args.into / tag)
         print(tag, *sorted(path.name for path in (args.into / tag).iterdir()), sep="\n  ")
         digests = dict(line.split(" ") for line in listed[tag].splitlines())
@@ -82,7 +82,7 @@ def main() -> int:
     if os.environ.get("GITHUB_ACTIONS") == "true":
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
             print("assets<<END-OF-ASSETS", listed[new], "END-OF-ASSETS", sep="\n", file=out)
-    for name, tag in (("previous", previous), ("latest", new), ("older", older)):
+    for name, tag in (("previous", previous), ("latest", new), ("older", "\n".join(older))):
         (args.into / name).write_text(tag + "\n", encoding="utf-8")
     return 0
 
