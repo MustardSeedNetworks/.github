@@ -23,7 +23,6 @@ BASE = "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/i
 IMAGE, SUMS = "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2", "Fedora-Cloud-45-1.4-x86_64-CHECKSUM"
 PORT = 2222
 PACKAGES = "hostapd wpa_supplicant NetworkManager-wifi dnsmasq iw tcpdump podman wireless-regdb"
-PAUSES = "2 0 0.5 1 1.5 3 4 6"
 
 HOLD = r"""
 #include <linux/module.h>
@@ -168,14 +167,14 @@ class Machine:
         good = got["ip route"] >= 0 and got["ip link"] >= 0 and not got.get("stuck")
         return good, f"login and answers {took:.1f} s {json.dumps(got)}"
 
-    def step(self, loads: list[str], seconds: int, rounds: int) -> bool:
+    def step(self, loads: list[str], seconds: int, rounds: int, pauses: str) -> bool:
         """Whether the machine is still well afterwards."""
         name = "+".join(loads)
         if "sweep" in name:
-            seconds = 6000
+            seconds = 7500
         self.record(f"=== {name}, {seconds} s")
         for load in loads:
-            self.must(f"sudo systemctl reset-failed load-{load} 2>/dev/null; sudo systemd-run --quiet --collect --unit=load-{load} python3 /var/tmp/guest.py {load} {seconds} {rounds} {PAUSES}")
+            self.must(f"sudo systemctl reset-failed load-{load} 2>/dev/null; sudo systemd-run --quiet --collect --unit=load-{load} python3 /var/tmp/guest.py {load} {seconds} {rounds} {pauses}")
         end, bad_since = time.monotonic() + seconds, 0.0
         while time.monotonic() < end + 150:
             good, what = self.health(thorough=False)
@@ -243,6 +242,7 @@ def main() -> int:
     parser.add_argument("--plan", required=True)
     parser.add_argument("--minutes", type=float, default=10)
     parser.add_argument("--rounds", type=int, default=50, help="sweeps for each pause")
+    parser.add_argument("--pauses", default="2 0 0.5 1 1.5 3 4 6 7 8 10", help="seconds between two sweeps")
     parser.add_argument("--debug", action="store_true", help="Fedora's kernel with lock checking")
     parser.add_argument("--kernel", default="7.3.11-300.fc45")
     parser.add_argument("--seed", type=Path, required=True)
@@ -260,7 +260,7 @@ def main() -> int:
             say(f"step {number} of {len(steps)}")
             if step in ("control-hold", "control-order"):
                 (machine.hold if step == "control-hold" else machine.order)()
-            elif not machine.step(step.split("+"), int(args.minutes * 60), args.rounds):
+            elif not machine.step(step.split("+"), int(args.minutes * 60), args.rounds, args.pauses):
                 break
         (record.folder / "dmesg.txt").write_text(machine.ssh("sudo dmesg", 60)[1])
         (record.folder / "journal.txt").write_text(machine.ssh("sudo journalctl -b --no-pager -u seed -u NetworkManager | grep -vi 'code' | tail -3000", 60)[1])

@@ -217,7 +217,7 @@ def load_containers(end: float) -> None:
 def load_sweep(order: str, rounds: str, pauses: list[str]) -> None:
     client = (WORK / "client").read_text()
     log = WORK / "sweep.log"
-    must(f"bash /var/tmp/sweep.sh {client} {rounds} {order} {' '.join(pauses)} > {log} 2>&1", 6000)
+    must(f"bash /var/tmp/sweep.sh {client} {rounds} {order} {' '.join(pauses)} > {log} 2>&1", 7500)
     said = log.read_text()
     for what in re.findall(r"take (link=\S+ p2p=\w*)", said):
         count(f"taken with {what}")

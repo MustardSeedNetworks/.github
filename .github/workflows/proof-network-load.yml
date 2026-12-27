@@ -11,13 +11,16 @@ jobs:
   load:
     name: Load ${{ matrix.number }}
     runs-on: ubuntu-latest
-    timeout-minutes: 110
+    timeout-minutes: 140
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
         include:
-          - {number: 1, minutes: 1, rounds: 3, debug: "--debug", plan: "control-hold,sweep.monitor-last,sweep.link-last,sweep.monitor-last+namespaces,control-order"}
+          - {number: 1, rounds: 50, plan: "control-hold,sweep.monitor-last"}
+          - {number: 2, rounds: 50, plan: "sweep.monitor-last+namespaces"}
+          - {number: 3, rounds: 50, plan: "sweep.link-last"}
+          - {number: 4, rounds: 12, debug: "--debug", pauses: "7 8 10 12", plan: "sweep.monitor-last,sweep.link-last,sweep.monitor-last+namespaces,control-order"}
     steps:
       - name: Look for KVM
         run: '[ -c /dev/kvm ] || { echo "::error::no /dev/kvm on this runner"; exit 1; }'
@@ -35,10 +38,10 @@ jobs:
       - name: Run the load
         env:
           PLAN: ${{ matrix.plan }}
-          MINUTES: ${{ matrix.minutes }}
           ROUNDS: ${{ matrix.rounds }}
+          PAUSES: ${{ matrix.pauses || '2 0 0.5 1 1.5 3 4 6 7 8 10' }}
           DEBUG: ${{ matrix.debug }}
-        run: sudo python3 -u scripts/network-load/run.py --plan "$PLAN" --minutes "$MINUTES" --rounds "$ROUNDS" ${DEBUG:+"$DEBUG"} --seed "$(find packages -name 'seed-*.x86_64.rpm')" --work "$PWD/load"
+        run: sudo python3 -u scripts/network-load/run.py --plan "$PLAN" --rounds "$ROUNDS" --pauses "$PAUSES" ${DEBUG:+"$DEBUG"} --seed "$(find packages -name 'seed-*.x86_64.rpm')" --work "$PWD/load"
       - name: Pack the results
         if: always()
         run: |
