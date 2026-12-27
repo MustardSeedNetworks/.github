@@ -1,0 +1,84 @@
+name: Proof, folders are checked before the service stops
+on:
+  push:
+    branches: [proof/msi-folders]
+permissions:
+  contents: read
+concurrency:
+  group: proof-msi-folders
+  cancel-in-progress: true
+jobs:
+  proof:
+    name: ${{ matrix.product }} ${{ matrix.old }} to ${{ matrix.new }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - {product: niac, repo: niac-go, title: NiAC, service: NiACSimulator, port: "8445", code: EFE13CD1-D0A3-4C3F-8472-45E4B792E7BE, old: 0.163.0, new: 0.164.0, backups: ""}
+          - {product: seed, repo: seed, title: Seed, service: SeedNetworkDiagnostics, port: "8443", code: 30FD0766-C044-453A-8E22-0E96F336FEDE, old: 0.309.0, new: 0.310.0, backups: data}
+          - {product: niac, repo: niac-go, old: 0.162.0, new: 0.163.0, published: "--published"}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PRODUCT: ${{ matrix.product }}
+      REPO: ${{ matrix.repo }}
+      OLD: ${{ matrix.old }}
+      NEW: ${{ matrix.new }}
+      PUBLISHED: ${{ matrix.published }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.14.0"
+          package-manager-cache: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .github/actions/windows-msi-smoke/helper/go.mod
+          cache: false
+      - name: Fetch the releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download "v$OLD" -R "MustardSeedNetworks/$REPO" -p "$PRODUCT-$OLD-windows-amd64.msi" -D old
+          if [ -n "$PUBLISHED" ]; then
+            gh release download "v$NEW" -R "MustardSeedNetworks/$REPO" -p "$PRODUCT-$NEW-windows-amd64.msi" -D new
+          else
+            gh release download "v$NEW" -R "MustardSeedNetworks/$REPO" -p "$PRODUCT-$NEW-windows-amd64.zip" -D zip
+            unzip -o -q "zip/$PRODUCT-$NEW-windows-amd64.zip" -d unpacked
+            mkdir -p new
+            find unpacked -name "$PRODUCT.exe" -exec cp {} "$PRODUCT.exe" \;
+          fi
+          ls -l old new "$PRODUCT.exe" || true
+      # The released program in a package with the new step.
+      - name: Package the newer release with the new installer
+        if: ${{ !matrix.published }}
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: ${{ matrix.title }}
+          version: ${{ matrix.new }}
+          upgrade-code: ${{ matrix.code }}
+          go-module: .github/actions/windows-msi-smoke/helper
+          binary: ${{ matrix.product }}.exe
+          binary-name: ${{ matrix.product }}.exe
+          install-dir-name: ${{ matrix.title }}
+          data-dir-name: ${{ matrix.title }}
+          backup-dir-name: ${{ matrix.backups }}
+          service-name: ${{ matrix.service }}
+          service-display-name: ${{ matrix.title }}
+          service-description: ${{ matrix.title }} by Mustard Seed Networks
+          port: ${{ matrix.port }}
+          npcap: 'true'
+          update-task-name: ${{ matrix.title }} Update
+          update-task-args: update --scheduled
+          boot-task-name: ${{ matrix.title }} Update after start
+          boot-task-args: update --settle
+          shortcut-args: open
+          output: new/${{ matrix.product }}-${{ matrix.new }}-windows-amd64.msi
+      - name: Install by hand
+        shell: bash
+        run: |
+          python -u scripts/release-acceptance/folders_first.py --product "$PRODUCT" --old "old/$PRODUCT-$OLD-windows-amd64.msi" --new "new/$PRODUCT-$NEW-windows-amd64.msi" ${PUBLISHED:+"$PUBLISHED"}
