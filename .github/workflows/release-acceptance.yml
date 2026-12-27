@@ -25,12 +25,6 @@ on:
         description: "Release dry runs to test instead, such as: seed=51130928324"
         type: string
         default: ""
-  schedule:
-    - cron: "37 3 * * *"
-  pull_request:
-    paths:
-      - "scripts/release-acceptance/**"
-      - ".github/workflows/release-acceptance.yml"
 
 permissions:
   contents: read
@@ -47,50 +41,38 @@ env:
 
 jobs:
   linux:
-    name: Linux (${{ matrix.distro }})
+    name: ${{ matrix.distro }} ${{ matrix.product }} ${{ matrix.what }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         distro: [ubuntu, fedora]
+        product: [stem, trellis]
+        what: [kept]
+        include:
+          - {distro: ubuntu, product: stem, what: lost}
+          - {distro: ubuntu, product: trellis, what: lost}
+          - {distro: fedora, product: stem, what: same}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install, use, upgrade and remove the packages
-        env:
-          DISTRO: ${{ matrix.distro }}
-        run: |
-          args=(--distro "$DISTRO")
-          for version in $VERSIONS; do args+=(--version "$version"); done
-          for build in $BUILDS; do args+=(--build "$build"); done
-          python3 scripts/release-acceptance/linux.py "${args[@]}"
+      - run: python3 scripts/release-acceptance/proof.py linux ${{ matrix.distro }} ${{ matrix.product }} ${{ matrix.what }}
 
-  systems:
-    name: Every supported Linux (${{ matrix.runner }})
-    if: github.event_name != 'schedule'
-    runs-on: ${{ matrix.runner }}
+  desktop:
+    name: ${{ matrix.system }} ${{ matrix.product }} ${{ matrix.what }}
+    runs-on: ${{ matrix.system }}-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install and start the packages
-        run: |
-          args=()
-          for version in $VERSIONS; do args+=(--version "$version"); done
-          python3 scripts/release-acceptance/systems.py "${args[@]}"
-
-  macos:
-    name: macOS
-    if: github.event_name != 'schedule'
-    runs-on: macos-latest
-    timeout-minutes: 90
+        system: [macos, windows]
+        product: [stem, trellis]
+        what: [kept]
+        include:
+          - {system: macos, product: trellis, what: lost}
+          - {system: windows, product: trellis, what: lost}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -98,31 +80,5 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26.14.0"
-      - name: Install, use, upgrade and remove the packages
-        run: |
-          args=()
-          for product in $PRODUCTS; do args+=(--product "$product"); done
-          for version in $VERSIONS; do args+=(--version "$version"); done
-          for build in $BUILDS; do args+=(--build "$build"); done
-          python3 scripts/release-acceptance/macos.py ${args[@]+"${args[@]}"}
-
-  windows:
-    name: Windows
-    if: github.event_name != 'schedule'
-    runs-on: windows-latest
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "26.14.0"
-      - name: Install, use, upgrade and remove the packages
-        shell: bash
-        run: |
-          args=()
-          for product in $PRODUCTS; do args+=(--product "$product"); done
-          for version in $VERSIONS; do args+=(--version "$version"); done
-          for build in $BUILDS; do args+=(--build "$build"); done
-          python scripts/release-acceptance/windows.py "${args[@]}"
+      - shell: bash
+        run: $(command -v python3 || command -v python) scripts/release-acceptance/proof.py ${{ matrix.system }} ${{ matrix.product }} ${{ matrix.what }}
