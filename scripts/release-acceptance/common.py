@@ -139,6 +139,16 @@ class Report:
         """A new certificate has to be trusted again on every computer, so an upgrade keeps the one there is."""
         self.check(bool(was) and now == was, f"{name}: {kept_certificate(old)}", f"it served {was or 'none'} and serves {now or 'none'}")
 
+    def read_switcher(self, name: str, got: dict[str, object], ports: dict[int, str]) -> set[str]:
+        """The products the app switcher of a product lists, from browser.ts's answer."""
+        self.check(bool(got["ok"]), f"{name}: the app switcher opens", json.dumps(got))
+        if "noButton" in got:
+            # A server that lists nobody and a page that keeps the button back look alike from outside.
+            print(f"      {name} shows no app switcher: {got['noButton']}", flush=True)
+        links = got.get("detail", [])
+        names = {f"https://localhost:{port}": product for port, product in ports.items()}
+        return {names.get(str(link).rstrip("/"), str(link)) for link in links} if got["ok"] and isinstance(links, list) else set()
+
     def switchers(self, lists: dict[str, set[str]]) -> None:
         """Checks what each product's app switcher lists, by product name.
 
