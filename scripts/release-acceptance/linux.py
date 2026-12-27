@@ -122,6 +122,9 @@ LISTEN = {
     "trellis": f"Environment=TRELLIS_ADDR={OWN_ADDRESS}:8446",
 }
 
+START_SIMULATION = "niac simulation start minimal -i sim0 --attachment-mode direct --approve-interface --session gate"
+STOP_SIMULATION = "niac simulation stop gate 2>&1"
+
 # A desktop user whose browser records the address it was asked to open.
 DESKTOP_USER = """
 RUN useradd -m desk && printf '#!/bin/sh\\necho "$1" >> /tmp/opened\\n' > /usr/local/bin/record-browser \\
@@ -510,11 +513,16 @@ systemctl daemon-reload; systemctl restart {product.service}""")
             # An updater swaps directories in one step where the file system can, and moves them one by one where it cannot.
             print(f"{self.distro}: the data is on {self.sh('stat -f -c %T /var/lib').stdout.strip()}", flush=True)
             self.first_run(product, self.install([product], 0))
+            if product.name == "niac":
+                self.simulating(product, update)
             run = self.sh(update, timeout=1200)
             self.wait_up(product)
             now = self.version(product)
             self.check(run.returncode == 0 and is_version(now, new), f"{product.name}: {old} updates itself to {new}", f"{now or 'nothing'} runs\n{run.stdout[-1500:]}")
             self.sign_in(product, "after it updated itself")
+            if product.name == "niac":
+                self.check(self.simulation(), f"{product.name}: the same simulation starts again after the update", self.sh("niac status 2>&1").stdout)
+                self.sh(STOP_SIMULATION)
             self.roll_back(product, "an update")
             self.cut_off(product, update)
             # On a system of its own, so that this runs whatever happened above.
@@ -556,6 +564,34 @@ systemctl daemon-reload; systemctl restart {product.service}""")
         self.check(not late and is_version(now, new), f"{product.name}: {old} updates itself to {new} from Settings",
                    f"{now or 'nothing'} runs {late}\n{self.sh(f'journalctl --no-pager -n 30 -u {unit}').stdout[-1500:]}")
         self.sign_in(product, "after an update from Settings")
+
+    def simulation(self) -> bool:
+        """Starts NIAC's smallest scenario on an interface of its own."""
+        return self.sh(f"""ip link show sim0 >/dev/null 2>&1 || ip link add sim0 type veth peer name sim1
+ip link set sim0 up; ip link set sim1 up
+{START_SIMULATION}""").returncode == 0 and self.running_for() >= 0
+
+    def running_for(self) -> float:
+        """The seconds that a simulation has run, or less than none if there is none."""
+        try:
+            status = json.loads(self.sh("niac status --json").stdout)
+            return float(status["uptime_seconds"]) if status["running"] else -1
+        except (ValueError, KeyError, TypeError):
+            return -1
+
+    def simulating(self, product: Product, update: str) -> None:
+        """An update would end a running simulation, so it waits until somebody stops it."""
+        if not self.check(self.simulation(), f"{product.name}: a simulation starts", self.sh(f"{START_SIMULATION} 2>&1; niac status 2>&1").stdout):
+            return
+        time.sleep(3)
+        was, pid, ran = self.version(product), self.main_pid(product), self.running_for()
+        run = self.sh(update, timeout=1200)
+        now = self.running_for()
+        self.check(run.returncode != 0 and "a simulation is running" in run.stdout and self.version(product) == was,
+                   f"{product.name}: an update refuses while a simulation runs", f"it exited {run.returncode}\n{run.stdout[-800:]}")
+        self.check(now > ran >= 0 and self.main_pid(product) == pid, f"{product.name}: the simulation runs on after that", f"for {ran} seconds before, {now} after")
+        stopped = self.sh(STOP_SIMULATION)
+        self.check(stopped.returncode == 0 and self.running_for() < 0, f"{product.name}: the simulation can be stopped", stopped.stdout)
 
     def refuse(self, product: Product) -> None:
         """From here on systemd cannot start the new release. /run/refused gets a line for each time it tried."""
@@ -706,6 +742,9 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
                        *first_run, f"the update gets as far as starting {new}",
                        f"an update to {new} that does not start is undone, and {old} runs again", "sign-in works after an update that was undone",
                        *first_run, "Install can be pressed in Settings", f"{old} updates itself to {new} from Settings", "sign-in works after an update from Settings"]
+            if product.name == "niac":
+                checks += ["a simulation starts", "an update refuses while a simulation runs", "the simulation runs on after that",
+                           "the simulation can be stopped", "the same simulation starts again after the update"]
             if own_address(distro, product):
                 checks.append("it listens on an address of its own, and nowhere else")
         names += [f"{product.name}: {check}" for check in checks]
