@@ -525,6 +525,10 @@ $id""")
         subprocess.run(["msiexec.exe", "/a", str(package), "/qn", f"TARGETDIR={folder}"], check=True, timeout=600)
         return next(folder.rglob((PROGRAMS / product.binary).name))
 
+    def unfinished(self) -> list[str]:
+        """The folders of updates that were cut off and are not settled yet."""
+        return [str(path.parent) for root in (PROGRAMS, DATA) for depth in (".*-update-*", "*/.*-update-*") for path in root.glob(f"{depth}/attempt.json")]
+
     def install_after_undo(self, product: Product, releases: Path) -> None:
         """The updater ends while it undoes the update, and an administrator installs the new release. That one stays, with what it saves."""
         new = self.packages[product.name][1]
@@ -538,7 +542,7 @@ $id""")
                 if "rolling back" in line:
                     run.kill()
             run.wait(timeout=60)
-        unfinished = [path.parent.name for root in (PROGRAMS, DATA) for depth in (".*-update-*", "*/.*-update-*") for path in root.glob(f"{depth}/attempt.json")]
+        unfinished = self.unfinished()
         ok, detail = self.msi("/i", new)
         self.wait_up(product)
         # A file of the person who runs this would keep the service from starting again.
@@ -548,14 +552,16 @@ $id""")
         # The nightly run, what comes after a start of the computer, and a restart.
         for option in ("--scheduled", "--settle"):
             later = subprocess.run([program, "update", option], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
-            output += later.stdout + later.stderr
+            output += f"{later.stdout}{later.stderr}update {option} exited {later.returncode}\n"
+        left = self.unfinished()
         self.ps(f"Restart-Service {product.service}")
         self.wait_up(product)
         now = self.version(product)
         kept = saved.exists() and saved.read_text(encoding="utf-8") == product.name
-        self.check(run.returncode != 0 and bool(unfinished) and ok and is_version(now, wanted) and kept,
+        self.check(run.returncode != 0 and bool(unfinished) and ok and not left and is_version(now, wanted) and kept,
                    f"{product.name}: {wanted} installed by hand after an undone update stays, with its data",
-                   f"the update exited {run.returncode} and left {unfinished or 'no mark'}, {now or 'nothing'} runs, the file is {'there' if kept else 'gone'}\n"
+                   f"the update exited {run.returncode} and left {unfinished or 'no mark'}, the later runs {'did not settle it' if left else 'settled it'}, "
+                   f"{now or 'nothing'} runs, the file is {'there' if kept else 'gone'}\n"
                    f"{detail[-400:]}\n{output[-1800:]}{self.service_errors(product)}")
         self.sign_in(product, "after that install by hand")
 

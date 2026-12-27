@@ -628,7 +628,8 @@ systemctl daemon-reload""")
         new = plain(self.versions[product.name][1])
         self.sh("touch /run/refuse-all")
         run = self.sh(update, timeout=1200)
-        unfinished = self.sh(f"find /var/lib -maxdepth 4 -path '*/.{product.binary}-update-*/attempt.json'").stdout.strip()
+        find = f"find /var/lib -maxdepth 4 -path '*/.{product.binary}-update-*/attempt.json'"
+        unfinished = self.sh(find).stdout.strip()
         self.sh(f"rm /run/refuse-all {self.refusal(product)} && systemctl daemon-reload && systemctl reset-failed {product.service}")
         self.install([product], 1)
         self.wait_up(product)
@@ -637,10 +638,11 @@ systemctl daemon-reload""")
         nightly = self.sh(f"""for unit in {product.service}-update {product.service}-update-boot; do systemctl start $unit.service; done
 systemctl restart {product.service}; journalctl --no-pager -n 30 -u {product.service}-update -u {product.service}-update-boot""", timeout=1200)
         self.wait_up(product)
-        now = self.version(product)
-        self.check(run.returncode != 0 and bool(unfinished) and is_version(now, new) and self.sh(kept).returncode == 0,
+        now, left = self.version(product), self.sh(find).stdout.strip()
+        self.check(run.returncode != 0 and bool(unfinished) and not left and is_version(now, new) and self.sh(kept).returncode == 0,
                    f"{product.name}: {new} installed by hand after an undone update stays, with its data",
-                   f"the update exited {run.returncode} and left {unfinished or 'no mark'}, {now or 'nothing'} runs\n{run.stdout[-700:]}\n{nightly.stdout[-900:]}")
+                   f"the update exited {run.returncode} and left {unfinished or 'no mark'}, the later runs {'did not settle it' if left else 'settled it'}, "
+                   f"{now or 'nothing'} runs\n{run.stdout[-700:]}\n{nightly.stdout[-900:]}")
         self.sign_in(product, "after that install by hand")
 
     def cut_off(self, product: Product, update: str) -> None:
