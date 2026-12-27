@@ -169,6 +169,19 @@ async function installUpdate(page: Page, request: Request): Promise<void> {
   await page.getByTestId(steps.requested).waitFor({ timeout: STEP_TIMEOUT });
 }
 
+/** What the page was told about the other products, and where the pointer and the focus were. */
+async function withoutSwitcher(page: Page, answers: string[]): Promise<string> {
+  const at = await page.evaluate(() => {
+    const rail = document.querySelector('aside');
+    return {
+      pointerInRail: rail?.matches(':hover') ?? null,
+      focusInRail: rail?.contains(document.activeElement) ?? null,
+      heard: localStorage.getItem('msn-fleet-siblings'),
+    };
+  });
+  return JSON.stringify({ answers, ...at });
+}
+
 async function readSwitcher(page: Page): Promise<string[]> {
   // The rail and its phone drawer both hold the button; one of them shows.
   // It is not there at all when no other product runs, so its absence is an answer.
@@ -233,18 +246,28 @@ async function main(): Promise<void> {
   }
   const browser = await chromium.launch();
   const page = await browser.newPage({ ignoreHTTPSErrors: request.ignoreCertificate });
+  const siblings: string[] = [];
+  page.on('response', async (response) => {
+    if (!response.url().endsWith('/api/v1/fleet/siblings')) return;
+    const body = await response.text().catch(() => 'no body');
+    siblings.push(`${response.status()} ${body.trim().slice(0, 400)}`);
+  });
   try {
     let detail: string[] = [];
+    let noButton: string | undefined;
     let { username } = request;
     if (request.mode === 'setup') {
       username = await setUp(page, request);
     } else {
       await signIn(page, request);
-      if (request.mode === 'switcher') detail = await readSwitcher(page);
+      if (request.mode === 'switcher') {
+        detail = await readSwitcher(page);
+        if (detail.length === 0) noButton = await withoutSwitcher(page, siblings);
+      }
       if (request.mode === 'scenario') detail = await saveScenario(page, request);
       if (request.mode === 'update') await installUpdate(page, request);
     }
-    process.stdout.write(`${JSON.stringify({ ok: true, username, detail })}\n`);
+    process.stdout.write(`${JSON.stringify({ ok: true, username, detail, noButton })}\n`);
   } catch (error) {
     // The address bar and an error's call log can hold the setup code.
     const redact = (text: string) => text.replace(/code=[A-Za-z0-9-]+/g, 'code=REDACTED');
