@@ -13,10 +13,13 @@ jobs:
       matrix:
         include:
           - {product: seed, fault: ""}
-          - {product: stem, fault: "1"}
+          - {product: seed, fault: "1"}
+          - {product: stem, fault: "1", without: "1"}
     env:
       PRODUCT: ${{ matrix.product }}
-      FAULT: ${{ matrix.fault }}
+      # Stem 0.57.0 cannot settle an update that 0.56.0 began, so its run fails without older data.
+      FAULT: ${{ !matrix.without && matrix.fault || '' }}
+      RED: ${{ matrix.fault }}
       GH_TOKEN: ${{ github.token }}
       PYTHONUTF8: "1"
     steps:
@@ -33,8 +36,28 @@ jobs:
           python scripts/release-acceptance/fetch.py --repo $env:PRODUCT --into releases | Out-Null
           python -u scripts/release-acceptance/by_hand_windows.py --product $env:PRODUCT --releases "$PWD/releases"
           $failed = $LASTEXITCODE
-          if ($env:FAULT) {
+          if ($env:RED) {
             if ($failed) { exit 0 }
-            Write-Output "::error::the check passes when older data comes back"; exit 1
+            Write-Output "::error::the check passes although it has to fail"; exit 1
           }
           exit $failed
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install by hand after an undone update, for all four products
+        run: |
+          code=0
+          for repo in seed stem niac-go trellis; do
+            python3 scripts/release-acceptance/fetch.py --repo "$repo" --into "releases-$repo" > /dev/null
+            python3 scripts/release-acceptance/by_hand_proof.py --distro ubuntu --product "${repo%-go}" --releases "$PWD/releases-$repo" --work "$PWD/work-$repo" || code=1
+          done
+          if FAULT=1 python3 scripts/release-acceptance/by_hand_proof.py --distro ubuntu --product seed --releases "$PWD/releases-seed" --work "$PWD/work-fault"; then
+            echo "::error::the check passes when older data comes back"; code=1
+          fi
+          exit $code
