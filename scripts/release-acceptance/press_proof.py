@@ -18,6 +18,8 @@ def on_linux(run, releases, manual):
         if FAULT:
             unit = f"{product.service}-update.path"
             print(run.sh(f"systemctl stop {unit}; systemctl mask --runtime {unit} 2>&1; systemctl is-active {unit}").stdout)
+        if linux.own_address(run.distro, product):
+            run.listen_on_own_address(product)
         press(run, product, releases)
 
 

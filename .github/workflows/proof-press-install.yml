@@ -14,16 +14,45 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Press Install in all four products, then in one without its trigger
+      - name: Press Install in products that listen on an address of their own, then in one that cannot do it
         run: |
           code=0
-          for product in stem seed niac trellis; do
+          for product in stem niac trellis; do
             repo=$product; [ "$product" = niac ] && repo=niac-go
-            distro=ubuntu; [ "$product" = seed ] && distro=fedora
-            python3 scripts/release-acceptance/fetch.py --repo "$repo" --into "releases-$product" &&
-              python3 scripts/release-acceptance/press_proof.py --distro "$distro" --product "$product" --releases "$PWD/releases-$product" --work "$PWD/work-$product" || code=1
+            python3 scripts/release-acceptance/fetch.py --repo "$repo" --into "releases-$product" > /dev/null &&
+              python3 scripts/release-acceptance/press_proof.py --distro fedora --product "$product" --releases "$PWD/releases-$product" --work "$PWD/work-$product" || code=1
           done
-          if FAULT=1 python3 scripts/release-acceptance/press_proof.py --distro ubuntu --product stem --releases "$PWD/releases-stem" --work "$PWD/work-fault"; then
+          # NIAC 0.160.0 asks the new release on 127.0.0.1 only.
+          python3 scripts/release-acceptance/fetch.py --repo niac-go --tag v0.161.0 --into releases-old > /dev/null
+          if python3 scripts/release-acceptance/press_proof.py --distro fedora --product niac --releases "$PWD/releases-old" --work "$PWD/work-old"; then
+            echo "::error::the check passes with an updater that asks the wrong address"; code=1
+          fi
+          exit $code
+
+  macos:
+    needs: [linux]
+    if: ${{ !cancelled() }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.14.0"
+          package-manager-cache: false
+      - name: Press Install in the products that update themselves, then in one without its trigger
+        run: |
+          code=0
+          for product in stem seed niac; do
+            repo=$product; [ "$product" = niac ] && repo=niac-go
+            python3 scripts/release-acceptance/fetch.py --repo "$repo" --into "releases-$product" > /dev/null &&
+              python3 scripts/release-acceptance/press_proof.py --product "$product" --releases "$PWD/releases-$product" --work "$PWD/work-$product" || code=1
+          done
+          if FAULT=1 python3 scripts/release-acceptance/press_proof.py --product stem --releases "$PWD/releases-stem" --work "$PWD/work-fault"; then
             echo "::error::the check passes without the trigger"; code=1
           fi
           exit $code
