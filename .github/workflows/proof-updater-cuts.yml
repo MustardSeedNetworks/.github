@@ -21,7 +21,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: 4253fa272128cf16558a551eca9b63fb30bb3aec
+          ref: c3f00b097cb2918cc0d82e48a462b5d659d07e04
           path: roots
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -119,7 +119,7 @@ jobs:
     needs: packages
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         part: [update, undo, rollback, second]
     runs-on: windows-latest

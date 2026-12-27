@@ -12,7 +12,13 @@ $failures = @(); $cuts = 0
 function Invoke-Msi([string[]]$arguments) {
   $log = "$logs\msi-$([DateTime]::UtcNow.ToString('HHmmssfff')).log"
   $code = (Start-Process msiexec.exe -Wait -PassThru -ArgumentList ($arguments + '/qn', '/norestart', '/l*v', "`"$log`"")).ExitCode
-  if ($code -ne 0) { Get-Content $log -Tail 40 | Write-Host; throw "msiexec $arguments ended with $code" }
+  if ($code -ne 0) {
+    Get-Content $log | Select-String 'Error [0-9]{4}|return value 3' | Select-Object -Last 10 | Out-Host
+    Get-Content "$place\widget.log" -Tail 20 -ErrorAction Ignore | Out-Host
+    Get-WinEvent -FilterHashtable @{ LogName = 'Application', 'System'; StartTime = (Get-Date).AddMinutes(-6) } -ErrorAction Ignore |
+      Where-Object { $_.Message -match 'widget' } | Select-Object -First 12 TimeCreated, ProviderName, Message | Format-List | Out-Host
+    throw "msiexec $arguments ended with $code"
+  }
 }
 function Get-Listed { @(Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'Widget' } | ForEach-Object DisplayVersion) }
 function Get-Answer {

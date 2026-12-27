@@ -112,7 +112,7 @@ func prepare() (func(context.Context) error, error) {
 		}
 	}
 	ln, err := httpserver.Listen(context.Background(), httpserver.Config{
-		Addr: addr, Explicit: true, CertDir: filepath.Join(place, "certs"), BeforeServing: product().Answering(dataDir),
+		Addr: addr, Explicit: true, CertDir: filepath.Join(dataDir, "certs"), BeforeServing: product().Answering(dataDir),
 	})
 	if err != nil {
 		return nil, err
