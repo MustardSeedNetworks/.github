@@ -39,6 +39,7 @@ namespace SelfTest { public static class Installer {
   [DllImport("msi.dll")] static extern int MsiSetInternalUI(int level, IntPtr window);
   [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiInstallProductW(string package, string properties);
   [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiEnableLogW(uint mode, string file, uint attributes);
+  [DllImport("kernel32.dll")] public static extern uint WTSGetActiveConsoleSessionId();
   // Answers Cancel, as the button does, to the first message after the file is there.
   public static uint InstallAndCancel(string package, string properties, string log, string file) {
     // 2 is Cancel, 1 is OK. Windows wants OK to its two messages about the interface itself.
@@ -333,12 +334,13 @@ trap { Set-Content '$logs\deny.txt' `$_; exit 1 }
   # With a window the installer has to end before the steps that can take a minute.
   function Get-TrustStep { @(Get-CimInstance Win32_Process -Filter "Name='trellisd.exe'" | Where-Object CommandLine -Match 'install-ca') }
   function Get-Trusted { @(Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -Match 'trellis') }
-  function Install-InWindow([string]$msi) {
+  function Install-InWindow([string]$msi, [string]$window = '/qb', [string]$open = 'OPENSETUP=0') {
     $script:log = "$logs\$Part-window-$([IO.Path]::GetFileNameWithoutExtension($msi)).log"
-    $process = Start-Process msiexec.exe -PassThru -ArgumentList '/i', "`"$msi`"", '/qb', '/norestart', 'OPENSETUP=0', '/l*v', "`"$script:log`""
+    $process = Start-Process msiexec.exe -PassThru -ArgumentList '/i', "`"$msi`"", $window, '/norestart', $open, '/l*v', "`"$script:log`""
     $null = $process.Handle
     if (-not $process.WaitForExit(300000)) { throw "$msi has not ended after 5 minutes" }
     if ($process.ExitCode) { throw "$msi ended with $($process.ExitCode)" }
+    $script:ended = $process.ExitTime
   }
   $slow = New-Package 'waits-for-a-certificate' 19 'never' $atTheEnd -condition '0' `
     -also "UPDATE ``CustomAction`` SET ``Target`` = '`"[#ProductExe]`" install-ca --wait 60s --cert $work\none.pem & ' WHERE ``Source`` = 'TrustAfter'"
@@ -362,6 +364,29 @@ trap { Set-Content '$logs\deny.txt' `$_; exit 1 }
     Assert-Upgrade 'after an installer with a window' '0.0.2' 'Running'
     Install '/x' $new 0
     if (Get-Trusted) { throw 'the uninstall left the certificate trusted' }
+  }
+
+  # Whoever uses the computer has to see the page, not the account the installer runs as.
+  Test-Case 'the setup page is opened after an installer with a window' {
+    Reset-Older
+    Get-Process msedge, chrome, firefox -ErrorAction SilentlyContinue | Stop-Process -Force
+    Install-InWindow $new '/qf' 'OPENSETUP=1'
+    $end = (Get-Date).AddSeconds(90)
+    do {
+      if ((Get-Date) -gt $end) { throw 'no browser shows the setup page' }
+      Start-Sleep -Milliseconds 200
+      $page = Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'msedge.exe', 'chrome.exe', 'firefox.exe' -and $_.CommandLine -match 'https://localhost:\d+/setup' } | Select-Object -First 1
+    } until ($page)
+    # Nothing after the address: the rest has the setup code.
+    $address = [regex]::Match($page.CommandLine, 'https://localhost:\d+/setup').Value
+    $as = (Invoke-CimMethod -InputObject $page -MethodName GetOwner).User
+    $console = [SelfTest.Installer]::WTSGetActiveConsoleSessionId()
+    Write-Host "$($page.Name) as $as in session $($page.SessionId), console session $console, $([int]($page.CreationDate - $script:ended).TotalMilliseconds) ms after the installer ended: $address"
+    if ($page.SessionId -ne $console -or $as -ne $env:USERNAME) { throw 'the page is not open for the user at the console' }
+    if (-not (Get-Trusted)) { throw 'the page opened before the certificate was trusted' }
+    Assert-Upgrade 'after an installer that opened the setup page' '0.0.2' 'Running'
+    Stop-Process -Id $page.ProcessId -Force
+    Install '/x' $new 0
   }
 
   Test-Case 'an uninstall after a failed upgrade' {
