@@ -108,8 +108,8 @@ jobs:
           retention-days: 1
 
       # A program of Windows has a version number of its own.
-      - name: Build a package with another version number in it
-        id: other-number
+      - name: Build a package with a version number in a file
+        id: numbered
         continue-on-error: true
         uses: ./.github/actions/windows-msi
         with:
@@ -127,18 +127,18 @@ jobs:
           service-description: Trellis Wi-Fi survey service (windows-msi self-test)
           port: '8446'
           extra-binaries: C:\Windows\System32\whoami.exe=other.exe
-          output: dist/other-number.msi
+          output: dist/numbered.msi
 
       - name: Check that it was refused for that
         shell: pwsh
         env:
-          OUTCOME: ${{ steps.other-number.outcome }}
+          OUTCOME: ${{ steps.numbered.outcome }}
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:OUTCOME -ne 'failure') { throw "a file with another version number was accepted: $env:OUTCOME" }
-          try { ./.github/actions/windows-msi/file-versions.ps1 -Msi dist/other-number.msi -Version 0.0.3 } catch { $why = "$_" }
+          if ($env:OUTCOME -ne 'failure') { throw "a file with a version number was accepted: $env:OUTCOME" }
+          try { ./.github/actions/windows-msi/file-versions.ps1 -Msi dist/numbered.msi } catch { $why = "$_" }
           Write-Host "It says: $why"
-          if ($why -notmatch '^other\.exe has version \d+(\.\d+){3}, and the package has 0\.0\.3\.0\. ') { throw 'it does not name the file and both numbers' }
+          if ($why -notmatch '^other\.exe has version \d+(\.\d+){3}\. ') { throw 'it does not name the file and its number' }
 
       # Without the check the same package has to build, or the test proves nothing.
       - name: Take the check out
