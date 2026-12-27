@@ -12,6 +12,9 @@ jobs:
     name: First boot (${{ matrix.system }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      PRODUCT: seed
+      TAG: v0.311.0
     strategy:
       fail-fast: false
       matrix:
@@ -36,14 +39,12 @@ jobs:
           apt=$!
           (cd scripts/first-boot && npm ci --silent && npx playwright install --only-shell chromium > /dev/null) &
           node=$!
-          gh run download 52068393922 -R MustardSeedNetworks/seed -p 'goreleaser-dryrun-*' -D packages/seed &
-          seed=$!
-          gh run download 52090225547 -R MustardSeedNetworks/stem -p 'goreleaser-dryrun-*' -D packages/stem &
-          stem=$!
+          gh release download "$TAG" -R "MustardSeedNetworks/$PRODUCT" -p '*_amd64.deb' -p '*.x86_64.rpm' -D packages &
+          release=$!
           wait $apt || { tail -20 apt.log; exit 1; }
-          wait $node; wait $seed; wait $stem
+          wait $node; wait $release
       - name: Install into the image, boot it, and ask the service
         env:
           SYSTEM: ${{ matrix.system }}
           PLAYWRIGHT_BROWSERS_PATH: /home/runner/.cache/ms-playwright
-        run: sudo --preserve-env=PLAYWRIGHT_BROWSERS_PATH env "PATH=$PATH" python3 -u scripts/first-boot/first_boot.py --system "$SYSTEM" --product seed --packages packages --work /mnt/first-boot
+        run: sudo --preserve-env=PLAYWRIGHT_BROWSERS_PATH env "PATH=$PATH" python3 -u scripts/first-boot/first_boot.py --system "$SYSTEM" --product "$PRODUCT" --packages packages --work /mnt/first-boot
