@@ -150,6 +150,7 @@ jobs:
           python3 scripts/repo-checks/test-check-built-in-licenses.py
           python3 scripts/repo-checks/test-check-component-variants.py
           python3 scripts/repo-checks/test-check-output-escaping.py
+          python3 scripts/repo-checks/test-check-package-reachability.py
           python3 scripts/repo-checks/test-check-playwright-pin.py
           python3 scripts/repo-checks/test-check-tsconfig-flags.py
           python3 scripts/repo-checks/test-check-release-notes.py
