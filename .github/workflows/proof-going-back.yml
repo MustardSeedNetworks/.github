@@ -1,0 +1,48 @@
+name: Proof, going back to the release before
+on:
+  push:
+    branches: [proof/going-back]
+permissions:
+  contents: read
+concurrency:
+  group: proof-going-back
+  cancel-in-progress: true
+jobs:
+  measure:
+    name: ${{ matrix.system }} ${{ matrix.cases }}${{ matrix.build && ' dry run' }}
+    runs-on: ${{ matrix.system == 'Windows' && 'windows-latest' || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: ubuntu, cases: "chosen"}
+          - {system: Windows, cases: "chosen"}
+          - {system: fedora45}
+          - {system: fedora, cases: "chosen-then-automatic", build: "52068393922"}
+    env:
+      TAG: v0.310.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.14.0"
+          package-manager-cache: false
+      - name: Get the releases, and measure
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYSTEM: ${{ matrix.system }}
+          CASES: ${{ matrix.cases }}
+          BUILD: ${{ matrix.build }}
+          PYTHONUTF8: "1"
+        run: |
+          $python = if ($IsWindows) { "python" } else { "python3" }
+          & $python scripts/release-acceptance/fetch.py --repo seed --tag $env:TAG --into releases | Select-Object -First 3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $more = @($env:CASES -split " " | Where-Object { $_ } | ForEach-Object { "--case"; $_ })
+          if ($env:BUILD) { $more += "--build", $env:BUILD }
+          & $python -u scripts/release-acceptance/going_back.py --system $env:SYSTEM --releases releases --work (Join-Path $HOME going-back) @more
+          exit $LASTEXITCODE

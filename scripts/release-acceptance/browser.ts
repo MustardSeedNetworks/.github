@@ -10,11 +10,13 @@ import { join } from 'node:path';
 import { chromium, firefox, type Page } from 'playwright';
 
 interface Request {
-  mode: 'setup' | 'signin' | 'switcher' | 'trust' | 'update' | 'scenario';
+  mode: 'setup' | 'signin' | 'switcher' | 'trust' | 'update' | 'scenario' | 'steps';
   /** For 'trust': the browser that gets the downloaded certificate. */
   engine?: 'chromium' | 'firefox';
   /** For 'update': whose settings these are. */
   product?: string;
+  /** For 'steps': 'look', 'choose NAME', 'automatic', 'rollback' or 'install', in turn. */
+  steps?: string[];
   origin: string;
   link?: string;
   username: string;
@@ -169,6 +171,98 @@ async function installUpdate(page: Page, request: Request): Promise<void> {
   await page.getByTestId(steps.requested).waitFor({ timeout: STEP_TIMEOUT });
 }
 
+/** Seed: opens the settings, as an administrator does. */
+async function openUpdates(page: Page): Promise<string> {
+  await page.locator('[data-testid="rail-settings"]:visible').click();
+  const section = page.getByTestId('update-section');
+  const tabs = page.getByTestId('settings-drawer').locator('[role="tab"]');
+  await section.or(tabs).first().waitFor({ timeout: STEP_TIMEOUT });
+  for (const tab of await tabs.all()) {
+    if (await section.isVisible()) break;
+    await tab.click();
+    await section.waitFor({ timeout: 5_000 }).catch(() => {});
+  }
+  await page.waitForTimeout(2_000);
+  return (await section.innerText()).replace(/\s*\n\s*/g, ' | ');
+}
+
+/** Seed: goes through the steps, and tells what the page and the daemon say. */
+async function goThrough(page: Page, request: Request): Promise<string[]> {
+  const told: string[] = [];
+  for (const step of request.steps ?? []) {
+    const listed = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === '/api/v1/interface' && r.request().method() === 'GET',
+      { timeout: STEP_TIMEOUT },
+    );
+    await page.goto(request.origin);
+    const { interface: used, automatic, awaited, warning } = await (await listed).json();
+    const slot = page.locator('[data-testid="rail-product-slot"]:visible');
+    await slot.waitFor({ timeout: STEP_TIMEOUT });
+    if (step === 'look') {
+      await page.waitForTimeout(2_000);
+      const notices = page.locator('[data-testid^="interface-"]:visible, [data-testid="update-notice"]:visible');
+      const said = (await notices.allInnerTexts()).map((text) => text.replace(/\s*\n\s*/g, ' | '));
+      await slot.click();
+      const menu = page.getByTestId('rail-product-slot-menu').getByRole('menuitemradio');
+      await menu.first().waitFor({ timeout: STEP_TIMEOUT });
+      const options = await menu.evaluateAll((all) =>
+        all.map((o) => `${o.getAttribute('aria-checked') === 'true' ? '*' : ''}${o.textContent}`),
+      );
+      await page.keyboard.press('Escape');
+      told.push(
+        `USED ${used}`,
+        `automatic ${automatic}, awaited ${awaited}, warning ${warning}`,
+        `menu: ${options.join('; ')}`,
+        `notices: ${said.join('; ') || 'none'}`,
+        `updates: ${await openUpdates(page)}`,
+      );
+    } else if (step === 'rollback') {
+      await openUpdates(page);
+      await page.getByTestId('update-rollback-open').click();
+      const asked = page.waitForResponse(
+        (r) => r.url().includes('/api/v1/update') && r.request().method() === 'POST' && r.status() !== 401 && r.status() !== 403,
+        { timeout: STEP_TIMEOUT },
+      );
+      await page.getByTestId('confirm-dialog').getByRole('button', { name: 'Roll back' }).click();
+      await stepUp(page, request);
+      const answer = await asked;
+      told.push(`rollback asked for: ${answer.status()}`);
+      if (!answer.ok()) throw new Error(`the rollback was refused: ${await answer.text()}`);
+    } else {
+      const name = step.startsWith('choose ') ? step.slice(7) : 'Automatic';
+      await slot.click();
+      const option = page
+        .getByTestId('rail-product-slot-menu')
+        .getByRole('menuitemradio')
+        .filter({ hasText: name })
+        .first();
+      const put = page.waitForResponse(
+        (r) => new URL(r.url()).pathname === '/api/v1/interface' && r.request().method() === 'PUT',
+        { timeout: STEP_TIMEOUT },
+      );
+      await option.click();
+      await stepUp(page, request);
+      const answer = await put;
+      told.push(`${step}: ${answer.status()} ${(await answer.text()).trim().slice(0, 300)}`);
+      if (!answer.ok()) throw new Error(told.join('; '));
+      await page.waitForTimeout(2_000);
+    }
+  }
+  return told;
+}
+
+/** Gives the password if the page asks for it again. */
+async function stepUp(page: Page, request: Request): Promise<void> {
+  const password = page.getByTestId('step-up-password');
+  const asked = await password.waitFor({ timeout: 5_000 }).then(
+    () => true,
+    () => false,
+  );
+  if (!asked) return;
+  await password.fill(request.password);
+  await page.getByTestId('step-up-confirm').click();
+}
+
 /** What the page was told about the other products, and where the pointer and the focus were. */
 async function withoutSwitcher(page: Page, answers: string[]): Promise<string> {
   const at = await page.evaluate(() => {
@@ -266,6 +360,7 @@ async function main(): Promise<void> {
       }
       if (request.mode === 'scenario') detail = await saveScenario(page, request);
       if (request.mode === 'update') await installUpdate(page, request);
+      if (request.mode === 'steps') detail = await goThrough(page, request);
     }
     process.stdout.write(`${JSON.stringify({ ok: true, username, detail, noButton })}\n`);
   } catch (error) {
