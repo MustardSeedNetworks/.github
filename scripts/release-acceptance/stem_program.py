@@ -53,9 +53,9 @@ class Stem(Program):
     def files(self) -> dict[str, object]:
         """What Stem has in its files, by the names that a failure shows."""
         device = next((each for each in self.call("GET", "devices")["devices"] if each["name"] == "kept"), {})
-        reflector = self.call("GET", "reflector/pairing")
+        reflector, licensed = self.call("GET", "reflector/pairing"), self.call("GET", "license")
         found = {
-            "the trial": self.call("GET", "license").get("expiresAt"),
+            "the trial": licensed.get("expiresAt") or licensed.get("reason"),
             "the API token": next((token["id"] for token in self.call("GET", "tokens")["tokens"] if token["name"] == "kept"), None),
             "the device": device.get("address"),
             "the device's pairing": (device.get("pairing") or {}).get("fingerprint"),

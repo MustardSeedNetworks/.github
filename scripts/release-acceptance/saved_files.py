@@ -19,8 +19,22 @@ from common import CHANGED_A_FORMAT, FIRST, HERE, browser_result, changed_a_form
 KEEPS = {"stem": "0.58.0", "trellis": "0.36.0", "niac": "0.165.0"}
 # What an update has to start again on Linux.
 RESUMES = {"stem": "the paused reflector", "niac": "the simulation with its checkpoint"}
+ACCOUNT = "the account"
 # What a product leaves out of a backup on purpose, as its help says.
-IN_NO_BACKUP = {"stem": {"the API token"}, "niac": {"the alerts", "the run", "the API token", "the approved interface"}, "trellis": {"the adapter choice"}}
+IN_NO_BACKUP = {"stem": {"the API token"}, "niac": {ACCOUNT, "the alerts", "the run", "the API token", "the approved interface"}, "trellis": {"the adapter choice"}}
+# What a product says in the place of something that is only good on the computer it was made on.
+ELSEWHERE = {"stem": {"the trial": "wrong_device"}}
+# What its restore says there on the command line.
+SAID_ELSEWHERE = {"stem": "The license in the backup belongs to another computer"}
+# The arguments that back a product up and restore it, as its help says. {} is the file.
+BACKUPS = {
+    "seed": ("backup -o {}", "restore --yes {}"),
+    "stem": ("backup -o {}", "restore {}"),
+    "niac": ("backup {}", "restore {} --force"),
+    "trellis": ("backup -o {}", "restore {}"),
+}
+NONE_LEFT = "none of its data is left before the restore"
+FROM_PAGE = "its page restores a backup"
 SAVED = "it saves what this looks for later"
 
 
@@ -45,8 +59,26 @@ def restores(old: str) -> str:
 
 
 def backup_checks(product: str, old: str) -> list[str]:
-    """On Linux only. Restoring on macOS and Windows is not covered."""
     return [f"{old} makes a backup", restores(old), kept(restored(old))] if since(KEEPS, product, old) or from_first(product, old) else []
+
+
+def page_checks(product: str, old: str) -> list[str]:
+    """Only NIAC restores on its page, and only a computer that runs it."""
+    return [FROM_PAGE, kept("after its page restored a backup")] if product == "niac" and backup_checks(product, old) else []
+
+
+def names_license(old: str) -> str:
+    return f"the restore of what {old} backed up says whose license it is"
+
+
+def license_checks(product: str, old: str) -> list[str]:
+    return [names_license(old)] if product in SAID_ELSEWHERE and backup_checks(product, old) else []
+
+
+def removed_checks(product: str, old: str) -> list[str]:
+    """macOS and Windows restore the backup of the previous release once, after the product was removed with its data."""
+    checks = backup_checks(product, old)
+    return [*checks, NONE_LEFT, "install the new release without its data", "the new release without its data answers"] if checks else []
 
 
 def checks_of_files(product: str, old: str, new: str) -> list[str]:
@@ -119,8 +151,9 @@ class SavedFiles:
             self.saved[RESUMES[self.product]] = "runs"
             self.formats |= dict(got.get("formats") or {})
 
-    def look(self, when: str, without: set[str] | None = None) -> None:
-        saved = {name: was for name, was in self.saved.items() if name not in (without or set())}
+    def look(self, when: str, without: set[str] | None = None, instead: dict[str, str] | None = None) -> None:
+        """without: what it is not asked for. instead: what it says now in the place of what was saved."""
+        saved = {name: was for name, was in (self.saved | (instead or {})).items() if name not in (without or set())}
         got = self.ask({"do": "look", "linux": self.linux, "resumes": next((what for what in saved if what == RESUMES.get(self.product)), "")})
         now = dict(got.get("files") or {})
         lost = [f"{name}: was {was}, is {now.get(name, 'gone')}" for name, was in saved.items() if now.get(name) != was]

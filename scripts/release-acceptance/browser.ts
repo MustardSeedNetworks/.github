@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { chromium, firefox, type Page } from 'playwright';
 
 interface Request {
-  mode: 'setup' | 'signin' | 'switcher' | 'trust' | 'update' | 'scenario';
+  mode: 'setup' | 'signin' | 'switcher' | 'trust' | 'update' | 'scenario' | 'restore';
   /** For 'trust': the browser that gets the downloaded certificate. */
   engine?: 'chromium' | 'firefox';
   /** For 'update': whose settings these are. */
@@ -20,6 +20,8 @@ interface Request {
   username: string;
   password: string;
   updates?: 'on' | 'off';
+  /** For 'restore': the backup, where this browser can read it. */
+  file?: string;
   /** False where the machine is meant to trust the certificate. */
   ignoreCertificate: boolean;
   screenshot?: string;
@@ -142,21 +144,38 @@ const UPDATE_STEPS: Record<string, UpdateSteps> = {
   },
 };
 
+/** Opens the settings at the tab that has the control, and presses it. */
+async function pressInSettings(page: Page, id: string): Promise<void> {
+  await page.locator('[data-testid="rail-settings"]:visible').click();
+  const control = page.getByTestId(id);
+  const tabs = page.getByTestId('settings-drawer').locator('[role="tab"]');
+  await control.or(tabs).first().waitFor({ timeout: STEP_TIMEOUT });
+  for (const tab of await tabs.all()) {
+    if (await control.isVisible()) break;
+    await tab.click();
+    await control.waitFor({ timeout: 5_000 }).catch(() => {});
+  }
+  await control.click();
+}
+
+/** NIAC: replaces the library with the one in a backup. */
+async function restoreLibrary(page: Page, request: Request): Promise<void> {
+  if (!request.file) throw new Error('a restore needs the backup');
+  await pressInSettings(page, 'library-restore-open');
+  await page.getByTestId('library-restore-file').setInputFiles(request.file);
+  await page.getByTestId('step-up-password').fill(request.password, { timeout: STEP_TIMEOUT });
+  await page.getByTestId('library-restore-confirm').click();
+  const refused = page.getByTestId('library-restore-error');
+  await page.getByTestId('library-restore-done').or(refused).waitFor({ timeout: STEP_TIMEOUT });
+  if (await refused.isVisible()) throw new Error(await refused.innerText());
+}
+
 /** Presses Install, and confirms with the password. */
 async function installUpdate(page: Page, request: Request): Promise<void> {
   const steps = UPDATE_STEPS[request.product ?? ''];
   if (!steps) throw new Error(`no update steps for product ${request.product}`);
-  await page.locator('[data-testid="rail-settings"]:visible').click();
-  const check = page.getByTestId(steps.check);
+  await pressInSettings(page, steps.check);
   const drawer = page.getByTestId('settings-drawer');
-  const tabs = drawer.locator('[role="tab"]');
-  await check.or(tabs).first().waitFor({ timeout: STEP_TIMEOUT });
-  for (const tab of await tabs.all()) {
-    if (await check.isVisible()) break;
-    await tab.click();
-    await check.waitFor({ timeout: 5_000 }).catch(() => {});
-  }
-  await check.click();
   const install = page.getByTestId(steps.install);
   await install.waitFor({ timeout: STEP_TIMEOUT });
   if (steps.onPage) {
@@ -265,6 +284,7 @@ async function main(): Promise<void> {
         if (detail.length === 0) noButton = await withoutSwitcher(page, siblings);
       }
       if (request.mode === 'scenario') detail = await saveScenario(page, request);
+      if (request.mode === 'restore') await restoreLibrary(page, request);
       if (request.mode === 'update') await installUpdate(page, request);
     }
     process.stdout.write(`${JSON.stringify({ ok: true, username, detail, noButton })}\n`);

@@ -413,9 +413,19 @@ class FilesOfStem(unittest.TestCase):
         for why, emptied, restored, passed in (("all is well", 0, 0, True), ("the data stay", 1, 0, False), ("the restore fails", 0, 1, False)):
             with self.subTest(why):
                 run = mock.MagicMock(spec=linux.Acceptance)
-                run.while_stopped.side_effect = [subprocess.CompletedProcess([], code, "") for code in (emptied, restored)]
+                run.empty.return_value = subprocess.CompletedProcess([], emptied, "")
+                run.while_stopped.return_value = subprocess.CompletedProcess([], restored, "")
                 linux.Acceptance.restore(run, product, mock.Mock(), "v1.0.0")
-                self.assertEqual(passed, run.check.call_args.args[0])
+                self.assertEqual([passed, False], [call.args[0] for call in run.check.call_args_list])
+
+    def test_a_restore_elsewhere_says_whose_license_it_is(self) -> None:
+        product = next(p for p in linux.PRODUCTS if p.name == "stem")
+        for said, passed in (("State restored\n" + saved_files.SAID_ELSEWHERE["stem"] + ", so", True), ("State restored\n", False)):
+            with self.subTest(said):
+                run = mock.MagicMock(spec=linux.Acceptance)
+                run.while_stopped.return_value = run.empty.return_value = subprocess.CompletedProcess([], 0, said)
+                linux.Acceptance.restore(run, product, mock.Mock(), "v1.0.0")
+                self.assertEqual([True, passed], [call.args[0] for call in run.check.call_args_list])
 
     def test_a_folder_that_does_not_exist_was_not_emptied(self) -> None:
         product = next(p for p in linux.PRODUCTS if p.name == "stem")
@@ -426,19 +436,50 @@ class FilesOfStem(unittest.TestCase):
                     (Path(folder) / name / ".kept").touch()
                 run = mock.MagicMock(spec=linux.Acceptance)
                 run.while_stopped.side_effect = lambda _, script: subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
-                with mock.patch.dict(linux.BACKUPS, stem=("true", "true", " ".join(f"{folder}/{name}" for name in names))):
-                    linux.Acceptance.restore(run, product, mock.Mock(), "v1.0.0")
-                self.assertEqual(passed, run.check.call_args.args[0])
+                with mock.patch.dict(linux.RESTORED, stem=" ".join(f"{folder}/{name}" for name in names)):
+                    self.assertEqual(passed, linux.Acceptance.empty(run, product).returncode == 0)
                 self.assertFalse((Path(folder) / "data/.kept").exists())
 
     def test_every_product_with_a_program_restores_a_backup(self) -> None:
         for product in saved_files.KEEPS:
             with self.subTest(product):
-                self.assertIn(product, linux.BACKUPS)
+                self.assertIn(product, linux.RESTORED)
+                self.assertIn(product, saved_files.BACKUPS)
                 self.assertIn(product, saved_files.IN_NO_BACKUP)
         names = linux.required("fedora", [p for p in linux.PRODUCTS if p.name == "stem"], {"stem": ("0.59.0", "0.60.0", "0.57.0", "0.58.0")}, False)
         self.assertEqual(["0.59.0", "0.58.0"], [name.split()[1] for name in names if name.endswith("makes a backup")])
         self.assertIn("stem: what it saved is all there after a backup that 0.58.0 made is restored", names)
+        for script in (macos, windows):
+            stem = [p for p in script.PRODUCTS if p.name == "stem"]
+            versions = {"stem": ("0.59.0", "0.60.0", "0.57.0", "0.58.0")}
+            names = script.required(stem, versions, True) if script is macos else script.required(stem, versions, set(), True)
+            with self.subTest(script.__name__):
+                self.assertEqual(["0.59.0"], [name.split()[1] for name in names if name.endswith("makes a backup")])
+                self.assertIn(f"stem: {saved_files.NONE_LEFT}", names)
+
+    def test_another_computer_has_to_say_whose_license_it_is(self) -> None:
+        for now, passed in (("wrong_device", True), ("2027-01-10", False), (None, False)):
+            with self.subTest(now):
+                check, answers = mock.Mock(), [{"files": {"the trial": "2027-01-10"}}, {"files": {"the trial": now}}]
+                files = saved_files.SavedFiles("stem", check, lambda _, answers=answers: answers.pop(0), linux=True)
+                files.save()
+                files.look("after a restore", instead=saved_files.ELSEWHERE["stem"])
+                self.assertEqual(passed, check.call_args.args[0])
+
+    def test_only_niac_restores_on_its_page(self) -> None:
+        for name, wanted in (("niac", 2), ("stem", 0)):
+            product, versions = [p for p in linux.PRODUCTS if p.name == name], {name: ("1.0.1", "1.0.2", "1.0.0")}
+            names = linux.required("fedora", product, versions, False)
+            self.assertEqual(wanted, names.count(f"{name}: {saved_files.FROM_PAGE}"))
+
+    def test_a_backup_is_made_while_the_product_is_stopped(self) -> None:
+        for script, stops, starts in ((macos, "bootout system/com.stem", "bootstrap system"), (windows, "Stop-Service Stem", "Start-Service Stem")):
+            product, run = next(p for p in script.PRODUCTS if p.name == "stem"), mock.MagicMock(spec=script.Acceptance)
+            script.Acceptance.while_stopped(run, product, saved_files.BACKUPS["stem"][0], Path("/b/backup.tar.gz"))
+            said = (run.sh if script is macos else run.ps).call_args.args[0]
+            with self.subTest(script.__name__):
+                self.assertLess(said.index(stops), said.index("backup -o '/b/backup.tar.gz'"))
+                self.assertLess(said.index("backup.tar.gz"), said.index(starts))
 
     def test_a_file_without_a_number_has_none(self) -> None:
         for content, expected in (('{"format": 3}', 3), ('{"format": "deb"}', None), ("[1]", None), ("not JSON", None)):
