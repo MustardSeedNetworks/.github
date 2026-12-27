@@ -613,6 +613,10 @@ systemctl daemon-reload""")
         return f"/etc/systemd/system/{product.service}.service.d/refuse-new.conf"
 
     def undo(self, product: Product, update: str) -> None:
+        self.undone(product, update)
+        self.sign_in(product, "after an update that was undone")
+
+    def undone(self, product: Product, update: str) -> None:
         old, new = map(plain, self.versions[product.name][:2])
         self.refuse(product)
         run = self.sh(update, timeout=1200)
@@ -621,7 +625,6 @@ systemctl daemon-reload""")
         self.check(refused > 0, f"{product.name}: the update gets as far as starting {new}", f"systemd never tried to\n{run.stdout[-1500:]}")
         self.check(run.returncode != 0 and is_version(now, old), f"{product.name}: an update to {new} that does not start is undone, and {old} runs again",
                    f"the update exited {run.returncode}, {now or 'nothing'} runs\n{run.stdout[-1500:]}")
-        self.sign_in(product, "after an update that was undone")
 
     def install_after_undo(self, product: Product, update: str) -> None:
         """Neither release starts, so the update stays unfinished until an administrator installs the new one. That one stays, with what it saves."""
@@ -709,7 +712,12 @@ def timer_repeats(old: str) -> str:
 
 def repeats_from(product: str, release: str) -> bool:
     """Whether the release is one whose update timer repeats. What a dry run built always is."""
-    first = REPEATS.get(product)
+    return since(REPEATS, product, release)
+
+
+def since(firsts: dict[str, str], product: str, release: str) -> bool:
+    """Whether the release is the product's first in this table, or a later one. What a dry run built always is."""
+    first = firsts.get(product)
     if first is None or release.startswith(DRY_RUN):
         return first is not None
     return tuple(map(int, plain(release).split("."))) >= tuple(map(int, first.split(".")))

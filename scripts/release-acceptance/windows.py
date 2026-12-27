@@ -26,6 +26,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -537,11 +538,15 @@ $id""")
         with self.blocked(self.unpacked(product, new)):
             run = subprocess.Popen([program, "update", "--source", str(releases)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, encoding="utf-8", errors="replace")
+            limit = threading.Timer(1200, run.kill)
+            limit.start()
             for line in run.stdout or ():
                 output += line
                 if "rolling back" in line:
                     run.kill()
             run.wait(timeout=60)
+            limit.cancel()
+        began = "rolling back" in output
         unfinished = self.unfinished()
         ok, detail = self.msi("/i", new)
         self.wait_up(product)
@@ -558,9 +563,10 @@ $id""")
         self.wait_up(product)
         now = self.version(product)
         kept = saved.exists() and saved.read_text(encoding="utf-8") == product.name
-        self.check(run.returncode != 0 and bool(unfinished) and ok and not left and is_version(now, wanted) and kept,
+        self.check(run.returncode != 0 and began and bool(unfinished) and ok and not left and is_version(now, wanted) and kept,
                    f"{product.name}: {wanted} installed by hand after an undone update stays, with its data",
-                   f"the update exited {run.returncode} and left {unfinished or 'no mark'}, the later runs {'did not settle it' if left else 'settled it'}, "
+                   f"the update exited {run.returncode}{'' if began else ', or was ended after 20 minutes, without undoing anything,'} and left {unfinished or 'no mark'}, "
+                   f"the later runs {'did not settle it' if left else 'settled it'}, "
                    f"{now or 'nothing'} runs, the file is {'there' if kept else 'gone'}\n"
                    f"{detail[-400:]}\n{output[-1800:]}{self.service_errors(product)}")
         self.sign_in(product, "after that install by hand")

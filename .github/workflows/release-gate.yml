@@ -156,6 +156,19 @@ jobs:
       - name: Install and start the package
         run: python3 scripts/release-acceptance/systems.py --product "$PRODUCT" --releases "$PWD/releases"
 
+  updates:
+    name: Updates on more Linux
+    needs: [files]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-gate
+      - name: Update the package, and undo it once
+        run: python3 scripts/release-acceptance/systems.py --product "$PRODUCT" --releases "$PWD/releases" --updates
+
   macos:
     name: macOS
     needs: [files]
