@@ -8,161 +8,38 @@ permissions:
   contents: read
 
 jobs:
-  windows-msi-package:
-    name: Windows MSI package
+  updater:
+    name: The updater's tests on Windows
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          repository: MustardSeedNetworks/trellis
-          ref: main
-          path: trellis
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: trellis/go.mod
-          cache: false
-
-      - name: Build Trellis for Windows
-        shell: pwsh
-        working-directory: trellis
-        run: |
-          $ErrorActionPreference = 'Stop'
-          go build -trimpath -o ..\dist\trellisd.exe ./cmd/trellisd
-          if ($LASTEXITCODE -ne 0) { throw "go build trellisd failed ($LASTEXITCODE)" }
-          go build -trimpath -ldflags "-H=windowsgui" -o ..\dist\trellis-scanhelper.exe ./cmd/trellis-scanhelper
-          if ($LASTEXITCODE -ne 0) { throw "go build trellis-scanhelper failed ($LASTEXITCODE)" }
-
-      - name: Build the MSI
-        uses: ./.github/actions/windows-msi
-        with:
-          product-name: Trellis
-          version: 0.0.1
-          upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
-          go-module: .github/actions/windows-msi-smoke/helper
-          license: trellis/LICENSE
-          binary: dist/trellisd.exe
-          binary-name: trellisd.exe
-          install-dir-name: Trellis
-          data-dir-name: Trellis
-          service-name: Trellis
-          service-display-name: Trellis
-          service-description: Trellis Wi-Fi survey service (windows-msi self-test)
-          port: '8446'
-          # `--version` stands in for the product's own update verbs.
-          update-task-name: Trellis Update
-          update-task-args: --version
-          boot-task-name: Trellis Update after start
-          boot-task-args: --version
-          extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
-          run-key-name: TrellisScanHelper
-          run-key-target: trellis-scanhelper.exe
-          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
-          shortcut-args: open
-          icon: trellis/ui/public/favicon.ico
-          output: dist/trellis-selftest.msi
-
-      - name: Build a later version of the MSI
-        uses: ./.github/actions/windows-msi
-        with:
-          product-name: Trellis
-          version: 0.0.2
-          upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
-          go-module: .github/actions/windows-msi-smoke/helper
-          license: trellis/LICENSE
-          binary: dist/trellisd.exe
-          binary-name: trellisd.exe
-          install-dir-name: Trellis
-          data-dir-name: Trellis
-          service-name: Trellis
-          service-display-name: Trellis
-          service-description: Trellis Wi-Fi survey service (windows-msi self-test)
-          port: '8446'
-          # `--version` stands in for the product's own update verbs.
-          update-task-name: Trellis Update
-          update-task-args: --version
-          boot-task-name: Trellis Update after start
-          boot-task-args: --version
-          extra-binaries: dist/trellis-scanhelper.exe=trellis-scanhelper.exe
-          run-key-name: TrellisScanHelper
-          run-key-target: trellis-scanhelper.exe
-          extra-dirs: run=O:BAD:P(A;OI;FA;;;SY)(A;OI;FA;;;BA)(A;;0x1200a9;;;IU)(A;OIIO;0x12019f;;;IU)
-          shortcut-args: open
-          icon: trellis/ui/public/favicon.ico
-          output: dist/trellis-selftest-newer.msi
-
-      - name: Hand the packages to the tests
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: windows-msi-self-test
-          path: dist/*.msi
-          if-no-files-found: error
-          retention-days: 1
-
-  stays-stopped:
-    name: A stopped service after a failed upgrade
-    needs: windows-msi-package
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: c27c63dac80074004c0762673b9271746fb89de9
-          path: before
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          repository: MustardSeedNetworks/roots
-          ref: 66ad37162b366cb5673fa5c8ffb352763c15c73b
-          path: after
-
-      - name: Fetch the packages
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-msi-self-test
-          path: dist
+          ref: 12fea9501adac66788a1827025e7bce166a4328a
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: after/go.mod
+          go-version-file: go.mod
           cache: false
 
-      - name: Build the updater's code of both
+      - name: Put the temp folder on the fast disk
         shell: pwsh
         run: |
-          foreach ($name in 'before', 'after') {
-            Copy-Item scripts/proof_stays_stopped_test.go "$name/pkg/update/proof_windows_test.go"
-            go test -C $name -c -o "$PWD\dist\$name.exe" ./pkg/update
-            if ($LASTEXITCODE -ne 0) { throw "build of $name failed" }
-          }
+          $admins, $system, $users = '*S-1-5-32-544', '*S-1-5-18', '*S-1-5-32-545'
+          function Set-Rights { icacls @args; if ($LASTEXITCODE) { throw "icacls $args failed" } }
+          Set-Rights D:\ /setowner $admins
+          Set-Rights D:\ /inheritance:r /grant:r "${admins}:(OI)(CI)F" "${system}:(OI)(CI)F" "${users}:(OI)(CI)RX" /remove '*S-1-1-0' '*S-1-3-0' '*S-1-5-11'
+          New-Item -ItemType Directory D:\temp | Out-Null
+          Set-Rights D:\temp /inheritance:r /grant "${admins}:(OI)(CI)F" "${system}:(OI)(CI)F"
+          'TEMP=D:\temp', 'TMP=D:\temp' >> $env:GITHUB_ENV
 
-      - name: The new unit tests with an administrator's rights
+      - name: Real installations
         shell: pwsh
-        working-directory: after
-        run: go test -count=1 -v -run 'TestOnPurpose|TestAnAutomaticRunLeaves|TestWindowsServiceDown|TestAStoppedService' ./internal/servicestop ./internal/msihelper ./pkg/update
+        run: go test -v -count=1 -timeout 10m -run 'TestALaterRelease|TestAnUpdateThatWindowsInstaller|TestARequest|TestANewerRequest' ./pkg/update
 
-      - name: Fail an upgrade of a stopped service and ask the updater
-        shell: pwsh
-        run: ./scripts/test-windows-msi-upgrade.ps1 -Part stays-stopped
-
-      - name: Upload the MSI logs
+      - name: The whole package, and the installer's helper
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: logs-stays-stopped
-          path: ${{ runner.temp }}/msi-logs
-          retention-days: 7
+        shell: pwsh
+        run: go test -count=1 -timeout 30m ./pkg/update ./internal/...
