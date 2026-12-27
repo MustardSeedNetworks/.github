@@ -31,6 +31,27 @@ $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
 
 Add-Type -Namespace SelfTest -Name Process -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);'
 
+Add-Type -TypeDefinition @'
+using System; using System.IO; using System.Runtime.InteropServices;
+namespace SelfTest { public static class Installer {
+  delegate int Handler(IntPtr context, uint type, [MarshalAs(UnmanagedType.LPWStr)] string message);
+  [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern IntPtr MsiSetExternalUIW(Handler handler, uint filter, IntPtr context);
+  [DllImport("msi.dll")] static extern int MsiSetInternalUI(int level, IntPtr window);
+  [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiInstallProductW(string package, string properties);
+  [DllImport("msi.dll", CharSet = CharSet.Unicode)] static extern uint MsiEnableLogW(uint mode, string file, uint attributes);
+  // Answers Cancel, as the button does, to the first message after the file is there.
+  public static uint InstallAndCancel(string package, string properties, string log, string file) {
+    // 2 is Cancel, 1 is OK. Windows wants OK to its two messages about the interface itself.
+    Handler handler = (context, type, message) => File.Exists(file) ? 2 : (type >> 24) == 0xC || (type >> 24) == 0xD ? 1 : 0;
+    MsiSetInternalUI(2, IntPtr.Zero);
+    MsiSetExternalUIW(handler, 0x7FFF, IntPtr.Zero);
+    MsiEnableLogW(0x1FFF, log, 0);
+    try { return MsiInstallProductW(package, properties); }
+    finally { MsiSetExternalUIW(null, 0, IntPtr.Zero); MsiEnableLogW(0, null, 0); GC.KeepAlive(handler); }
+  }
+} }
+'@
+
 function Invoke-Checked([string]$program, [string[]]$arguments) {
   $said = & $program @arguments
   if ($LASTEXITCODE -ne 0) { throw "$program $arguments ended with ${LASTEXITCODE}: $said" }
@@ -297,6 +318,51 @@ trap { Set-Content '$logs\deny.txt' `$_; exit 1 }
     Install-Over $new 0
     Assert-Upgrade 'a service that waited for its delayed start, after a good upgrade' '0.0.2' 'Running'
   }
+  Set-Content "$work\pause.ps1" "Set-Content '$marker' `$PID; Start-Sleep 5"
+  $pauses = New-Package 'pauses-at-the-end' $run "$powershell -NoProfile -ExecutionPolicy Bypass -File `"$work\pause.ps1`"" $atTheEnd
+  Test-Case 'Cancel after the new service has started' {
+    Reset-Older
+    Remove-Item -LiteralPath $marker -ErrorAction SilentlyContinue
+    $script:log = "$logs\$Part-cancel.log"
+    $code = [SelfTest.Installer]::InstallAndCancel($pauses, 'OPENSETUP=0 TRUSTCERT=0', $script:log, $marker)
+    if ($code -ne 1602) { throw "the installer ended with $code after Cancel, want 1602" }
+    Assert-Upgrade 'after Cancel, when the new service had started' '0.0.1' 'Running'
+  }
+
+  # With a window the installer has to end before the steps that can take a minute.
+  function Get-TrustStep { @(Get-CimInstance Win32_Process -Filter "Name='trellisd.exe'" | Where-Object CommandLine -Match 'install-ca') }
+  function Get-Trusted { @(Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -Match 'trellis') }
+  function Install-InWindow([string]$msi) {
+    $script:log = "$logs\$Part-window-$([IO.Path]::GetFileNameWithoutExtension($msi)).log"
+    $process = Start-Process msiexec.exe -PassThru -ArgumentList '/i', "`"$msi`"", '/qb', '/norestart', 'OPENSETUP=0', '/l*v', "`"$script:log`""
+    $null = $process.Handle
+    if (-not $process.WaitForExit(300000)) { throw "$msi has not ended after 5 minutes" }
+    if ($process.ExitCode) { throw "$msi ended with $($process.ExitCode)" }
+  }
+  $slow = New-Package 'waits-for-a-certificate' 19 'never' $atTheEnd -condition '0' `
+    -also "UPDATE ``CustomAction`` SET ``Target`` = '`"[#ProductExe]`" install-ca --wait 60s --cert $work\none.pem & ' WHERE ``Source`` = 'TrustAfter'"
+  Test-Case 'the installer ends before the certificate is trusted' {
+    Reset-Older
+    if (Get-Trusted) { throw 'the certificate is trusted already, so this proves nothing' }
+    Install-InWindow $slow
+    if (-not (Get-TrustStep)) { throw 'the step that trusts the certificate does not run' }
+    Assert-Upgrade 'while the certificate is still waited for' '0.0.2' 'Running'
+    Install '/x' $slow 0
+    if (Get-TrustStep) { throw 'the uninstall left the step running' }
+  }
+  Test-Case 'the certificate is trusted after an installer with a window' {
+    Reset-Older
+    Install-InWindow $new
+    $end = (Get-Date).AddSeconds(60)
+    while (-not (Get-Trusted)) {
+      if ((Get-Date) -gt $end) { throw 'the certificate is not trusted a minute after the installer' }
+      Start-Sleep 1
+    }
+    Assert-Upgrade 'after an installer with a window' '0.0.2' 'Running'
+    Install '/x' $new 0
+    if (Get-Trusted) { throw 'the uninstall left the certificate trusted' }
+  }
+
   Test-Case 'an uninstall after a failed upgrade' {
     Reset-Older 'auto' 'Stopped'
     Install-Over $failsLate 1603

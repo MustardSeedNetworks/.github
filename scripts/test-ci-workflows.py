@@ -753,10 +753,11 @@ class WindowsMsiOrder(unittest.TestCase):
     def test_the_settings_are_noted_before_the_older_version_goes(self) -> None:
         # In a rollback the steps run from the end, so the folder that they need goes last.
         self.assert_order("DropOnUndo", "Place", "FindProgram", "UndoServiceOnUndo", "UndoResumedOnUndo", "KeepService", "InstallExecute", "StopServices")
-        self.assert_order("MsiConfigureServices", "UnwriteServiceOnUndo", "WriteService", "StartServices", "StartService", "TrustCert", "OpenSetup",
+        self.assert_order("MsiConfigureServices", "UnwriteServiceOnUndo", "WriteService", "StartServices", "StartService", "TrustCert",
                           "SettleService", "InstallFinalize")
         self.assert_order("ForgetServiceAtEnd", "FinishInstallAtEnd")
         self.assert_order("DiscardSettingsAtEnd", "FinishAtEnd")
+        self.assert_order("FinishInstallAtEnd", "WelcomeAtEnd")
         text = (ROOT / ".github/actions/windows-msi/product.wxs").read_text(encoding="utf-8")
         self.assertIn('<MajorUpgrade Schedule="afterInstallExecute"', text)
 
