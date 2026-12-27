@@ -47,7 +47,7 @@ from common import (
     turned_down,
     version_in,
 )
-from saved_files import KEEPS, SavedFiles, again_checks, settings_checks
+from saved_files import BACKUPS, IN_NO_BACKUP, KEEPS, NONE_LEFT, SavedFiles, again_checks, removed_checks, restored, restores, settings_checks
 
 OPEN_PORTS = "sudo pfctl -q -d; sudo pfctl -q -f /etc/pf.conf"
 
@@ -217,8 +217,12 @@ class Acceptance(Report):
             self.set_up(product)
             files = self.saved_files(product) if since(KEEPS, product.name, wanted) else None
             keeps = since(KEEPS, product.name, was)
+            backup = Path(tempfile.mkdtemp(prefix="backup-")) / "backup.tar.gz" if files and keeps and old == self.packages[product.name][0] else None
             if files and keeps:
                 files.save()
+            if backup:
+                made = self.while_stopped(product, BACKUPS[product.name][0], backup)
+                self.check(made.returncode == 0, f"{product.name}: {was} makes a backup", made.stdout[-1500:])
             certificate, name = fingerprint(product.port), self.sh("hostname").stdout.strip()
             if self.sh(f"sudo scutil --set HostName {OTHER_NAME}; hostname").stdout.strip() != OTHER_NAME:
                 raise RuntimeError("this Mac cannot be given another name")
@@ -240,6 +244,34 @@ class Acceptance(Report):
             self.trusted(product)
             self.uninstall(product, purge=True)
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and an uninstall")
+            if files and backup:
+                self.restore(product, new, files, was, backup)
+
+    def while_stopped(self, product: Product, arguments: str, backup: Path) -> subprocess.CompletedProcess[str]:
+        """Runs the program on the backup as the product's own help says: a service's as root, Trellis's as the one who opens the app."""
+        job = f"system/{product.service}"
+        stop = f"sudo launchctl bootout {job}" if product.service else "pkill -x trellisd"
+        start = f"sudo launchctl bootstrap system /Library/LaunchDaemons/{product.service}.plist" if product.service else f"open -g '{product.app}'"
+        sudo = "sudo " if product.service else ""
+        run = self.sh(f"""exec 2>&1
+{stop}
+for i in $(seq 60); do pgrep -f '^{product.binary}( |$)' || break; sleep 1; done
+{sudo}'{product.binary}' {arguments.format(f"'{backup}'")}; was=$?
+for i in $(seq 10); do {start} && break; sleep 1; done
+exit $was""")
+        self.wait_up(product)
+        return run
+
+    def restore(self, product: Product, new: Path, files: SavedFiles, old: str, backup: Path) -> None:
+        """The new release restores the backup of the old one after the product was removed with all its data."""
+        before = self.snapshot()
+        self.check(self.sh(f"sudo test -e '{product.data}'").returncode != 0, f"{product.name}: {NONE_LEFT}")
+        self.install(product, new, "new release without its data")
+        run = self.while_stopped(product, BACKUPS[product.name][1], backup)
+        self.check(run.returncode == 0, f"{product.name}: {restores(old)}", run.stdout[-1500:])
+        files.look(restored(old), IN_NO_BACKUP[product.name])
+        self.uninstall(product, purge=True)
+        self.compare(before, self.snapshot(), f"{product.name}: after a restore and an uninstall")
 
     def saved_files(self, product: Product) -> SavedFiles:
         account = {"origin": f"https://localhost:{product.port}", "username": self.usernames.get(product.name, "admin"), "password": self.password}
@@ -379,6 +411,8 @@ def required(products: list[Product], versions: dict[str, tuple[str, ...]], gate
             checks += [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {start} runs {new}",
                        kept_certificate(start), "sign-in works after the upgrade", "the installed certificate gives no warning", purge,
                        "after an upgrade and an uninstall, the system is as it was before the install", *again_checks(product.name, start, new)]
+        if restores_one := removed_checks(product.name, old):
+            checks += [*restores_one, purge, "after a restore and an uninstall, the system is as it was before the install"]
         checks += ["install the new release", "the new release answers", *set_up, "the installed certificate gives no warning",
                   "the Applications entry opens its page", "opening it again reuses the running copy", "the Applications entry has its icon",
                   "it is back after a restart", "sign-in works after a restart", "uninstall", "its Applications entry and service are gone",

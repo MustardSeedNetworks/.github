@@ -50,7 +50,25 @@ from common import (
     the_package,
     turned_down,
 )
-from saved_files import IN_NO_BACKUP, KEEPS, RESUMES, SavedFiles, backup_checks, check_listed, checks_of_files, listed_checks, program, restored, restores, settings_checks
+from saved_files import (
+    BACKUPS,
+    ELSEWHERE,
+    IN_NO_BACKUP,
+    KEEPS,
+    RESUMES,
+    SAID_ELSEWHERE,
+    SavedFiles,
+    backup_checks,
+    check_listed,
+    checks_of_files,
+    license_checks,
+    listed_checks,
+    names_license,
+    program,
+    restored,
+    restores,
+    settings_checks,
+)
 
 BROWSER_IMAGE = "accept-browser"
 # certutil gives a browser a certificate the way its own import dialog does.
@@ -126,13 +144,14 @@ LISTEN = {
     "trellis": f"Environment=TRELLIS_ADDR={OWN_ADDRESS}:8446",
 }
 
-# How each product backs up its data, restores them, and the folders that are empty on a computer without them.
 BACKUP = "/root/gate-backup.tar.gz"
-BACKUPS = {
-    "seed": (f"seed backup -o {BACKUP}", f"seed restore --yes {BACKUP}", "/var/lib/seed /etc/seed"),
-    "stem": (f"stem backup -o {BACKUP}", f"stem restore {BACKUP}", "/var/lib/stem"),
-    "trellis": (f"trellisd backup -o {BACKUP}", f"trellisd restore {BACKUP}", "/var/lib/trellis"),
+# The folders that are empty on a computer without the product's data.
+RESTORED = {
+    "seed": "/var/lib/seed /etc/seed",
+    "stem": "/var/lib/stem",
+    "trellis": "/var/lib/trellis",
 }
+OTHER_MACHINE = "0123456789abcdef0123456789abcdef"
 
 START_SIMULATION = "niac simulation start basic-network -i sim0 --attachment-mode direct --approve-interface --session gate"
 STOP_SIMULATION = "niac simulation stop gate 2>&1"
@@ -277,6 +296,13 @@ class Acceptance(Report):
         run = self.sh(f"python3 -c 'import socket; print(socket.gethostname()); socket.sethostname(\"{name}\")'")
         if run.returncode:
             raise RuntimeError(f"the container cannot be given another name: {run.stderr[-300:]}")
+        return run.stdout.strip()
+
+    def become(self, machine: str) -> str:
+        """Gives the container another machine ID, which a license is bound to, and returns the one it had."""
+        run = self.sh(f"cat /etc/machine-id && echo {machine} > /etc/machine-id && grep -qx {machine} /etc/machine-id")
+        if run.returncode:
+            raise RuntimeError(f"the container cannot be given another machine ID: {run.stderr[-300:]}")
         return run.stdout.strip()
 
     def reachable(self, product: Product) -> None:
@@ -644,17 +670,24 @@ ip link set sim0 up; ip link set sim1 up
         return run
 
     def back_up(self, product: Product, old: str) -> None:
-        run = self.while_stopped(product, f"rm -f {BACKUP}; {BACKUPS[product.name][0]}")
+        run = self.while_stopped(product, f"rm -f {BACKUP}; {product.binary} {BACKUPS[product.name][0].format(BACKUP)}")
         self.check(run.returncode == 0, f"{product.name}: {old} makes a backup", run.stdout)
 
+    def empty(self, product: Product) -> subprocess.CompletedProcess[str]:
+        """What is left of the data would be found later, as if the backup had held it."""
+        data = RESTORED[product.name]
+        return self.while_stopped(product, f'find {data} -mindepth 1 -delete && left=$(find {data} -mindepth 1) && echo "left: $left" && test -z "$left"')
+
     def restore(self, product: Product, files: SavedFiles, old: str) -> None:
-        """The new release restores the backup of the old one on a computer that has none of its data."""
-        _, restore, data = BACKUPS[product.name]
-        # What is left of the data would be found later, as if the backup had held it.
-        emptied = self.while_stopped(product, f'find {data} -mindepth 1 -delete && left=$(find {data} -mindepth 1) && echo "left: $left" && test -z "$left"')
-        run = self.while_stopped(product, restore)
+        """The new release restores the backup of the old one on another computer, which has none of its data."""
+        machine = self.become(OTHER_MACHINE)
+        emptied = self.empty(product)
+        run = self.while_stopped(product, f"{product.binary} {BACKUPS[product.name][1].format(BACKUP)}")
         self.check(emptied.returncode == 0 and run.returncode == 0, f"{product.name}: {restores(old)}", f"{emptied.stdout}\n{run.stdout[-1500:]}")
-        files.look(restored(old), IN_NO_BACKUP[product.name] | {RESUMES.get(product.name, "")})
+        if said := SAID_ELSEWHERE.get(product.name):
+            self.check(said in run.stdout, f"{product.name}: {names_license(old)}", run.stdout[-1500:])
+        files.look(restored(old), IN_NO_BACKUP[product.name] | {RESUMES.get(product.name, "")}, ELSEWHERE.get(product.name))
+        self.become(machine)
 
     def install_again(self, product: Product, files: SavedFiles) -> None:
         """Without an older release that keeps its files, a restart and a second install show whether this one finds them."""
@@ -825,7 +858,8 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
             checks += [*(f"{check} ({start})" for check in first_run), f"the upgrade from {start} runs {new}",
                        f"the upgrade from {start} offers no new setup link", f"the upgrade from {start} keeps its data, settings and logs",
                        f"the upgrade from {start} keeps the choice about updates", kept_certificate(start),
-                       f"sign-in works after the upgrade from {start}", *checks_of_files(product.name, start, new), *backup_checks(product.name, start)]
+                       f"sign-in works after the upgrade from {start}", *checks_of_files(product.name, start, new), *backup_checks(product.name, start),
+                       *license_checks(product.name, start)]
         with_timer = repeats_from(product.name, new)
         again = with_timer and distro == "ubuntu"
         if with_timer:

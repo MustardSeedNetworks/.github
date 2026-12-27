@@ -54,7 +54,7 @@ from common import (
     turned_down,
     version_in,
 )
-from saved_files import KEEPS, SavedFiles, again_checks, settings_checks
+from saved_files import BACKUPS, IN_NO_BACKUP, KEEPS, NONE_LEFT, SavedFiles, again_checks, removed_checks, restored, restores, settings_checks
 
 
 def program_hashes(program: bytes) -> list[str]:
@@ -405,8 +405,12 @@ Restart-Service {product.service}""")
             self.set_up(product)
             files = self.saved_files(product) if since(KEEPS, product.name, wanted) else None
             keeps = since(KEEPS, product.name, was)
+            backup = self.logs / f"{product.name}-backup.tar.gz" if files and keeps and old == self.packages[product.name][0] else None
             if files and keeps:
                 files.save()
+            if backup:
+                made = self.while_stopped(product, BACKUPS[product.name][0], backup)
+                self.check(made.returncode == 0, f"{product.name}: {was} makes a backup", made.stdout[-1500:])
             certificate, name = fingerprint(product.port), self.rename(OTHER_NAME)
             self.install(product, new, "new release over it")
             self.kept_certificate(product.name, was, certificate, fingerprint(product.port))
@@ -430,6 +434,26 @@ Restart-Service {product.service}""")
             self.rename(name)
             self.uninstall(product, new, purge=True)
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and a purge")
+            if files and backup:
+                self.restore(product, new, files, was, backup)
+
+    def while_stopped(self, product: Product, arguments: str, backup: Path) -> subprocess.CompletedProcess[str]:
+        """Runs the program on the backup as an administrator does."""
+        run = self.ps(f"Stop-Service {product.service} -WarningAction SilentlyContinue\n& '{PROGRAMS / product.binary}' "
+                      + arguments.format(f"'{backup}'") + f" 2>&1 | Out-String\n$was = $LASTEXITCODE\nStart-Service {product.service} -WarningAction SilentlyContinue\nexit $was")
+        self.wait_up(product)
+        return run
+
+    def restore(self, product: Product, new: Path, files: SavedFiles, old: str, backup: Path) -> None:
+        """The new release restores the backup of the old one after the product was removed with all its data."""
+        before = self.snapshot()
+        self.check(not (DATA / product.data).exists(), f"{product.name}: {NONE_LEFT}")
+        self.install(product, new, "new release without its data")
+        run = self.while_stopped(product, BACKUPS[product.name][1], backup)
+        self.check(run.returncode == 0, f"{product.name}: {restores(old)}", run.stdout[-1500:])
+        files.look(restored(old), IN_NO_BACKUP[product.name])
+        self.uninstall(product, new, purge=True)
+        self.compare(before, self.snapshot(), f"{product.name}: after a restore and a purge")
 
     def saved_files(self, product: Product) -> SavedFiles:
         account = {"origin": f"https://localhost:{product.port}", "username": self.usernames.get(product.name, "admin"), "password": self.password}
@@ -673,6 +697,8 @@ def required(products: list[Product], versions: dict[str, tuple[str, ...]], buil
                 checks += [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {start} runs {new}",
                            kept_certificate(start), *([REACHABLE] if product.name == "trellis" else []),
                            "sign-in works after the upgrade", *again_checks(product.name, start, new), *purge, "after an upgrade and a purge, the system is as it was before the install"]
+            if restores_one := removed_checks(product.name, old):
+                checks += [*restores_one, *purge, "after a restore and a purge, the system is as it was before the install"]
         if manual:
             checks += [*previous, turned_down(old, new), "sign-in works after a refused update", *purge,
                        "after an update from PowerShell and a purge, the system is as it was before the install"]

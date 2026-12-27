@@ -21,6 +21,17 @@ KEEPS = {"stem": "0.58.0", "trellis": "0.36.0"}
 RESUMES = {"stem": "the paused reflector"}
 # What a product leaves out of a backup on purpose, as its help says.
 IN_NO_BACKUP = {"stem": {"the API token"}, "trellis": {"the adapter choice"}}
+# What a product says in the place of something that is only good on the computer it was made on.
+ELSEWHERE = {"stem": {"the trial": "wrong_device"}}
+# What its restore says there on the command line.
+SAID_ELSEWHERE = {"stem": "The license in the backup belongs to another computer"}
+# The arguments that back a product up and restore it, as its help says. {} is the file.
+BACKUPS = {
+    "seed": ("backup -o {}", "restore --yes {}"),
+    "stem": ("backup -o {}", "restore {}"),
+    "trellis": ("backup -o {}", "restore {}"),
+}
+NONE_LEFT = "none of its data is left before the restore"
 SAVED = "it saves what this looks for later"
 
 
@@ -45,8 +56,21 @@ def restores(old: str) -> str:
 
 
 def backup_checks(product: str, old: str) -> list[str]:
-    """On Linux only. Restoring on macOS and Windows is not covered."""
     return [f"{old} makes a backup", restores(old), kept(restored(old))] if since(KEEPS, product, old) or from_first(product, old) else []
+
+
+def names_license(old: str) -> str:
+    return f"the restore of what {old} backed up says whose license it is"
+
+
+def license_checks(product: str, old: str) -> list[str]:
+    return [names_license(old)] if product in SAID_ELSEWHERE and backup_checks(product, old) else []
+
+
+def removed_checks(product: str, old: str) -> list[str]:
+    """macOS and Windows restore the backup of the previous release once, after the product was removed with its data."""
+    checks = backup_checks(product, old)
+    return [*checks, NONE_LEFT, "install the new release without its data", "the new release without its data answers"] if checks else []
 
 
 def checks_of_files(product: str, old: str, new: str) -> list[str]:
@@ -119,8 +143,9 @@ class SavedFiles:
         if error:
             self.check(False, f"{self.product}: {what}", str(error))
 
-    def look(self, when: str, without: set[str] | None = None) -> None:
-        saved = {name: was for name, was in self.saved.items() if name not in (without or set())}
+    def look(self, when: str, without: set[str] | None = None, instead: dict[str, str] | None = None) -> None:
+        """without: what it is not asked for. instead: what it says now in the place of what was saved."""
+        saved = {name: was for name, was in (self.saved | (instead or {})).items() if name not in (without or set())}
         got = self.ask({"do": "look", "linux": self.linux, "reflecting": "the paused reflector" in saved})
         now = dict(got.get("files") or {})
         lost = [f"{name}: was {was}, is {now.get(name, 'gone')}" for name, was in saved.items() if now.get(name) != was]
