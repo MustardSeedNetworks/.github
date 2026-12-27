@@ -527,6 +527,7 @@ systemctl daemon-reload; systemctl restart {product.service}""")
             self.start()
             self.first_run(product, self.install([product], 0))
             self.undo(product, update)
+            self.install_after_undo(product, update)
             self.start()
             self.first_run(product, self.install([product], 0))
             if own_address(self.distro, product):
@@ -599,7 +600,7 @@ ip link set sim0 up; ip link set sim1 up
         new = re.escape(plain(self.versions[product.name][1]))
         self.sh(f"""mkdir -p {self.refusal(product).rpartition("/")[0]} && cat > /usr/local/bin/refuse-new <<'SH'
 #!/bin/sh
-/usr/bin/{product.binary} version | grep -qE '(^|[^0-9.]){new}([^0-9.]|$)' || exit 0
+test -e /run/refuse-all || /usr/bin/{product.binary} version | grep -qE '(^|[^0-9.]){new}([^0-9.]|$)' || exit 0
 echo refused >> /run/refused
 test -e /run/hang && sleep 20
 exit 1
@@ -624,6 +625,28 @@ systemctl daemon-reload""")
         self.check(refused > 0, f"{product.name}: the update gets as far as starting {new}", f"systemd never tried to\n{run.stdout[-1500:]}")
         self.check(run.returncode != 0 and is_version(now, old), f"{product.name}: an update to {new} that does not start is undone, and {old} runs again",
                    f"the update exited {run.returncode}, {now or 'nothing'} runs\n{run.stdout[-1500:]}")
+
+    def install_after_undo(self, product: Product, update: str) -> None:
+        """Neither release starts, so the update stays unfinished until an administrator installs the new one. That one stays, with what it saves."""
+        new = plain(self.versions[product.name][1])
+        self.sh("touch /run/refuse-all")
+        run = self.sh(update, timeout=1200)
+        find = f"find /var/lib -maxdepth 4 -path '*/.{product.binary}-update-*/attempt.json'"
+        unfinished = self.sh(find).stdout.strip()
+        self.sh(f"rm /run/refuse-all {self.refusal(product)} && systemctl daemon-reload && systemctl reset-failed {product.service}")
+        self.install([product], 1)
+        self.wait_up(product)
+        kept = self.mark(product)
+        # The nightly run, what comes after a boot, and a restart.
+        nightly = self.sh(f"""for unit in {product.service}-update {product.service}-update-boot; do systemctl start $unit.service; done
+systemctl restart {product.service}; journalctl --no-pager -n 30 -u {product.service}-update -u {product.service}-update-boot""", timeout=1200)
+        self.wait_up(product)
+        now, left = self.version(product), self.sh(find).stdout.strip()
+        self.check(run.returncode != 0 and bool(unfinished) and not left and is_version(now, new) and self.sh(kept).returncode == 0,
+                   f"{product.name}: {new} installed by hand after an undone update stays, with its data",
+                   f"the update exited {run.returncode} and left {unfinished or 'no mark'}, the later runs {'did not settle it' if left else 'settled it'}, "
+                   f"{now or 'nothing'} runs\n{run.stdout[-700:]}\n{nightly.stdout[-900:]}")
+        self.sign_in(product, "after that install by hand")
 
     def cut_off(self, product: Product, update: str) -> None:
         """The power fails while an update waits for the new release; it settles after the boot, and is then rolled back."""
@@ -749,6 +772,7 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
                        f"an update that was cut off is rolled back to {old}", "sign-in works after an update that was cut off was rolled back",
                        *first_run, f"the update gets as far as starting {new}",
                        f"an update to {new} that does not start is undone, and {old} runs again", "sign-in works after an update that was undone",
+                       f"{new} installed by hand after an undone update stays, with its data", "sign-in works after that install by hand",
                        *first_run, "Install can be pressed in Settings", f"{old} updates itself to {new} from Settings", "sign-in works after an update from Settings"]
             if product.name == "niac":
                 checks += ["a simulation starts", "an update refuses while a simulation runs", "the simulation runs on after that",
@@ -756,7 +780,7 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
             if own_address(distro, product):
                 checks.append("it listens on an address of its own, and nowhere else")
         names += [f"{product.name}: {check}" for check in checks]
-        names += [f"install {product.name} new release"] * (5 if again else 4) + [f"install {product.name} older release"] + [f"install {product.name} previous release"] * (2 if manual else 4 if gate else 1)
+        names += [f"install {product.name} new release"] * ((5 if again else 4) + (gate and not manual)) + [f"install {product.name} older release"] + [f"install {product.name} previous release"] * (2 if manual else 4 if gate else 1)
     names.append(f"After {'a purge' if distro == 'ubuntu' else 'an uninstall and deleting the data'}, the system is as it was before the install")
     return names + ["purge"] * (distro == "ubuntu")
 
