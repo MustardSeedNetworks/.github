@@ -1,10 +1,15 @@
-"""NIAC on Windows with update settings that Git Bash wrote, so that they belong to the person's own account."""
+"""A product on Windows with update settings that Git Bash wrote, so that they belong to the person's own account."""
 
 import argparse
+import contextlib
+import hashlib
 import os
 import re
+import shutil
+import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -38,6 +43,47 @@ class Proof(Acceptance):
         status = self.ps(f"(Get-Service {self.product.service}).Status").stdout.strip()
         return f"service {status or 'missing'}, pid {self.pid(self.product)}, answers as {self.version(self.product) or 'nothing'}"
 
+    def data(self) -> dict[str, str]:
+        """Each file's content, and of a database its schema and each table's rows. Databases are read from a copy, so nothing is made beside them."""
+        found, root = {}, DATA / self.product.data
+        for path in sorted(p for p in root.rglob("*") if p.is_file()):
+            name = path.relative_to(root).as_posix()
+            if name.endswith(("-wal", "-shm")):
+                continue
+            try:
+                content = path.read_bytes()
+            except OSError as error:
+                found[name] = f"unreadable: {error.strerror}"
+                continue
+            if not content.startswith(b"SQLite format 3"):
+                found[name] = hashlib.sha256(content).hexdigest()
+                continue
+            with tempfile.TemporaryDirectory() as copy, contextlib.suppress(PermissionError):
+                target = Path(copy) / "copy.db"
+                target.write_bytes(content)
+                wal = path.with_name(path.name + "-wal")
+                if wal.exists():
+                    shutil.copyfile(wal, target.with_name("copy.db-wal"))
+                with contextlib.closing(sqlite3.connect(target)) as db:
+                    db.text_factory = bytes
+                    found[f"{name}: schema version"] = str(db.execute("PRAGMA user_version").fetchone()[0])
+                    for (table,) in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").fetchall():
+                        table = table.decode()
+                        try:
+                            rows = sorted(map(repr, db.execute(f'SELECT * FROM "{table}"')))
+                        except sqlite3.Error as error:
+                            rows = [str(error)]
+                        found[f"{name}: {table}"] = f"{len(rows)} rows {hashlib.sha256(chr(10).join(rows).encode()).hexdigest()[:12]}"
+        return found
+
+    def compare_data(self, before: dict[str, str], when: str) -> None:
+        after = self.data()
+        gone = sorted(before.keys() - after.keys())
+        changed = [f"{name}: {before[name][:24]} -> {after[name][:24]}" for name in sorted(before.keys() & after.keys()) if before[name] != after[name]]
+        print(f"      data {when}: {len(before)} files and tables before, {len(after)} after; changed:", *changed or ["none"], "new:",
+              *sorted(after.keys() - before.keys()) or ["none"], sep="\n        ", flush=True)
+        self.check(bool(before) and not gone, self.named(f"no file or table is gone {when}"), "\n".join(gone))
+
     def settings_from_git_bash(self) -> Path:
         code, said = self.update("Git Bash", "--mode", "check")
         self.check(code == 0, self.named("the update settings can be saved from Git Bash"), said[-600:])
@@ -58,8 +104,9 @@ class Proof(Acceptance):
         return self.settings_from_git_bash()
 
     def installs(self, what: str) -> bool:
-        was = self.version(self.product)
+        was, before = self.version(self.product), self.data()
         ok, detail = self.msi("/i", self.new)
+        self.compare_data(before, f"after the new .msi {what}")
         up = self.wait_up(self.product)
         now = self.version(self.product)
         print(f"      installer passed: {ok}; {was} before; {self.state()}", flush=True)
@@ -92,6 +139,10 @@ class Proof(Acceptance):
         self.settings_from_git_bash()
         if not self.installs("over the file as it is"):
             print("      " + advice.replace("\n", " "), self.ps(f"{advice}; Start-Service {self.product.service}").stderr[-600:], self.state(), flush=True)
+            self.wait_up(self.product)
+            self.sign_in(self.product, "after the repair")
+            self.installs("after that repair")
+            self.sign_in(self.product, "after the repair and the new .msi")
         else:
             print(f"      now it belongs to {self.owner(path)}", flush=True)
             self.sign_in(self.product, "after that")
