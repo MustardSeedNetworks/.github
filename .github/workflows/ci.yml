@@ -661,6 +661,39 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      # A program of Windows has a version number of its own.
+      - name: Build a package with another version number in it
+        id: other-number
+        continue-on-error: true
+        uses: ./.github/actions/windows-msi
+        with:
+          product-name: Trellis
+          version: 0.0.3
+          upgrade-code: 78CBF460-E3A5-4B4B-A7AC-0FD83950E3C5
+          go-module: .github/actions/windows-msi-smoke/helper
+          license: trellis/LICENSE
+          binary: dist/trellisd.exe
+          binary-name: trellisd.exe
+          install-dir-name: Trellis
+          data-dir-name: Trellis
+          service-name: Trellis
+          service-display-name: Trellis
+          service-description: Trellis Wi-Fi survey service (windows-msi self-test)
+          port: '8446'
+          extra-binaries: C:\Windows\System32\whoami.exe=other.exe
+          output: dist/other-number.msi
+
+      - name: Check that it was refused for that
+        shell: pwsh
+        env:
+          OUTCOME: ${{ steps.other-number.outcome }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:OUTCOME -ne 'failure') { throw "a file with another version number was accepted: $env:OUTCOME" }
+          try { ./.github/actions/windows-msi/file-versions.ps1 -Msi dist/other-number.msi -Version 0.0.3 } catch { $why = "$_" }
+          Write-Host "It says: $why"
+          if ($why -notmatch '^other\.exe has version \d+(\.\d+){3}, and the package has 0\.0\.3\.0\. ') { throw 'it does not name the file and both numbers' }
+
   # Installing holds the whole machine, so what can run apart has its own.
   windows-msi-self-test:
     name: Windows MSI self-test (${{ matrix.part }})
