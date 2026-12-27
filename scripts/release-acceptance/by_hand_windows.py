@@ -36,6 +36,7 @@ def begin(run, product, releases):
 
 for name in ("upgrade", "clean_install", "update_itself"):
     setattr(windows.Acceptance, name, nothing)
-windows.Acceptance.undo = begin
+if FAULT:
+    windows.Acceptance.undo = begin
 windows.required = lambda *_, **__: []
 sys.exit(windows.main())
