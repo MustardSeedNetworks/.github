@@ -32,6 +32,7 @@ IMAGES = {
 PORTS = {"seed": 8443, "stem": 8444}
 SSH_PORT = 2222
 HERE = Path(__file__).resolve().parent
+TRIAL = "sudo systemctl stop seed; sudo -u seed env -C /var/lib/seed seed license trial 2>&1; sudo systemctl start seed"
 RESULTS: list[bool] = []
 
 
@@ -99,7 +100,14 @@ def mounted(raw: Path, root: Path):
         for name in ("stub-resolv.conf", "resolv.conf"):
             (root / "run/systemd/resolve").mkdir(parents=True, exist_ok=True)
             shutil.copy("/run/systemd/resolve/resolv.conf", root / "run/systemd/resolve" / name)
+        # Fedora's has none before its first boot.
+        resolver = root / "etc/resolv.conf"
+        lent = not resolver.is_symlink() and not resolver.exists()
+        if lent:
+            shutil.copy("/run/systemd/resolve/resolv.conf", resolver)
         yield root
+        if lent:
+            resolver.unlink(missing_ok=True)
     finally:
         for place in reversed(mounts):
             run("umount", place)
@@ -116,7 +124,7 @@ def install(system: str, product: str, raw: Path, package: Path, root: Path) -> 
             command = f"export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -y -q /run/{package.name}"
         done = subprocess.run(["chroot", str(root), "/bin/sh", "-c", command], capture_output=True, text=True, timeout=900)
         check(done.returncode == 0, f"{label}: the package goes into the image", (done.stdout + done.stderr)[-2500:])
-        said = [line for line in done.stdout.splitlines() if "systemd is not running" in line or "not started" in line]
+        said = [line for line in (done.stdout + done.stderr).splitlines() if "systemd is not running" in line or "not started" in line]
         print(f"      it says: {said}", flush=True)
         check(not (root / "run/systemd/system").exists(), f"{label}: systemd does not run in the image while it is built")
         inside = [p.name for p in Path("/proc").iterdir() if p.name.isdigit() and str(root) in readlink(p / "root")]
@@ -184,7 +192,7 @@ class Machine:
             if got[0] == 200:
                 break
             time.sleep(2)
-        ok = check(got[0] == 200, f"{self.label}: it answers over HTTPS {when}, untouched", got[1])
+        ok = check(got[0] == 200, f"{self.label}: it answers over HTTPS {when}, untouched" if "boot" in when else f"{self.label}: it answers {when}", got[1])
         if ok:
             print(f"      {time.monotonic() - self.started:.0f} s after power-on; {json.loads(got[1]).get('version')}", flush=True)
         return ok
@@ -208,11 +216,13 @@ class Machine:
     def identity(self) -> str:
         """The Device ID as the program shows it. Seed shows one only once it has a license or a trial."""
         if self.product == "stem":
-            said = self.ssh("sudo stem license --status 2>&1 || sudo stem license 2>&1")
+            # Without an administrator the service does not say, so the program is asked while it is stopped.
+            said = self.ssh("sudo systemctl stop stem; sudo -u stem env -C /var/lib/stem stem license 2>&1; sudo systemctl start stem")
             found = re.search(r"Device ID:\s*(\S+)", said)
         else:
-            said = self.ssh("cd /var/lib/seed && sudo -u seed seed license status 2>&1")
+            said = self.ssh("sudo -u seed env -C /var/lib/seed seed license status 2>&1")
             found = re.search(r"this device \(([^)]+)\)", said)
+        self.answers("after it was asked for its Device ID", 60)
         if not found:
             print(f"      no Device ID in: {said[:300]}", flush=True)
         return found[1] if found else ""
@@ -258,6 +268,13 @@ class Machine:
         self.process.wait()
 
 
+def wait_up(machine: Machine) -> None:
+    """Seed was stopped for its trial."""
+    end = time.monotonic() + 60
+    while time.monotonic() < end and machine.get("/__version")[0] != 200:
+        time.sleep(1)
+
+
 def prove(system: str, product: str, base: Path, package: Path, work: Path) -> None:
     label = f"{system}: {product}"
     raw = work / f"{system}-{product}.raw"
@@ -274,7 +291,8 @@ def prove(system: str, product: str, base: Path, package: Path, work: Path) -> N
         first.service("on the first boot")
         first.setup("on the first boot")
         if product == "seed":
-            print(f"      trial: {first.ssh('cd /var/lib/seed && sudo -u seed seed license trial >/dev/null 2>&1; echo $?')}", flush=True)
+            print("      trial: " + " ".join(first.ssh(TRIAL).split())[:200], flush=True)
+        wait_up(first)
         before = first.certificate(), first.identity(), first.ssh("cat /etc/machine-id")
         first.reboot()
         first.answers("after a second boot")
@@ -290,10 +308,12 @@ def prove(system: str, product: str, base: Path, package: Path, work: Path) -> N
     try:
         if other.answers("on the first boot of another copy") and other.reachable():
             if product == "seed":
-                other.ssh("cd /var/lib/seed && sudo -u seed seed license trial >/dev/null 2>&1")
+                other.ssh(TRIAL)
+            wait_up(other)
             copy = other.certificate(), other.identity(), other.ssh("cat /etc/machine-id")
-            equal = sum(a == b for a, b in zip(before, copy, strict=True))
-            check(equal == 0 and all(copy), f"{label}: another copy of the image is an installation of its own", f"{equal} values equal")
+            equal = sum(a == b for a, b in zip(before, copy, strict=True) if a)
+            check(equal == 0 and all(copy) and all(before), f"{label}: another copy of the image is an installation of its own",
+                  f"{equal} equal, {copy.count('')} not known")
     finally:
         other.off()
     raw.unlink()
