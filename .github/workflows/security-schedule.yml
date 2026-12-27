@@ -1,4 +1,4 @@
-# Scheduled vulnerability scan of every Go repository's main branch.
+# Scheduled vulnerability scan of main: every Go repository, and this one.
 #
 # The per-PR Security Scanning gates (govulncheck + Trivy in each repo's
 # ci.yml) only run when a PR does. A vulnerability published while nothing
@@ -108,9 +108,27 @@ jobs:
           echo "::error::${REPO}: govulncheck ${GOVULN}, Trivy ${TRIVY}"
           exit 1
 
+  # This repository has no go.mod, only the lockfiles of its own CI tools. It
+  # was in no scan, so 24 high advisories sat in one of them until somebody
+  # opened the alerts page. Renovate raises a security update for a package a
+  # manifest names, not for one that such a package pulls in.
+  scan-this-repository:
+    name: Scan .github
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: npm audit
+        run: bash scripts/repo-checks/check-npm-audit.sh
+
   report:
     name: Tracking issue
-    needs: scan
+    needs: [scan, scan-this-repository]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -148,10 +166,10 @@ jobs:
 
           body="Vulnerabilities on main in: **${FAILED_REPOS}**
 
-          Run log (per-repo govulncheck and Trivy output): ${RUN_URL}
+          Run log (per-repo scanner output): ${RUN_URL}
 
-          Every PR to those repositories fails Security Scanning until main is
-          fixed. A later clean run closes this issue; a later failing run
+          Every PR to a product repository or roots fails Security Scanning
+          until its main is fixed. A later clean run closes this issue; a later failing run
           comments here instead of opening a duplicate."
 
           if [ -n "$existing" ]; then

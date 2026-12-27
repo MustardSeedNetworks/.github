@@ -212,7 +212,7 @@ jobs:
       # the phone-width driver, so Renovate can see and bump the pin.
       - name: Install Renovate
         working-directory: scripts/renovate-soak
-        run: npm ci --no-audit --no-fund
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
       # default.json is the fleet's dependency policy. Renovate silently
       # ignores a config it cannot parse, so a typo here would not fail
