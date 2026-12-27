@@ -184,6 +184,13 @@ class Judgement(unittest.TestCase):
             run.check(False, name, "0.55.0 runs, update marks before the power cut: none\nstem update: there is no update to roll back")
             self.assertEqual(result(run, [])[0], 1, name)
 
+    def test_the_update_from_an_address_of_its_own_is_required(self) -> None:
+        tags = {p.name: ("v1.0.0", "v1.1.0", "v0.9.0") for p in linux.PRODUCTS}
+        for product in linux.PRODUCTS:
+            with self.subTest(product.name):
+                found = any("address of its own" in name for name in linux.required("fedora", [product], tags, True))
+                self.assertEqual(product.name != "seed", found)
+
     def test_every_gate_requires_the_update_checks(self) -> None:
         tags, versions = {"stem": ("v0.54.0", "v0.55.0", "v0.53.0")}, {"stem": ("0.54.0", "0.55.0")}
         stem = {module: [p for p in module.PRODUCTS if p.name == "stem"] for module in (linux, macos, windows)}
