@@ -15,6 +15,8 @@ $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\Trellis'
 $kept = 'HKLM:\SOFTWARE\MustardSeedNetworks\ServiceKept'
 # Which services a failed upgrade left stopped, until the computer starts again.
 $stopped = 'HKLM:\SOFTWARE\MustardSeedNetworks\ServiceStopped'
+# How a service started that an upgrade has disabled.
+$heldOff = 'HKLM:\SOFTWARE\MustardSeedNetworks\ServiceHeldOff'
 # The step that puts the older service right after a failed upgrade. It is the last
 # of the rollback.
 $undoStep = 'UndoServiceOnUndo'
@@ -115,7 +117,7 @@ function Clear-Product {
   Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
     Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -eq 'Trellis' } |
     ForEach-Object { Start-Process msiexec.exe -Wait -ArgumentList '/x', $_.PSChildName, 'PURGE=1', '/qn', '/norestart' }
-  foreach ($path in "$env:ProgramData\Trellis", "$env:ProgramFiles\Trellis", "$env:ProgramFiles\Trellis - left after removal.txt", $kept, $stopped) {
+  foreach ($path in "$env:ProgramData\Trellis", "$env:ProgramFiles\Trellis", "$env:ProgramFiles\Trellis - left after removal.txt", $kept, $stopped, $heldOff) {
     if (-not (Test-Path -LiteralPath $path)) { continue }
     if ($path -notlike 'HK*') { $null = takeown.exe /f $path /a /r /d y; $null = icacls.exe $path /grant '*S-1-5-32-544:F' /t /q }
     Remove-Item -LiteralPath $path -Recurse -Force
@@ -488,6 +490,42 @@ if ($Part -eq 'cut-off-upgrade') {
     } finally { Remove-Item -LiteralPath $fail }
     Install-Over $new 0
     Assert-Upgrade 'after the fifth try, which was good' '0.0.2' 'Running'
+  }
+
+  # Windows has planned to start the failed service again in ten minutes, and nothing takes
+  # that back. So the installer disables the service, and has to put its start type back.
+  $stops = New-Package 'waits-after-the-service-is-stopped' $run $wait { param($sequence) (& $sequence 'InstallExecute') - 1 }
+  function Reset-Failed([string]$start) {
+    Reset-Older $start
+    $null = Invoke-Checked sc.exe @('failure', 'Trellis', 'reset=', '3600', 'actions=', 'restart/600000')
+    $script:settings = Get-Settings
+    Stop-Process -Id (Get-CimInstance Win32_Service -Filter "Name='Trellis'").ProcessId -Force
+    (Get-Service Trellis).WaitForStatus('Stopped', '00:00:15')
+  }
+  function Test-HeldOff { (Test-Path -LiteralPath $heldOff) -and (Get-Item -LiteralPath $heldOff).GetValueNames() -contains 'Trellis' }
+  function Assert-Released([string]$when, [string]$version) {
+    Assert-Upgrade $when $version 'Running'
+    if (Test-HeldOff) { throw "$when, the record that the service is disabled is still there" }
+  }
+  foreach ($start in 'auto', 'demand') {
+    Test-Case "a restart is planned, $start" {
+      Reset-Failed $start
+      Install-Over $new 0
+      if ((Get-Content -Raw -LiteralPath $script:log) -notmatch 'so it is disabled until the upgrade is done') { throw 'the log does not say that the service was disabled' }
+      Assert-Released "after an upgrade while a restart was planned, with a service that was $start" '0.0.2'
+    }
+    Test-Case "a restart is planned, $start, failed" {
+      Reset-Failed $start
+      Install-Over $failsLate 1603
+      Assert-Released "after a failed upgrade while a restart was planned, with a service that was $start" '0.0.1'
+    }
+    Test-Case "a restart is planned, $start, cut off" {
+      Reset-Failed $start
+      Stop-Install $stops
+      if ((Get-Service Trellis).StartType -ne 'Disabled' -or -not (Test-HeldOff)) { throw "after the cut the service is $((Get-Service Trellis).StartType), and its start type is $(if (Test-HeldOff) { 'on' } else { 'not on' }) record" }
+      Install-Over $new 0
+      Assert-Released "after an upgrade was cut off while a restart was planned, with a service that was $start" '0.0.2'
+    }
   }
 
   # Windows can say that it goes on with an install when there is none to undo. The
