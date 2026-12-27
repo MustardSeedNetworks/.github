@@ -481,6 +481,7 @@ function Assert-Installed($before) {
     $wanted = $env:THIRD_PARTY -eq 'all' -or ($env:THIRD_PARTY -eq 'newer' -and $msi -eq $lastMsi)
     $listed = Test-Path -LiteralPath (Join-Path $installDir 'third-party-licenses.txt')
     if ($listed -ne $wanted) { throw "third-party-licenses.txt in ${installDir}: $listed, want $wanted" }
+    Write-Host "$(Split-Path -Leaf $msi) is installed; third-party-licenses.txt there: $listed, as built."
 
     foreach ($name in @($env:UPDATE_TASK, $env:BOOT_TASK) | Where-Object { $_ }) {
         $task = Get-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
@@ -723,6 +724,7 @@ if ($env:PART -in 'all', 'install') {
             Compare-HostState $before (Get-HostState) 'After going back and a purge'
             Assert-Removed 'After going back and a purge'
             Assert-Purged 'After going back and a purge' (Join-Path $logs 'back-purge.log')
+            Write-Host 'An upgrade and the way back left nothing behind.'
         }
     }
 
