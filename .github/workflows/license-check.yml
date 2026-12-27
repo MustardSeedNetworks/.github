@@ -47,13 +47,13 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: MustardSeedNetworks/.github/.github/actions/setup-go@cb4048a1d04b7807a35fa0c03f5d692d8ad255f4 # cb4048a
+        uses: MustardSeedNetworks/.github/.github/actions/setup-go@4489f0a63b82383e7eafde66f1b9f098e8945dd6 # v3.0.0
         with:
           save: 'false'
 
       - name: Set up Node.js
         if: hashFiles('ui/package-lock.json') != ''
-        uses: MustardSeedNetworks/.github/.github/actions/setup-node@cb4048a1d04b7807a35fa0c03f5d692d8ad255f4 # cb4048a
+        uses: MustardSeedNetworks/.github/.github/actions/setup-node@4489f0a63b82383e7eafde66f1b9f098e8945dd6 # v3.0.0
 
       # Pinned, not @latest: this gate runs in every product repo's CI, so a
       # go-licenses release that classifies a licence differently would change
