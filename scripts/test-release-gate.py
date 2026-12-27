@@ -397,6 +397,49 @@ class FilesOfStem(unittest.TestCase):
             program.linux = True
             self.assertEqual({"alerts.json": 1, "profiles": 4, "active-simulation.json": 3, "runtime": 2, "niac.db": 2}, program.formats())
 
+    def test_a_restored_backup_is_not_asked_for_what_it_leaves_out(self) -> None:
+        saved = {"the device": "192.0.2.77", "the API token": "T1"}
+        for now, passed in (({"the device": "192.0.2.77", "the API token": None}, True), ({"the device": None, "the API token": "T1"}, False)):
+            with self.subTest(now):
+                check, answers = mock.Mock(), [{"files": saved}, {}, {"files": now}]
+                files = saved_files.SavedFiles("stem", check, lambda _, answers=answers: answers.pop(0), linux=True)
+                files.save()
+                files.pause()
+                files.look("after a restore", saved_files.IN_NO_BACKUP["stem"] | {saved_files.RESUMES["stem"]})
+                self.assertEqual(passed, check.call_args.args[0])
+
+    def test_a_computer_that_keeps_its_data_restores_nothing(self) -> None:
+        product = next(p for p in linux.PRODUCTS if p.name == "stem")
+        for why, emptied, restored, passed in (("all is well", 0, 0, True), ("the data stay", 1, 0, False), ("the restore fails", 0, 1, False)):
+            with self.subTest(why):
+                run = mock.MagicMock(spec=linux.Acceptance)
+                run.while_stopped.side_effect = [subprocess.CompletedProcess([], code, "") for code in (emptied, restored)]
+                linux.Acceptance.restore(run, product, mock.Mock(), "v1.0.0")
+                self.assertEqual(passed, run.check.call_args.args[0])
+
+    def test_a_folder_that_does_not_exist_was_not_emptied(self) -> None:
+        product = next(p for p in linux.PRODUCTS if p.name == "stem")
+        for why, names, passed in (("both are there", ("data", "settings"), True), ("one has moved", ("data", "moved"), False)):
+            with self.subTest(why), tempfile.TemporaryDirectory() as folder:
+                for name in ("data", "settings"):
+                    (Path(folder) / name).mkdir()
+                    (Path(folder) / name / ".kept").touch()
+                run = mock.MagicMock(spec=linux.Acceptance)
+                run.while_stopped.side_effect = lambda _, script: subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+                with mock.patch.dict(linux.BACKUPS, stem=("true", "true", " ".join(f"{folder}/{name}" for name in names))):
+                    linux.Acceptance.restore(run, product, mock.Mock(), "v1.0.0")
+                self.assertEqual(passed, run.check.call_args.args[0])
+                self.assertFalse((Path(folder) / "data/.kept").exists())
+
+    def test_every_product_with_a_program_restores_a_backup(self) -> None:
+        for product in saved_files.KEEPS:
+            with self.subTest(product):
+                self.assertIn(product, linux.BACKUPS)
+                self.assertIn(product, saved_files.IN_NO_BACKUP)
+        names = linux.required("fedora", [p for p in linux.PRODUCTS if p.name == "stem"], {"stem": ("0.59.0", "0.60.0", "0.57.0", "0.58.0")}, False)
+        self.assertEqual(["0.59.0", "0.58.0"], [name.split()[1] for name in names if name.endswith("makes a backup")])
+        self.assertIn("stem: what it saved is all there after a backup that 0.58.0 made is restored", names)
+
     def test_a_file_without_a_number_has_none(self) -> None:
         for content, expected in (('{"format": 3}', 3), ('{"format": "deb"}', None), ("[1]", None), ("not JSON", None)):
             with self.subTest(content), tempfile.TemporaryDirectory() as folder:
