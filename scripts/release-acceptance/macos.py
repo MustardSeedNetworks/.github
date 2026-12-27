@@ -32,6 +32,7 @@ from common import (
     SIBLINGS_TTL,
     Crasher,
     Report,
+    after_install,
     browser_result,
     by_hand,
     fetched_packages,
@@ -99,7 +100,7 @@ class Acceptance(Report):
         return subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=timeout, check=False)
 
     def browser(self, product: Product, mode: str, **request: object) -> dict[str, object]:
-        body = {"mode": mode, "origin": f"https://localhost:{product.port}", "username": self.usernames.get(product.name, "admin"),
+        body = {"mode": mode, "product": product.name, "origin": f"https://localhost:{product.port}", "username": self.usernames.get(product.name, "admin"),
                 "password": self.password, "ignoreCertificate": True,
                 "screenshot": str(self.browser_dir / f"{product.name}-{mode}.png"), **request}
         return browser_result(subprocess.run(["node", "browser.ts"], cwd=self.browser_dir, input=json.dumps(body),
@@ -247,6 +248,30 @@ class Acceptance(Report):
         self.uninstall(product, purge=True)
         self.compare(before, self.snapshot(), f"{product.name}: after an update and an uninstall")
 
+    def press_install(self, product: Product, releases: Path) -> None:
+        """The previous release installs the new one when an administrator asks for it in Settings."""
+        before = self.snapshot()
+        self.install(product, self.packages[product.name][0], "previous release")
+        was, wanted = self.versions[product.name]
+        self.set_up(product)
+        # Looks for releases there; the button installs one.
+        looked = self.sh(f"sudo '{product.binary}' update --mode check --source '{releases}' 2>&1")
+        pressed = self.browser(product, "update")
+        self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", f"{json.dumps(pressed)}\n{looked.stdout[-600:]}")
+        late = after_install(lambda: self.version(product), lambda: self.updating(product), was) if pressed["ok"] else ""
+        self.wait_up(product)
+        now = self.version(product)
+        self.check(not late and is_version(now, wanted), f"{product.name}: {was} updates itself to {wanted} from Settings",
+                   f"{now or 'nothing'} runs {late}\n{self.sh(f'sudo tail -c 1500 /usr/local/{product.name}/logs/update.log').stdout}")
+        self.sign_in(product, "after an update from Settings")
+        self.uninstall(product, purge=True)
+        self.compare(before, self.snapshot(), f"{product.name}: after an update from Settings and an uninstall")
+
+    def updating(self, product: Product) -> bool:
+        """Whether launchd runs the updater. An update can replace its job, which launchd then does not know for a moment."""
+        job = self.sh(f"sudo launchctl print system/{product.service}.update")
+        return job.returncode != 0 or not re.search(r"^\tstate = not running$", job.stdout, re.MULTILINE)
+
     def undo(self, product: Product, releases: Path) -> None:
         """The previous release undoes an update that does not start. If it cannot, it leaves the Mac broken, so this comes last."""
         self.install(product, self.packages[product.name][0], "previous release")
@@ -344,7 +369,9 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], gate
                 names += [f"{product.name}: {check}" for check in checks]
                 continue
             checks += [f"{old} updates itself to {new}", "sign-in works after it updated itself", *previous, f"the update gets as far as starting {new}",
-                       f"an update that does not start is undone, and {old} runs again", "sign-in works after an update that was undone"]
+                       f"an update that does not start is undone, and {old} runs again", "sign-in works after an update that was undone",
+                       *previous, "Install can be pressed in Settings", f"{old} updates itself to {new} from Settings", "sign-in works after an update from Settings",
+                       purge, "after an update from Settings and an uninstall, the system is as it was before the install"]
         names += [f"{product.name}: {check}" for check in checks]
     return names
 
@@ -375,6 +402,8 @@ def main() -> int:
     run.upgrade(products)
     if args.releases and products[0].service:
         run.update_itself(products[0], args.releases, manual)
+        if not manual:
+            run.press_install(products[0], args.releases)
     run.clean_install(products)
     if args.releases and products[0].service and not manual:
         run.undo(products[0], args.releases)

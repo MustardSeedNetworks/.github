@@ -36,6 +36,7 @@ from common import (
     SETUP_LINK,
     SIBLINGS_TTL,
     Report,
+    after_install,
     browser_result,
     by_hand,
     download,
@@ -112,6 +113,18 @@ RUN dnf install -y systemd dbus-daemon curl ca-certificates xdg-utils glib2 \\
 # from before that release is red without a fault.
 REPEATS = {"seed": "0.311.0", "stem": "0.58.0", "niac": "0.164.0", "trellis": "0.35.0"}
 
+# An address of the container that is not a loopback one, and how each product is told to listen on
+# it alone. Seed has no such setting: it always listens on every address.
+OWN_ADDRESS = "192.0.2.10"
+LISTEN = {
+    "stem": f"ExecStart=\nExecStart=/usr/bin/stem web --host {OWN_ADDRESS}",
+    "niac": f"ExecStart=\nExecStart=/usr/bin/niac daemon --listen {OWN_ADDRESS}:8445",
+    "trellis": f"Environment=TRELLIS_ADDR={OWN_ADDRESS}:8446",
+}
+
+START_SIMULATION = "niac simulation start basic-network -i sim0 --attachment-mode direct --approve-interface --session gate"
+STOP_SIMULATION = "niac simulation stop gate 2>&1"
+
 # A desktop user whose browser records the address it was asked to open.
 DESKTOP_USER = """
 RUN useradd -m desk && printf '#!/bin/sh\\necho "$1" >> /tmp/opened\\n' > /usr/local/bin/record-browser \\
@@ -145,6 +158,7 @@ class Acceptance(Report):
         self.work = work
         self.name = f"accept-{distro}"
         self.usernames: dict[str, str] = {}
+        self.host = "localhost"  # where the product under test answers
 
     def sh(self, script: str, user: str = "root", timeout: int = 600) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -157,6 +171,7 @@ class Acceptance(Report):
         subprocess.run(["podman", "build", "-q", "-t", image, "-"], check=True, text=True, stdout=subprocess.DEVNULL,
                        input=self.spec["containerfile"] + DESKTOP_USER)
         self.stop()
+        self.host = "localhost"
         subprocess.run(["podman", "run", "-d", "--name", self.name, "--systemd=always", "--privileged",
                         "-v", f"{self.packages}:/packages:ro,Z", *self.spec["mounts"], image], check=True, stdout=subprocess.DEVNULL)
         self.wait_booted()
@@ -205,7 +220,7 @@ class Acceptance(Report):
         return self.sh(f"systemctl show -p MainPID --value {product.service}").stdout.strip()
 
     def wait_up(self, product: Product, port: int | None = None) -> bool:
-        probe = f"curl -sk --max-time 3 https://localhost:{port or product.port}/__version"
+        probe = f"curl -sk --max-time 3 https://{self.host}:{port or product.port}/__version"
         for _ in range(60):
             if f'"{product.name}"' in self.sh(probe).stdout:
                 return True
@@ -214,7 +229,7 @@ class Acceptance(Report):
 
     def version(self, product: Product) -> str:
         """What the running service says it is, or nothing if it does not answer."""
-        found = re.search(r'"version":\s*"([^"]*)"', self.sh(f"curl -sk --max-time 3 https://localhost:{product.port}/__version").stdout)
+        found = re.search(r'"version":\s*"([^"]*)"', self.sh(f"curl -sk --max-time 3 https://{self.host}:{product.port}/__version").stdout)
         return found.group(1) if found else ""
 
     def first_run(self, product: Product, output: str, start: str = "") -> None:
@@ -284,7 +299,7 @@ systemctl daemon-reload; systemctl restart {product.service}""")
         return self.read_switcher(product.name, got, {p.port: p.name for p in PRODUCTS})
 
     def sign_in(self, product: Product, when: str) -> None:
-        got = self.browser(mode="signin", username=self.usernames.get(product.name, "admin"), origin=f"https://localhost:{product.port}")
+        got = self.browser(mode="signin", username=self.usernames.get(product.name, "admin"), origin=f"https://{self.host}:{product.port}")
         self.check(bool(got["ok"]), f"{product.name}: sign-in works {when}", json.dumps(got))
 
     def backup(self, product: Product) -> None:
@@ -495,17 +510,88 @@ systemctl daemon-reload; systemctl restart {product.service}""")
             # An updater swaps directories in one step where the file system can, and moves them one by one where it cannot.
             print(f"{self.distro}: the data is on {self.sh('stat -f -c %T /var/lib').stdout.strip()}", flush=True)
             self.first_run(product, self.install([product], 0))
+            if product.name == "niac":
+                self.simulating(product, update)
             run = self.sh(update, timeout=1200)
             self.wait_up(product)
             now = self.version(product)
             self.check(run.returncode == 0 and is_version(now, new), f"{product.name}: {old} updates itself to {new}", f"{now or 'nothing'} runs\n{run.stdout[-1500:]}")
             self.sign_in(product, "after it updated itself")
+            if product.name == "niac":
+                started, said = self.simulation()
+                self.check(started, f"{product.name}: the same simulation starts again after the update", said)
+                self.sh(STOP_SIMULATION)
             self.roll_back(product, "an update")
             self.cut_off(product, update)
             # On a system of its own, so that this runs whatever happened above.
             self.start()
             self.first_run(product, self.install([product], 0))
             self.undo(product, update)
+            self.start()
+            self.first_run(product, self.install([product], 0))
+            if own_address(self.distro, product):
+                self.listen_on_own_address(product)
+            self.press_install(product, releases)
+
+    def listen_on_own_address(self, product: Product) -> None:
+        """The updater has to ask the new release where it listens, or it undoes an update that is in order."""
+        folder = f"/etc/systemd/system/{product.service}.service.d"
+        self.sh(f"""ip address add {OWN_ADDRESS}/32 dev lo; mkdir -p {folder}
+cat > {folder}/listen.conf <<'CONF'
+[Service]
+{LISTEN[product.name]}
+CONF
+systemctl daemon-reload; systemctl restart {product.service}""")
+        self.host = OWN_ADDRESS
+        elsewhere = self.wait_up(product) and self.sh(f"curl -sk --max-time 3 https://localhost:{product.port}/__version").returncode != 0
+        self.check(elsewhere, f"{product.name}: it listens on an address of its own, and nowhere else",
+                   self.sh(f"ss -Hltnp 'sport = :{product.port}'; journalctl --no-pager -n 15 -u {product.service}").stdout)
+
+    def press_install(self, product: Product, releases: str) -> None:
+        """The previous release installs the new one when an administrator asks for it in Settings."""
+        old, new = map(plain, self.versions[product.name][:2])
+        unit = f"{product.service}-update.service"
+        # Looks for releases there; the button installs one.
+        looked = self.sh(f"{product.binary} update --mode check --source {releases} 2>&1")
+        pressed = self.browser(mode="update", product=product.name, origin=f"https://{self.host}:{product.port}", username=self.usernames.get(product.name, "admin"))
+        self.check(bool(pressed["ok"]), f"{product.name}: Install can be pressed in Settings", f"{json.dumps(pressed)}\n{looked.stdout[-600:]}")
+        late = after_install(lambda: self.version(product), lambda: self.sh(f"systemctl is-active {unit}").stdout.strip() not in ("inactive", "failed"),
+                             old) if pressed["ok"] else ""
+        self.wait_up(product)
+        now = self.version(product)
+        self.check(not late and is_version(now, new), f"{product.name}: {old} updates itself to {new} from Settings",
+                   f"{now or 'nothing'} runs {late}\n{self.sh(f'journalctl --no-pager -n 30 -u {unit}').stdout[-1500:]}")
+        self.sign_in(product, "after an update from Settings")
+
+    def simulation(self) -> tuple[bool, str]:
+        """Starts NIAC's built-in scenario on an interface of its own. Returns whether it runs, and what was said."""
+        run = self.sh(f"""ip link show sim0 >/dev/null 2>&1 || ip link add sim0 type veth peer name sim1
+ip link set sim0 up; ip link set sim1 up
+{START_SIMULATION} 2>&1""")
+        return run.returncode == 0 and self.running_for() >= 0, run.stdout
+
+    def running_for(self) -> float:
+        """The seconds that a simulation has run, or less than none if there is none."""
+        try:
+            status = json.loads(self.sh("niac status --json").stdout)
+            return float(status["uptime_seconds"]) if status["running"] else -1
+        except (ValueError, KeyError, TypeError):
+            return -1
+
+    def simulating(self, product: Product, update: str) -> None:
+        """An update would end a running simulation, so it waits until somebody stops it."""
+        started, said = self.simulation()
+        if not self.check(started, f"{product.name}: a simulation starts", said):
+            return
+        time.sleep(3)
+        was, pid, ran = self.version(product), self.main_pid(product), self.running_for()
+        run = self.sh(update, timeout=1200)
+        now = self.running_for()
+        self.check(run.returncode != 0 and "a simulation is running" in run.stdout and self.version(product) == was,
+                   f"{product.name}: an update refuses while a simulation runs", f"it exited {run.returncode}\n{run.stdout[-800:]}")
+        self.check(now > ran >= 0 and self.main_pid(product) == pid, f"{product.name}: the simulation runs on after that", f"for {ran} seconds before, {now} after")
+        stopped = self.sh(STOP_SIMULATION)
+        self.check(stopped.returncode == 0 and self.running_for() < 0, f"{product.name}: the simulation can be stopped", stopped.stdout)
 
     def refuse(self, product: Product) -> None:
         """From here on systemd cannot start the new release. /run/refused gets a line for each time it tried."""
@@ -585,6 +671,11 @@ systemctl start {product.service}-update.path; exit $code""", timeout=1200)
         self.sign_in(product, f"after {after} was rolled back")
 
 
+def own_address(distro: str, product: Product) -> bool:
+    """Whether the update from Settings is made while the product listens on an address of its own: on one distribution of the two."""
+    return distro == "fedora" and product.name in LISTEN
+
+
 STAYS_STOPPED = "an upgrade leaves the update timer stopped"
 STAYS_MASKED = "an upgrade leaves the update timer masked"
 
@@ -649,9 +740,15 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
                        "an update that was cut off is settled after the boot", "sign-in works after an update that was cut off",
                        f"an update that was cut off is rolled back to {old}", "sign-in works after an update that was cut off was rolled back",
                        *first_run, f"the update gets as far as starting {new}",
-                       f"an update to {new} that does not start is undone, and {old} runs again", "sign-in works after an update that was undone"]
+                       f"an update to {new} that does not start is undone, and {old} runs again", "sign-in works after an update that was undone",
+                       *first_run, "Install can be pressed in Settings", f"{old} updates itself to {new} from Settings", "sign-in works after an update from Settings"]
+            if product.name == "niac":
+                checks += ["a simulation starts", "an update refuses while a simulation runs", "the simulation runs on after that",
+                           "the simulation can be stopped", "the same simulation starts again after the update"]
+            if own_address(distro, product):
+                checks.append("it listens on an address of its own, and nowhere else")
         names += [f"{product.name}: {check}" for check in checks]
-        names += [f"install {product.name} new release"] * (5 if again else 4) + [f"install {product.name} older release"] + [f"install {product.name} previous release"] * (2 if manual else 3 if gate else 1)
+        names += [f"install {product.name} new release"] * (5 if again else 4) + [f"install {product.name} older release"] + [f"install {product.name} previous release"] * (2 if manual else 4 if gate else 1)
     names.append(f"After {'a purge' if distro == 'ubuntu' else 'an uninstall and deleting the data'}, the system is as it was before the install")
     return names + ["purge"] * (distro == "ubuntu")
 

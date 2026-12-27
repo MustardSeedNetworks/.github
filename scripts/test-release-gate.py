@@ -184,6 +184,13 @@ class Judgement(unittest.TestCase):
             run.check(False, name, "0.55.0 runs, update marks before the power cut: none\nstem update: there is no update to roll back")
             self.assertEqual(result(run, [])[0], 1, name)
 
+    def test_the_update_from_an_address_of_its_own_is_required(self) -> None:
+        tags = {p.name: ("v1.0.0", "v1.1.0", "v0.9.0") for p in linux.PRODUCTS}
+        for product in linux.PRODUCTS:
+            with self.subTest(product.name):
+                found = any("address of its own" in name for name in linux.required("fedora", [product], tags, True))
+                self.assertEqual(product.name != "seed", found)
+
     def test_every_gate_requires_the_update_checks(self) -> None:
         tags, versions = {"stem": ("v0.54.0", "v0.55.0", "v0.53.0")}, {"stem": ("0.54.0", "0.55.0")}
         stem = {module: [p for p in module.PRODUCTS if p.name == "stem"] for module in (linux, macos, windows)}
@@ -191,6 +198,8 @@ class Judgement(unittest.TestCase):
                       macos.required(stem[macos], versions, True), windows.required(stem[windows], versions, set(), True)):
             self.assertIn("stem: the update gets as far as starting 0.55.0", names)
             self.assertIn("stem: sign-in works after an update that was undone", names)
+            self.assertIn("stem: Install can be pressed in Settings", names)
+            self.assertIn("stem: 0.54.0 updates itself to 0.55.0 from Settings", names)
 
 
 GH = """#!/bin/bash
@@ -233,6 +242,24 @@ class UpdateFromSettings(unittest.TestCase):
             with self.subTest(product.name):
                 _, sent = self.update(product, [True], "1.0.1")
                 self.assertEqual([("update", product.name)], [(request["mode"], request["product"]) for request in sent])
+
+    def test_linux_and_macos_tell_it_too(self) -> None:
+        answer = subprocess.CompletedProcess([], 0, '{"ok": true}', "")
+        for script, releases, versions in ((linux, "/releases", ("1.0.0", "1.0.1", "0.9.0")), (macos, Path(), ("1.0.0", "1.0.1"))):
+            for product in script.PRODUCTS:
+                with self.subTest(f"{script.__name__}: {product.name}"):
+                    run = mock.MagicMock(spec=script.Acceptance, usernames={}, password="", browser_dir=Path(), work=Path(), distro="ubuntu",
+                                         host="localhost", packages={product.name: (Path(), Path())}, versions={product.name: versions})
+                    run.name = "accept-ubuntu"
+                    run.browser = lambda *args, run=run, script=script, **request: script.Acceptance.browser(run, *args, **request)
+                    run.version.return_value, run.sh.return_value.stdout = "1.0.1", "inactive"
+                    if script is macos:
+                        run.updating.return_value = False
+                    with mock.patch(f"{script.__name__}.subprocess.run", return_value=answer) as started, mock.patch("common.time.sleep"):
+                        script.Acceptance.press_install(run, product, releases)
+                    sent = [json.loads(call.kwargs["input"]) for call in started.call_args_list if "input" in call.kwargs]
+                    self.assertEqual([("update", product.name)], [(request["mode"], request["product"]) for request in sent])
+                    self.assertTrue(all(call.args[0] for call in run.check.call_args_list))
 
     def test_the_updater_has_the_last_word(self) -> None:
         for why, updating, after, passed in (

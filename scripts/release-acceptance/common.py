@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from collections import Counter
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -210,6 +211,23 @@ class Crasher:
     def __exit__(self, *_: object) -> None:
         self.over.set()
         self.thread.join()
+
+
+def after_install(version: Callable[[], str], updating: Callable[[], bool], was: str) -> str:
+    """Waits until the updater that Install in Settings started has ended; returns what is wrong if it does not."""
+    for _ in range(300):
+        if version() not in ("", was):
+            break
+        time.sleep(1)
+    # The new version answers before the updater has judged it and may still undo it.
+    # One process can hand over to the next, so 10 seconds without any are the end.
+    quiet = 0
+    for _ in range(300):
+        quiet = 0 if updating() else quiet + 1
+        if quiet > 10:
+            return ""
+        time.sleep(1)
+    return "the updater still runs after 5 minutes"
 
 
 def browser_result(run: subprocess.CompletedProcess[str]) -> dict[str, object]:
