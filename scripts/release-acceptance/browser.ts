@@ -229,7 +229,7 @@ async function goThrough(page: Page, request: Request): Promise<string[]> {
       told.push(`rollback asked for: ${answer.status()}`);
       if (!answer.ok()) throw new Error(`the rollback was refused: ${await answer.text()}`);
     } else {
-      const name = step.startsWith('choose ') ? step.slice(7) : 'Automatic';
+      const name = step.startsWith('choose ') ? ` · ${step.slice(7)}` : 'Automatic';
       await slot.click();
       const option = page
         .getByTestId('rail-product-slot-menu')

@@ -18,6 +18,11 @@ from common import CODE, fetched_packages, plain, prepare_browser, releases_in
 
 # What is done in the new release before it goes back.
 CASES = {"never-chosen": [], "chosen-then-automatic": ["choose", "automatic"], "chosen": ["choose"]}
+# The interface menu of the last look, and what Settings always says about updates.
+OFFERED: list[str] = []
+EXPLAINED = ("Updates | Choose how Seed handles new releases. While updates are off, Seed makes no update request. | Updates | Off | Seed makes no update request. "
+             "Choose this on a network that must not call out. | Check | Every six hours, ask the release source for a newer Seed and show it here. "
+             "Install stays manual. | Automatic | Check as above, and once a day, around 03:00, install the newest release.")
 
 
 def say(kind: str, what: str, *lines: str) -> None:
@@ -48,7 +53,7 @@ class Linux:
         for name in linux.BROWSER_FILES:
             (browser / name).write_bytes((Path(__file__).parent / name).read_bytes())
         subprocess.run(["podman", "run", "--rm", "-v", f"{browser}:/work:Z", "-w", "/work", linux.BROWSER_IMAGE, "npm", "ci", "--silent"], check=True)
-        self.run = linux.Acceptance(self.distro, [self.product], packages, {"seed": self.versions}, browser)
+        self.run = linux.Acceptance(self.distro, [self.product], packages, {"seed": self.versions}, browser, set())
 
     def fresh(self) -> None:
         self.run.start()
@@ -93,13 +98,10 @@ class Linux:
 
     def facts(self) -> list[str]:
         query = {"ubuntu": "dpkg-query -W seed"}.get(self.distro, "rpm -q seed")
-        return self.sh(f"systemctl show -P ActiveState,SubState,NRestarts seed | xargs; {query}; seed version | head -1; seed status").splitlines()
+        return self.sh(f"systemctl show -P ActiveState,SubState,NRestarts seed | xargs; {query}; seed version | head -1; seed status | grep -vE 'PID|Port|Commit|Built|UI build|TLS'").splitlines()
 
     def log(self) -> list[str]:
         return self.sh("journalctl --no-pager -o cat -n 25 -u seed | grep -vi 'setup' | cut -c1-600; echo --- updater; journalctl --no-pager -o cat -n 15 -u seed-update").splitlines()
-
-    def interfaces(self) -> list[str]:
-        return ["eth0", "eth1"]
 
 
 class Windows:
@@ -118,7 +120,7 @@ class Windows:
         return (done.stdout + done.stderr).strip()
 
     def fresh(self) -> None:
-        said = self.ps("New-VMSwitch -Name second -SwitchType Internal -ErrorAction Continue | Out-Null; Start-Sleep 5; Get-NetAdapter | ForEach-Object { \"$($_.Name) $($_.Status)\" }")
+        said = self.ps("New-VMSwitch -Name second -SwitchType Internal -ErrorAction Continue | Out-Null; Start-Sleep 5; Rename-NetAdapter -Name 'vEthernet (second)' -NewName 'Second'; Start-Sleep 5; Get-NetAdapter | ForEach-Object { \"$($_.Name) $($_.Status)\" }")
         say("DID  ", "a second interface, if this Windows can make one", *said.splitlines())
         self.run.install(self.product, self.run.packages["seed"][0], "previous release")
         self.run.set_up(self.product)
@@ -157,13 +159,10 @@ class Windows:
         return self.ps(rf"""(Get-Service {self.product.service}).Status
 Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object DisplayName -EQ '{self.product.title}' | ForEach-Object {{ "registered $($_.DisplayVersion)" }}
 & '{self.program}' version | Select-Object -First 1
-& '{self.program}' status""").splitlines()
+& '{self.program}' status | Select-String -NotMatch 'PID|Port|Commit|Built|UI build|TLS' | ForEach-Object Line""").splitlines()
 
     def log(self) -> list[str]:
         return (self.run.service_errors(self.product) + "\n--- updater\n" + self.run.update_status(self.product)).splitlines()
-
-    def interfaces(self) -> list[str]:
-        return [name for name in self.ps("Get-NetAdapter | Where-Object Status -EQ Up | ForEach-Object Name").splitlines() if name]
 
 
 def section(m: Linux | Windows) -> str:
@@ -178,6 +177,8 @@ def look(m: Linux | Windows, when: str) -> str:
     now = m.version()
     got = m.browser(mode="steps", steps=["look"]) if now else {"ok": False, "error": "nothing answers"}
     detail = [str(line) for line in got.get("detail") or []]
+    OFFERED[:] = next((line[6:].split("; ") for line in detail if line.startswith("menu: ")), OFFERED)
+    detail = [line.replace(EXPLAINED, "") for line in detail]
     say("FOUND", f"{when} | answers {now or 'nothing'} | sign-in {'works' if got['ok'] else 'FAILS'} | data {m.data()}",
         *(detail if got["ok"] else [json.dumps(got)]), f"settings file, interface: {section(m)}", *m.facts())
     if not got["ok"]:
@@ -196,7 +197,9 @@ def going_back(m: Linux | Windows, case: str, build: bool) -> None:
     print(f"\n=== {case}: {old} -> {new} -> {old}", flush=True)
     m.fresh()
     used = look(m, f"{old}, just installed")
-    other = next((name for name in m.interfaces() if name != used), used)
+    # As the menu offers them: "Ethernet 2 · eth1 · (needs administrator approval)".
+    offered = [option.split(" · ")[1] for option in OFFERED if " · " in option]
+    other = next((name for name in offered if name != used), used)
     print(f"the interface to choose is {other}; {old} picked {used}", flush=True)
     press(m, f"choose {other}")
     look(m, f"{old}, {other} chosen")
