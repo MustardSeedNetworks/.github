@@ -236,6 +236,117 @@ def together(*work) -> None:  # noqa: ANN002
         t.join(1500)
 
 
+# --- does the link of a lent card come up again? --------------------------------------
+
+def state(client: str) -> str:
+    return must(f"nmcli -g GENERAL.STATE device show {client}").split()[0]
+
+
+def reach(client: str, case: str) -> None:
+    """Brings the card into the state the case starts from."""
+    ap = "ip netns exec ap hostapd -B -P /run/ap.pid /run/ap.conf >/run/ap.log 2>&1"
+    must(f"pgrep -x hostapd >/dev/null || {ap}")
+    if not do("nmcli -g NAME connection | grep -qx load")[0]:
+        must("nmcli connection add type wifi con-name load ssid load wifi-sec.key-mgmt wpa-psk wifi-sec.psk only-in-this-vm")
+    must("nmcli connection modify load connection.autoconnect yes 802-11-wireless.band bg 802-11-wireless.channel 6")
+    for _ in range(10):
+        if do(f"nmcli -w 40 connection up load ifname {client}", 50)[0]:
+            break
+        time.sleep(3)
+    if case == "out of reach":
+        must("kill $(cat /run/ap.pid)")
+    elif case == "no profile":
+        must("nmcli connection delete load")
+    elif case == "autoconnect off":
+        must("nmcli connection modify load connection.autoconnect no; nmcli connection down load")
+    want = "100" if case in ("connected", "joining") else "30"
+    since, end = time.monotonic(), time.monotonic() + 150
+    # The state has to last, so that nothing is still under way.
+    while time.monotonic() - since < 12:
+        if state(client) != want:
+            since = time.monotonic()
+        if time.monotonic() > end:
+            raise SystemExit(f"{case}: the card is in state {state(client)}")
+        time.sleep(0.5)
+
+
+def stamp() -> str:
+    now = time.time()
+    return time.strftime("%H:%M:%S", time.gmtime(now)) + f".{int(now % 1 * 1000):03d}"
+
+
+def question(seconds: float, cases: list[str]) -> None:
+    client = (WORK / "client").read_text()
+    phy = Path(f"/sys/class/net/{client}/phy80211").resolve().name
+    trace = Path("/sys/kernel/tracing")
+    for form in ("dev->name:string", "+0(dev->name):string", ""):
+        what = f" name={form}" if form else ""
+        if do(f"echo 'f:raised ieee80211_open{what}' > {trace}/dynamic_events && echo 'f:lowered ieee80211_stop{what}' >> {trace}/dynamic_events")[0]:
+            break
+    print("trace:", form or "without names", do(f"cat {trace}/dynamic_events; echo 1 > {trace}/events/fprobes/enable")[1])
+    must("nmcli general logging level DEBUG domains DEVICE,PLATFORM,WIFI,SUPPLICANT,CORE")
+    for case in cases:
+        case = case.replace("_", " ")
+        for turn in range(1, 4):
+            try:
+                lent(client, phy, trace, case, turn, seconds)
+            except SystemExit as error:
+                print(f"## {case} {turn}: DID NOT RUN: {error}", flush=True)
+                do("ip link del testmon0; ip link set " + client + " up")
+
+
+def lent(client: str, phy: str, trace: Path, case: str, turn: int, seconds: float) -> None:
+    reach(client, case)
+    p2p = do("iw dev | awk '/wdev/{w=$2} /type P2P-device/{print w}'")[1]
+
+    def take() -> None:
+        must(f"iw phy {phy} interface add testmon0 type monitor; ip link set dev testmon0 alias test")
+        must(f"ip link set dev {client} down")
+        if p2p:
+            must(f"iw wdev {p2p} p2p stop")
+        must("ip link set dev testmon0 up")
+
+    def give_back() -> None:
+        do("ip link set dev testmon0 down")
+        if p2p:
+            do(f"iw wdev {p2p} p2p start")
+        do(f"ip link set dev {client} up; iw dev testmon0 del")
+
+    if case == "joining":
+        take()
+        time.sleep(3.5)
+        give_back()
+        time.sleep(2)
+    before = f"{state(client)} link {Path(f'/sys/class/net/{client}/operstate').read_text().strip()}"
+    do(f"echo > {trace}/trace")
+    monitor = subprocess.Popen(["ip", "-ts", "-o", "monitor", "link"], stdout=subprocess.PIPE, text=True)
+    took, start = stamp(), time.time()
+    take()
+    busy, tunes, ups, flags = [], 0, [], ""
+    while time.time() - start < seconds:
+        for mhz in range(2412, 2473, 5):
+            ok, said = do(f"iw dev testmon0 set freq {mhz}", 20)
+            tunes += 1
+            if not ok:
+                busy.append((round(time.time() - start, 2), said[-60:]))
+            now = Path(f"/sys/class/net/{client}/flags").read_text().strip()
+            if now != flags:
+                ups.append((round(time.time() - start, 2), now))
+                flags = now
+            time.sleep(0.25)
+    lent_state = state(client)
+    monitor.terminate()
+    changes = [line[:150] for line in monitor.communicate()[0].split("\n") if f"{client}:" in line]
+    give_back()
+    opened = do(f"grep -E 'raised|lowered' {trace}/trace")[1]
+    kept = f"journalctl --no-pager -o short-precise -u NetworkManager -u wpa_supplicant --since '{took.split('.')[0]}'"
+    (WORK / f"question-{case.replace(' ', '-')}-{turn}.txt").write_text(
+        f"taken {took}\n\nlink:\n" + "\n".join(changes) + f"\n\ntrace:\n{opened}\n\njournal:\n" + subprocess.run(
+            ["/bin/sh", "-c", kept], capture_output=True, text=True, check=False).stdout)
+    print(f"## {case} {turn}: before: state {before}; taken {took}; state at the end {lent_state}; flags (0x1 is up) {ups}; "
+          f"{len(busy)} of {tunes} channel changes refused, first {busy[:1]}, last {busy[-1:]}\n{opened}", flush=True)
+
+
 # --- how the machine is --------------------------------------------------------------
 
 def timed(command: list[str], limit: float) -> float:
@@ -298,6 +409,8 @@ def main() -> None:
     what = sys.argv[1]
     if what == "lab":
         lab()
+    elif what == "question":
+        question(float(sys.argv[2]), sys.argv[3:])
     elif what in ("health", "health-thorough"):
         health(what == "health-thorough")
     else:

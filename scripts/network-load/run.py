@@ -258,7 +258,10 @@ def main() -> int:
         say("ready")
         for number, step in enumerate(steps, 1):
             say(f"step {number} of {len(steps)}")
-            if step in ("control-hold", "control-order"):
+            if step.startswith("question"):
+                record(machine.must(f"sudo python3 /var/tmp/guest.py question 120 {step.partition(':')[2]}", 3000))
+                run("scp", *machine.options("-P"), "tester@localhost:/var/tmp/load/question-*", record.folder)
+            elif step in ("control-hold", "control-order"):
                 (machine.hold if step == "control-hold" else machine.order)()
             elif not machine.step(step.split("+"), int(args.minutes * 60), args.rounds, args.pauses):
                 break
