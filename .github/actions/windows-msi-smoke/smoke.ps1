@@ -572,6 +572,48 @@ function Get-Running {
         ForEach-Object { "$($_.ProcessId) $($_.Name)" } | Sort-Object)
 }
 
+# Compiled before it is needed: a program may let go again within that second.
+Add-Type -Namespace Smoke -Name Holders -UsingNamespace Microsoft.Win32.SafeHandles -MemberDefinition @'
+[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint how, uint flags, IntPtr template);
+[DllImport("ntdll")]
+static extern int NtQueryInformationFile(SafeFileHandle file, [Out] IntPtr[] status, [Out] IntPtr[] ids, int size, int kind);
+public static int[] Of(string path) {
+    // To read attributes only, which no other program can refuse; links are not followed.
+    using (SafeFileHandle file = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
+        IntPtr[] ids = new IntPtr[256];
+        // FileProcessIdsUsingFileInformation: a count, then the ids.
+        if (file.IsInvalid || NtQueryInformationFile(file, new IntPtr[2], ids, ids.Length * IntPtr.Size, 47) != 0) return new int[0];
+        int[] found = new int[(int)(ids[0].ToInt64() & 0xffffffff)];
+        for (int i = 0; i < found.Length; i++) found[i] = (int)ids[i + 1];
+        return found;
+    }
+}
+'@
+# The programs that have a file or a directory under $path open, this one left out.
+function Get-Holders([string]$path) {
+    foreach ($file in @($path) + @(Get-ChildItem -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object FullName)) {
+        foreach ($id in [Smoke.Holders]::Of($file) | Where-Object { $_ -ne $PID }) { "$((Get-Process -Id $id -ErrorAction SilentlyContinue).Name) ($id) has $file" }
+    }
+}
+
+# Windows refuses to move a directory while a program has something in it open, and a
+# virus scan may. So this waits, and says for how long and for what. Not Move-Item: that
+# copies what it cannot move, and stops halfway at the open file.
+function Move-Data([string]$to) {
+    $took = [Diagnostics.Stopwatch]::StartNew()
+    $holders = @()
+    for ($try = 1; ; $try++) {
+        try { [IO.Directory]::Move($dataDir, $to); break } catch {
+            $why = $_.Exception.InnerException.Message
+            $holders = @($holders + @(Get-Holders $dataDir) | Select-Object -Unique)
+            if ($took.Elapsed.TotalSeconds -ge 10) { throw "$dataDir could not be moved, $try tries in $($took.ElapsedMilliseconds) ms: $why Open: $($holders -join '; ')" }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    if ($try -gt 1) { Write-Host "::warning::$dataDir could be moved at try $try, after $($took.ElapsedMilliseconds) ms. Windows said: $why Open: $($holders -join '; ')" }
+}
+
 # What the installer wrote since $began. An uninstall that ends well can still have left
 # files alone: the log names each one, and why.
 function Show-Logs([datetime]$began) {
@@ -779,7 +821,7 @@ if ($env:PART -in 'all', 'install') {
             Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs "linked-install-$owner.log")
             Stop-Service $env:SERVICE
             $moved = "$dataDir-moved"
-            Move-Item -LiteralPath $dataDir -Destination $moved
+            Move-Data $moved
             New-Item -ItemType File -Path (Join-Path $moved 'keep.txt') | Out-Null
             $access = (Get-Acl -LiteralPath $moved).Sddl
             New-Item -ItemType Junction -Path $dataDir -Target $moved | Out-Null
@@ -802,7 +844,7 @@ if ($env:PART -in 'all', 'install') {
         Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'elsewhere-install.log')
         Stop-Service $env:SERVICE
         $moved = "$dataDir-moved"
-        Move-Item -LiteralPath $dataDir -Destination $moved
+        Move-Data $moved
         New-Item -ItemType File -Path (Join-Path $moved 'keep.txt') | Out-Null
         New-Item -ItemType Junction -Path $dataDir -Target $moved | Out-Null
         icacls.exe $dataDir /setowner '*S-1-5-32-544' /L | Out-Null
