@@ -1,0 +1,31 @@
+name: Proof, updates on more Linux systems
+on:
+  push:
+    branches: [proof/updates-on-systems]
+permissions:
+  contents: read
+jobs:
+  updates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: As the gate runs it, for all four products
+        run: |
+          code=0
+          for repo in stem seed niac-go trellis; do
+            python3 scripts/release-acceptance/fetch.py --repo "$repo" --into "releases-$repo" > /dev/null
+            time python3 scripts/release-acceptance/systems.py --product "${repo%-go}" --releases "$PWD/releases-$repo" --updates || code=1
+          done
+          exit $code
+      - name: Once as if the previous release could do it
+        if: always()
+        run: |
+          sed -i '/^UNSIGNED/s/"stem": "[0-9.]*"/"stem": "0.1.0"/' scripts/release-acceptance/systems.py
+          if python3 scripts/release-acceptance/systems.py --product stem --releases "$PWD/releases-stem" --updates; then
+            echo "::error::the gate passes although an update fails"; exit 1
+          fi
