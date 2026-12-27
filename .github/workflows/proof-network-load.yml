@@ -17,8 +17,10 @@ jobs:
       max-parallel: 2
       matrix:
         include:
-          - {number: 1, rounds: 1, plan: "question:out_of_reach autoconnect_off"}
-          - {number: 2, rounds: 1, plan: "question:connected no_profile joining"}
+          - {number: 1, rounds: 50, plan: "control-hold,sweep.monitor-last"}
+          - {number: 2, rounds: 50, plan: "sweep.monitor-last+namespaces"}
+          - {number: 3, rounds: 50, plan: "sweep.link-last"}
+          - {number: 4, rounds: 12, debug: "--debug", pauses: "7 8 10 12", plan: "sweep.monitor-last,sweep.link-last,sweep.monitor-last+namespaces,control-order"}
     steps:
       - name: Look for KVM
         run: '[ -c /dev/kvm ] || { echo "::error::no /dev/kvm on this runner"; exit 1; }'
