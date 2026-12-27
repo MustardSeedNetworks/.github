@@ -22,15 +22,11 @@ PAUSED = {"profile": "custom", "portFilter": 4322}
 
 class Stem(Program):
     api = "api/v1/"
+    step_up = "X-Stem-Step-Up"
 
     def sign_in(self, username: str) -> None:
         self.headers["Authorization"] = "Bearer " + self.call("POST", "auth/login", {"username": username, "password": self.password})["token"]
         self.headers["X-Csrf-Token"] = self.call("GET", "auth/csrf-token")["token"]
-
-    def confirmed(self, method: str, path: str, body: object) -> dict:
-        """A call that Stem asks the password for. Each confirmation is good for one."""
-        token = self.call("POST", "auth/step-up", {"password": self.password})["token"]
-        return self.call(method, path, body, **{"X-Stem-Step-Up": token})
 
     def interface(self) -> str:
         """The one that has the computer's address."""
@@ -89,9 +85,9 @@ class Stem(Program):
     def reflect(self) -> None:
         body = {"interface": self.interface(), "profile": PAUSED["profile"], "reflector": {"portFilter": PAUSED["portFilter"]}, "tests": [{"testType": "reflect"}]}
         self.call("POST", "test/start", body)
-        self.wait("the reflector does not start", self.reflecting, 30)
+        self.wait("the reflector does not start", self.resumed, 30)
 
-    def reflecting(self) -> bool:
+    def resumed(self) -> bool:
         return self.call("GET", "reflector/stats")["running"]
 
     def pause(self) -> None:

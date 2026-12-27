@@ -16,7 +16,9 @@ from common import CHANGED_A_FORMAT, FIRST, HERE, browser_result, changed_a_form
 
 # The first release whose files every later one reads. An update from an older release loses them, which its release page says.
 # A product here has a program, and each needs one before it updates from its v1.0.0.
-KEEPS = {"stem": "0.58.0", "trellis": "0.36.0"}
+KEEPS = {"stem": "0.58.0", "trellis": "0.36.0", "niac": "0.165.0"}
+# What an update has to start again on Linux.
+RESUMES = {"stem": "the paused reflector", "niac": "the simulation with its checkpoint"}
 SAVED = "it saves what this looks for later"
 
 
@@ -66,7 +68,7 @@ class SavedFiles:
     """What one installation of a product saved. ask runs its program there."""
 
     def __init__(self, product: str, check: Callable[[bool, str, str], bool], ask: Callable[[dict[str, object]], dict[str, object]], linux: bool):
-        """linux: the program runs as root there, and Stem tests and reflects."""
+        """linux: the program runs as root there, and the product sends packets."""
         self.product, self.check, self.ask, self.linux = product, check, ask, linux
         self.saved: dict[str, object] = {}
         # The format of each kind of file, as they were saved.
@@ -86,24 +88,24 @@ class SavedFiles:
         self.check(bool(self.saved) and None not in self.saved.values(), f"{self.product}: {SAVED}", f"{got}")
 
     def pause(self) -> None:
-        """Leaves the mark of an update that paused the reflector. The next start of Stem has to start it."""
-        if self.product == "stem" and self.linux:
-            self.say("pause")
-            self.saved["the paused reflector"] = "runs"
+        """Leaves something for the next start of the product to resume: the mark of an update that paused Stem's reflector, or NIAC's simulation."""
+        self.resume_after("pause")
 
     def reflect(self) -> None:
-        """Starts the reflector, for a real update to pause."""
-        if self.product == "stem" and self.linux:
-            self.say("reflect")
-            self.saved["the paused reflector"] = "runs"
+        """Starts Stem's reflector, for a real update to pause. NIAC refuses an update while a simulation runs."""
+        if self.product == "stem":
+            self.resume_after("reflect")
 
-    def say(self, what: str) -> None:
-        error = self.ask({"do": what, "linux": self.linux}).get("error")
-        if error:
-            self.check(False, f"{self.product}: {what}", str(error))
+    def resume_after(self, what: str) -> None:
+        if self.linux and self.product in RESUMES:
+            got = self.ask({"do": what, "linux": True})
+            if got.get("error"):
+                self.check(False, f"{self.product}: {what}", str(got["error"]))
+            self.saved[RESUMES[self.product]] = "runs"
+            self.formats |= dict(got.get("formats") or {})
 
     def look(self, when: str) -> None:
-        got = self.ask({"do": "look", "linux": self.linux, "reflecting": "the paused reflector" in self.saved})
+        got = self.ask({"do": "look", "linux": self.linux, "resumes": next((what for what in self.saved if what == RESUMES.get(self.product)), "")})
         now = dict(got.get("files") or {})
         lost = [f"{name}: was {was}, is {now.get(name, 'gone')}" for name, was in self.saved.items() if now.get(name) != was]
         self.check(bool(self.saved) and not lost, f"{self.product}: {kept(when)}", "\n".join([str(got.get("error", "")), *lost]))

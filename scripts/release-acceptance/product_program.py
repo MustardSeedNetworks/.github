@@ -21,6 +21,7 @@ class Program:
     """An administrator signed in to the product."""
 
     api = ""
+    step_up = ""  # the header that a confirmation goes in
 
     def __init__(self, request: dict[str, object]):
         # linux: the program runs as root there, and may read the product's files.
@@ -45,6 +46,18 @@ class Program:
     def formats(self) -> dict[str, int]:
         """The number of the format of each kind of file."""
         raise NotImplementedError
+
+    def resumed(self) -> bool:
+        """Whether what an update stopped runs again."""
+        raise NotImplementedError
+
+    def rest(self) -> None:
+        """Ends what was resumed, where it would keep the next check from its work."""
+
+    def confirmed(self, method: str, path: str, body: object) -> dict:
+        """A call that the product asks the password for. Each confirmation is good for one."""
+        token = self.call("POST", "auth/step-up", {"password": self.password})["token"]
+        return self.call(method, path, body, **{self.step_up: token})
 
     def answers(self) -> bool:
         try:
@@ -78,13 +91,13 @@ class Program:
         raise RuntimeError(f"{what} within {seconds} seconds")
 
 
-def number(path: Path) -> int | None:
+def number(path: Path, field: str = "format") -> int | None:
     """The number of the format of a JSON file, if it has one."""
     try:
         content = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    found = content.get("format") if isinstance(content, dict) else None
+    found = content.get(field) if isinstance(content, dict) else None
     return found if isinstance(found, int) else None
 
 
@@ -97,11 +110,13 @@ def run(program: type[Program], *also: str) -> None:
         if request["do"] in ("save", *also):
             getattr(product, str(request["do"]))()
         answer["files"] = product.files()
+        if what := request.get("resumes"):
+            product.wait(f"{what} does not start", product.resumed, 60)
+            answer["files"][what] = "runs"
         if product.linux:
             answer["formats"] = product.formats()
-        if request.get("reflecting"):
-            product.wait("the paused reflector does not start", product.reflecting, 60)
-            answer["files"]["the paused reflector"] = "runs"
+        if what:
+            product.rest()
     except Exception as error:  # the caller shows it as the reason
         answer["error"] = f"{type(error).__name__}: {error}"
     print(json.dumps(answer))

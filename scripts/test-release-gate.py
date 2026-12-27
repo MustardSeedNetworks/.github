@@ -364,14 +364,38 @@ class FilesOfStem(unittest.TestCase):
                 self.assertEqual(1, len(programs))
                 self.assertLessEqual({"sign_in", "save", "files", "formats"}, set(vars(programs[0])))
 
-    def test_only_stem_has_a_reflector_to_pause(self) -> None:
-        for product, asked in (("stem", ["pause", "reflect"]), ("trellis", [])):
+    def test_who_has_something_to_resume(self) -> None:
+        for product, asked in (("stem", ["pause", "reflect"]), ("niac", ["pause"]), ("trellis", [])):
             with self.subTest(product):
                 ask = mock.Mock(return_value={})
                 files = saved_files.SavedFiles(product, mock.Mock(), ask, linux=True)
                 files.pause()
                 files.reflect()
                 self.assertEqual(asked, [call.args[0]["do"] for call in ask.call_args_list])
+                files.look("after a restart")
+                self.assertEqual(saved_files.RESUMES.get(product, ""), ask.call_args.args[0]["resumes"])
+
+    def test_the_formats_seen_while_something_runs_count_too(self) -> None:
+        files = saved_files.SavedFiles("niac", mock.Mock(), mock.Mock(return_value={"files": {"the run": 1}, "formats": {"niac.db": 1}}), linux=True)
+        files.save()
+        files.ask.return_value = {"formats": {"runtime": 2}}
+        files.pause()
+        self.assertEqual({"niac.db": 1, "runtime": 2}, files.formats)
+
+    def test_the_numbers_in_niacs_files(self) -> None:
+        niac = importlib.import_module("niac_program")
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(niac, "DATA", Path(folder)), mock.patch.object(niac, "TOKENS", Path(folder) / "none"):
+            for name, content in (("alerts.json", '{"format": 1}'), ("library/profiles/a.json", '{"format": 1}'), ("library/profiles/b.json", '{"format": 4}'),
+                                  ("state/active-simulation.json", '{"schemaVersion": 3}'), ("state/runtime/a.1.json", '{"schemaVersion": 2}'),
+                                  ("update.json", '{"mode": "off"}')):
+                path = Path(folder) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            # An old page of the database stays in it until it is used again.
+            (Path(folder) / "niac.db").write_bytes(b'\0about\0format{"format":1}\0runs\0format{\n  "format": 2\n}\xff')
+            program = niac.Niac.__new__(niac.Niac)
+            program.linux = True
+            self.assertEqual({"alerts.json": 1, "profiles": 4, "active-simulation.json": 3, "runtime": 2, "niac.db": 2}, program.formats())
 
     def test_a_file_without_a_number_has_none(self) -> None:
         for content, expected in (('{"format": 3}', 3), ('{"format": "deb"}', None), ("[1]", None), ("not JSON", None)):
