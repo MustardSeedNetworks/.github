@@ -7,6 +7,8 @@ name: Release Acceptance
 #
 # Start it by hand once a release is out. It also runs on a pull request that
 # changes the scripts, against the latest releases; it is not a merge gate.
+# Every night the Linux part updates to the latest releases from each earlier one
+# whose data they have to take over (scripts/release-acceptance/format-releases.txt).
 
 on:
   workflow_dispatch:
@@ -23,6 +25,8 @@ on:
         description: "Release dry runs to test instead, such as: seed=51130928324"
         type: string
         default: ""
+  schedule:
+    - cron: "37 3 * * *"
   pull_request:
     paths:
       - "scripts/release-acceptance/**"
@@ -32,7 +36,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -65,6 +69,7 @@ jobs:
 
   systems:
     name: Every supported Linux (${{ matrix.runner }})
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -83,6 +88,7 @@ jobs:
 
   macos:
     name: macOS
+    if: github.event_name != 'schedule'
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -102,6 +108,7 @@ jobs:
 
   windows:
     name: Windows
+    if: github.event_name != 'schedule'
     runs-on: windows-latest
     timeout-minutes: 90
     steps:

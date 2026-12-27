@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "release-acceptance"))
 import fetch
 import linux
 import macos
-import stem_files
+import saved_files
 import systems
 import windows
 from common import (
@@ -35,6 +35,7 @@ from common import (
     by_hand,
     is_version,
     last_releases,
+    packages_under_test,
     releases_in,
     the_package,
     version_in,
@@ -174,6 +175,9 @@ class Judgement(unittest.TestCase):
                 (Path(folder) / tag).mkdir()
             self.assertEqual(releases_in(Path(folder), before=2), ("v0.54.0", "v0.55.0", "v0.53.0"))
             self.assertEqual(releases_in(Path(folder)), ("v0.54.0", "v0.55.0"))
+            (Path(folder) / "older").write_text("v0.53.0\nv1.0.0\nv1.2.0\n", encoding="utf-8")
+            self.assertEqual(releases_in(Path(folder), before=2), ("v0.54.0", "v0.55.0", "v0.53.0", "v1.0.0", "v1.2.0"))
+            self.assertEqual(releases_in(Path(folder)), ("v0.54.0", "v0.55.0", "v1.0.0"))
 
     def test_the_releases_before_are_found_by_version(self) -> None:
         published = "v0.9.2\nv0.55.0\nv0.54.0\nv0.10.0\nnightly\nv0.9.1\n"
@@ -228,6 +232,81 @@ class Judgement(unittest.TestCase):
             self.assertIn("stem: 0.54.0 updates itself to 0.55.0 from Settings", names)
 
 
+class EveryV1(unittest.TestCase):
+    """From v1.0.0 on, a release takes over the data of every earlier one."""
+
+    PUBLISHED = "v0.99.0\nv1.0.0\nv1.1.0\nv1.2.0\nv1.3.0\nv1.4.0\nv1.5.0\nv1.6.0\n"
+
+    def releases(self, chosen: str, before: int, repo: str = "stem") -> tuple[str, ...]:
+        with (tempfile.TemporaryDirectory() as folder, mock.patch("common.CHANGED_A_FORMAT", Path(folder) / "list"),
+              mock.patch("common.subprocess.run", return_value=subprocess.CompletedProcess([], 0, self.PUBLISHED, ""))):
+            (Path(folder) / "list").write_text("# a comment\n\nstem v1.2.0\nstem v1.5.0\nseed v1.1.0\n", encoding="utf-8")
+            return last_releases(repo, chosen, before)
+
+    def test_it_starts_from_the_first_the_changed_and_the_last_two(self) -> None:
+        for chosen, repo, linux_starts, others in (
+            ("v1.6.0", "stem", ("v1.5.0", "v1.4.0", "v1.2.0", "v1.0.0"), ("v1.5.0", "v1.0.0")),
+            ("v1.6.0", "seed", ("v1.5.0", "v1.4.0", "v1.1.0", "v1.0.0"), ("v1.5.0", "v1.0.0")),
+            ("v1.2.0", "stem", ("v1.1.0", "v1.0.0"), ("v1.1.0", "v1.0.0")),
+            ("v1.1.0", "stem", ("v1.0.0", "v0.99.0"), ("v1.0.0",)),
+        ):
+            with self.subTest(chosen=chosen, repo=repo):
+                for before, starts in ((2, linux_starts), (1, others)):
+                    previous, new, *rest = self.releases(chosen, before, repo)
+                    self.assertEqual((chosen, starts), (new, (previous, *rest)))
+
+    def test_every_start_is_required(self) -> None:
+        stem = {module: [p for p in module.PRODUCTS if p.name == "stem"] for module in (linux, macos, windows)}
+        for names, starts in (
+            (linux.required("ubuntu", stem[linux], {"stem": self.releases("v1.6.0", 2)}, True), ("v1.5.0", "v1.4.0", "v1.2.0", "v1.0.0")),
+            (macos.required(stem[macos], {"stem": ("1.5.0", "1.6.0", "1.0.0")}, True), ("1.5.0", "1.0.0")),
+            (windows.required(stem[windows], {"stem": ("1.5.0", "1.6.0", "1.0.0")}, set(), True), ("1.5.0", "1.0.0")),
+        ):
+            for start in starts:
+                self.assertEqual(1, names.count(f"stem: what it saved is all there after the upgrade from {start}"))
+
+    def test_a_product_without_a_program_is_red_from_its_first_release_on(self) -> None:
+        for old, expected in (("0.99.0", 0), ("1.0.0", 1)):
+            self.assertEqual(expected, len([name for name in saved_files.checks_of_files("seed", old, "1.1.0") if "is all there" in name]))
+
+    def test_a_raised_format_has_to_be_in_the_list(self) -> None:
+        for why, older, previous, listed, right in (
+            ("nothing changed", {"runs": 1}, {"runs": 1}, "", True),
+            ("a new kind of file", {"runs": 1}, {"runs": 1, "plans": 1}, "", True),
+            ("raised and forgotten", {"runs": 1}, {"runs": 2}, "", False),
+            ("raised and listed", {"runs": 1}, {"runs": 2}, "stem v1.3.0\n", True),
+            ("another product is listed", {"runs": 1}, {"runs": 2}, "seed v1.3.0\n", False),
+            ("nothing was read", {}, {}, "stem v1.3.0\n", False),
+        ):
+            with self.subTest(why), tempfile.TemporaryDirectory() as folder, mock.patch("common.CHANGED_A_FORMAT", Path(folder) / "list"):
+                (Path(folder) / "list").write_text(listed, encoding="utf-8")
+                check = mock.Mock()
+                saved_files.check_listed(check, "stem", "stem", "v1.3.0", {"v1.2.0": older, "v1.3.0": previous}, "v1.2.0")
+                self.assertEqual(right, check.call_args.args[0])
+                self.assertEqual([check.call_args.args[1]], [f"stem: {name}" for name in saved_files.listed_checks("stem", "v1.3.0", "v1.2.0")])
+
+    def test_every_line_of_the_list_is_a_release(self) -> None:
+        for line in saved_files.CHANGED_A_FORMAT.read_text(encoding="utf-8").splitlines():
+            self.assertRegex(line, r"^(#.*|\s*|(seed|stem|niac-go|trellis) v[1-9]\d*\.\d+\.\d+)$")
+
+    def test_the_packages_follow_the_releases(self) -> None:
+        def run(command: list[str], **_: object) -> None:
+            folder = Path(command[command.index("-D") + 1])
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"stem-{folder.name.removeprefix('v')}-darwin-arm64.pkg").touch()
+
+        for tags, build, names in (
+            (("v1.5.0", "v1.6.0", "v1.0.0"), None, ["1.5.0", "1.6.0", "1.0.0"]),
+            (("v1.5.0", "v1.6.0", "v1.0.0"), "77", ["1.6.0", "77", "1.0.0"]),
+            (("v1.0.0", "v1.1.0"), "77", ["1.1.0", "77", "1.0.0"]),
+            (("v0.9.0", "v1.0.0"), "77", ["1.0.0", "77"]),
+        ):
+            with self.subTest(tags=tags, build=build), tempfile.TemporaryDirectory() as work, mock.patch("common.subprocess.run", run), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                found = packages_under_test("stem", "stem", tags, build, "*-darwin-arm64.pkg", "macos-pkg-dryrun-*", Path(work))
+                self.assertEqual([f"stem-{name}-darwin-arm64.pkg" for name in names], [path.name for path in found])
+
+
 class FilesOfStem(unittest.TestCase):
     AGAIN = ("stem: what it saved is all there after a restart", "stem: what it saved is all there after it is installed again")
 
@@ -260,7 +339,7 @@ class FilesOfStem(unittest.TestCase):
         ):
             with self.subTest(why):
                 check, answers = mock.Mock(), [{"files": saved}, answer]
-                files = stem_files.StemFiles(check, lambda _, answers=answers: answers.pop(0), packets=False)
+                files = saved_files.SavedFiles("stem", check, lambda _, answers=answers: answers.pop(0), packets=False)
                 files.save()
                 files.look("after a restart")
                 ok, _, detail = check.call_args.args
@@ -270,7 +349,7 @@ class FilesOfStem(unittest.TestCase):
     def test_nothing_saved_is_never_a_pass(self) -> None:
         for answer in ({"files": {"the run": None}}, {"error": "no session"}):
             check = mock.Mock()
-            files = stem_files.StemFiles(check, lambda _, answer=answer: answer, packets=False)
+            files = saved_files.SavedFiles("stem", check, lambda _, answer=answer: answer, packets=False)
             files.save()
             self.assertFalse(check.call_args.args[0])
 
@@ -356,7 +435,7 @@ class RenamedProvenance(unittest.TestCase):
                                  ([self.NEW], [self.OLD], False), ([self.OLD], [self.OLD, self.NEW], False), ([self.OLD], [], False),
                                  ([], [self.NEW], False), ([self.OLD], ["seed-provenance.intoto.jsonl"], False)):
             with self.subTest(old=old, new=new), tempfile.TemporaryDirectory() as folder:
-                for name, tag, files in (("previous", "v0.55.0", old), ("latest", "v0.56.0", new)):
+                for name, tag, files in (("previous", "v0.55.0", old), ("latest", "v0.56.0", new), ("older", "v0.54.0", [])):
                     (Path(folder) / name).write_text(tag + "\n", encoding="utf-8")
                     (Path(folder) / tag).mkdir()
                     for file in files:
