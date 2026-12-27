@@ -126,7 +126,7 @@ function Test-Whole([string]$when) {
 
 if ($Part -eq 'second') {
   # The run that settles the first cut is cut as well.
-  foreach ($at in '6 1', '6 3', '9 2', '9 5', '12 2', '12 4') { $null = Test-Cut $at }
+  foreach ($at in '3 1', '4 1', '6 1', '6 3', '9 2', '9 5', '12 2', '12 4' | Select-Object -First $Last) { $null = Test-Cut $at }
 } else {
   $ended = $false
   for ($at = $First; $at -le $Last; $at++) { if (-not (Test-Cut "$at")) { $ended = $true; break } }
