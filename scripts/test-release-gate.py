@@ -191,6 +191,12 @@ class Judgement(unittest.TestCase):
                 found = any("address of its own" in name for name in linux.required("fedora", [product], tags, True))
                 self.assertEqual(product.name != "seed", found)
 
+    def test_the_install_after_an_undone_update_is_required(self) -> None:
+        check = "stem: {} installed by hand after an undone update stays, with its data"
+        stem = {module: [p for p in module.PRODUCTS if p.name == "stem"] for module in (linux, windows)}
+        self.assertIn(check.format("0.55.0"), linux.required("ubuntu", stem[linux], {"stem": ("v0.54.0", "v0.55.0", "v0.53.0")}, True))
+        self.assertIn(check.format("0.55.0"), windows.required(stem[windows], {"stem": ("0.54.0", "0.55.0")}, set(), True))
+
     def test_every_gate_requires_the_update_checks(self) -> None:
         tags, versions = {"stem": ("v0.54.0", "v0.55.0", "v0.53.0")}, {"stem": ("0.54.0", "0.55.0")}
         stem = {module: [p for p in module.PRODUCTS if p.name == "stem"] for module in (linux, macos, windows)}
