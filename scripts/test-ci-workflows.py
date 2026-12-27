@@ -9,6 +9,7 @@ headers advertise are the ones the files declare.
 
 from __future__ import annotations
 
+import datetime as dt
 import importlib.util
 import json
 import os
@@ -392,7 +393,7 @@ class ReusableWorkflows(unittest.TestCase):
         code, calls, _ = self.run_script(action, {**env, "RESULT": "success"}, {})
         self.assertEqual((code, len(calls)), (0, 3), calls)
 
-    def run_nightly_start(self, now: str, *looks: list[tuple[str, str | None]], title: str = "Nightly full suite", created: str = "08:30:00"):
+    def run_nightly_start(self, now: str, *looks: list[tuple[str, str | None]], title: str = "Nightly full suite", created: str = "08:30:00", hour: str = "8"):
         """`looks` is what each look for tonight's run finds, as (status, conclusion)."""
         runs = [{"workflow_runs": [
             {"display_title": title, "status": s, "conclusion": c, "html_url": "https://run", "created_at": f"2026-12-23T{created}Z"} for s, c in look]} for look in looks]
@@ -402,7 +403,7 @@ class ReusableWorkflows(unittest.TestCase):
             "t = d.datetime.fromtimestamp(int(a[a.index('-d') + 1][1:]), d.timezone.utc) if '-d' in a else n\n"
             "print(int(t.timestamp()) if a[-1] == '+%s' else t.strftime(a[-1][1:]))\n")
         code, calls, out = self.run_script(
-            WORKFLOWS / "nightly-start.yml", {}, {"actions/workflows/ci.yml/runs": tuple(runs)}, {"date": clock})
+            WORKFLOWS / "nightly-start.yml", {"START_HOUR": hour}, {"actions/workflows/ci.yml/runs": tuple(runs)}, {"date": clock})
         started = [c for c in calls if c[0] == "workflow"]
         return code, calls, started, "missing=true" in out
 
@@ -418,6 +419,39 @@ class ReusableWorkflows(unittest.TestCase):
         self.assertEqual(self.run_nightly_start("2026-12-23T09:00:00", [], [], [running])[::2], (0, dispatch))
         # Dispatched but never listed: red.
         self.assertEqual(self.run_nightly_start("2026-12-23T09:00:00", [])[0], 1)
+
+    def test_each_repo_has_its_own_start_hour(self) -> None:
+        passed = [("completed", "success")]
+        # Also written with a zero, which bash alone reads as octal.
+        for hour in ("0", "08", "8", "09", "9", "10", "11", "12", "23"):
+            h = int(hour)
+            for now, day in ((f"2026-12-23T{h:02}:00:00", 23), (f"2026-12-23T{h:02}:59:59", 23),
+                             # After midnight UTC it is still the night of the day before.
+                             ("2026-12-24T00:00:00", 23 if h else 24), (f"2026-12-24T{h:02}:00:00", 24)):
+                with self.subTest(hour=hour, now=now):
+                    code, calls, started, missing = self.run_nightly_start(now, passed, hour=hour)
+                    # The night's run passed, so a later merge starts no second one.
+                    self.assertEqual((code, started, missing), (0, [], False))
+                    self.assertIn(f"created=>=2026-12-{day}T{h:02}:00:00Z", calls[0])
+            just_before = dt.datetime(2026, 12, 24, h) - dt.timedelta(seconds=1)
+            with self.subTest(hour=hour, now="a second before the next night"):
+                calls = self.run_nightly_start(just_before.isoformat(), passed, hour=hour)[1]
+                self.assertIn(f"created=>=2026-12-23T{h:02}:00:00Z", calls[0])
+
+    def test_a_later_start_hour_moves_the_report_of_a_missing_night(self) -> None:
+        queued = [("queued", None)]
+        for now, missing in (("2026-12-23T17:59:59", False), ("2026-12-23T18:00:00", True), ("2026-12-24T00:30:00", True)):
+            with self.subTest(now=now):
+                _, _, started, reported = self.run_nightly_start(now, [], queued, hour="12")
+                self.assertEqual((len(started), reported), (1, missing))
+
+    def test_without_a_valid_start_hour_the_night_is_red_and_reported(self) -> None:
+        for hour in ("", " ", "24", "-1", "8.5", "008", "eight", "8 9", "8\n9"):
+            with self.subTest(hour=hour):
+                self.assertEqual(self.run_nightly_start("2026-12-23T09:00:00", [], hour=hour), (1, [], [], True))
+        text = (WORKFLOWS / "nightly-start.yml").read_text()
+        self.assertIn("START_HOUR: ${{ inputs.start-hour }}", text)
+        self.assertRegex(text, r"start-hour:\n(?:\s+#.*\n)*\s+description: .*\n\s+type: string\n\s+default: ''\n")
 
     def test_only_a_run_that_can_report_counts_as_tonights(self) -> None:
         for status, conclusion, again in (

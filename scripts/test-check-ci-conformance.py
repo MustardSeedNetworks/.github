@@ -594,6 +594,35 @@ jobs:
                 self.assertEqual(len(found), 1, found)
                 self.assertIn(want, found[0])
 
+    def test_the_nightly_schedules_follow_the_start_hour(self) -> None:
+        def findings(with_hour: str, *crons: str) -> list[str]:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / ".github/workflows/nightly-start.yml"
+                path.parent.mkdir(parents=True)
+                path.write_text(
+                    "on:\n  push:\n    branches: [main]\n  schedule:\n" + "".join(f"    - cron: '{c}'\n" for c in crons)
+                    + "permissions: {}\njobs:\n  start:\n    uses: MustardSeedNetworks/.github/.github/workflows/"
+                    + f"nightly-start.yml@{'a' * 40} # v1.0.0\n{with_hour}")
+                return CONFORMANCE.nightly_hour(Path(tmp))
+        def named(hour: str) -> str:
+            return f"    with:\n      start-hour: {hour}\n"
+        for hour, crons in (("'8'", ("13 8 * * *", "13 14 * * *")), ("12", ("13 18 * * *", "13 12 * * *")),
+                            ("'20' # UTC", ("13 20 * * *", "13 2 * * *"))):
+            with self.subTest(hour=hour):
+                self.assertEqual(findings(named(hour), *crons), [])
+        both = ("13 8 * * *", "13 14 * * *")
+        for name, given, crons, want in (
+            ("no hour", "", both, "no start-hour"), ("commented out", "    with:\n      # start-hour: '8'\n", both, "no start-hour"),
+            ("no such hour", named("'24'"), both, "no start-hour"), ("moved without the schedules", named("'10'"), both, "10:13 and 16:13"),
+            ("one schedule", named("'8'"), both[:1], "8:13 and 14:13"), ("every hour", named("'8'"), (*both, "13 * * * *"), "8:13 and 14:13"),
+        ):
+            with self.subTest(name):
+                found = findings(given, *crons)
+                self.assertEqual(len(found), 1, found)
+                self.assertIn(want, found[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(CONFORMANCE.nightly_hour(Path(tmp)), [])
+
     def go_test_findings(self, jobs: str, files: dict[str, str], check: str = "windows_only_tests") -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

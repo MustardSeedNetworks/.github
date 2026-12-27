@@ -2,17 +2,22 @@
 #
 # GitHub started our scheduled runs 4 to 21 hours late from 2026-12-09 to
 # 2026-12-22, so a `schedule` on ci.yml put the nightly run in the working day.
-# A push starts its runs at once: the first merge after 08:00 UTC dispatches the
-# full suite, and later merges find that run and stop. The schedule in the
-# wrapper is the backup for a night without a merge.
+# A push starts its runs at once: the first merge after the repo's start hour
+# dispatches the full suite, and later merges find that run and stop. The schedule
+# in the wrapper is the backup for a night without a merge.
+#
+# Every repo has an hour of its own: Seed 08, Stem 09, NIAC 10, Trellis 11, roots
+# 12 UTC. On 2026-12-27 five suites started within ten minutes and competed with
+# the merge queues for our 60 runners. Without a valid hour the job fails and
+# reports the night as missing.
 #
 # The night's run is a dispatch of ci.yml on main, by github-actions[bot], named
 # "Nightly full suite". It counts while it waits or runs, and once it has passed
 # or failed. One that was cancelled, skipped, timed out or never started does
 # not count, so the next merge starts another.
 #
-# `missing` says that the night has no such run by 14:00 UTC, or that it is still
-# going six hours after it was created. The wrapper then opens the same issue a
+# `missing` says that the night has no such run six hours after its start hour, or
+# that it is still going six hours after it was created. The wrapper then opens the same issue a
 # failed run opens. It is known at the first merge or scheduled start after
 # that: nothing in GitHub runs at a set time.
 #
@@ -21,7 +26,7 @@
 #   on:
 #     push:
 #       branches: [main]
-#     schedule:
+#     schedule: # the start hour, and six hours later
 #       - cron: '13 8 * * *'
 #       - cron: '13 14 * * *'
 #   concurrency:
@@ -33,9 +38,11 @@
 #       permissions:
 #         actions: write    # dispatch ci.yml
 #       uses: MustardSeedNetworks/.github/.github/workflows/nightly-start.yml@<sha> # pin to a release (Renovate bumps it)
+#       with:
+#         start-hour: '8'
 #     missing:
 #       needs: start
-#       if: ${{ needs.start.outputs.missing == 'true' }}
+#       if: ${{ !cancelled() && needs.start.outputs.missing == 'true' }}
 #       permissions:
 #         contents: read
 #         issues: write
@@ -51,9 +58,16 @@ name: Nightly Start (reusable)
 
 on:
   workflow_call:
+    inputs:
+      start-hour:
+        # Not `required`: GitHub would then refuse to start the caller, and no
+        # job would be left to report the missing night.
+        description: 'UTC hour at which the repo''s night begins, 0 to 23. The job fails without it.'
+        type: string
+        default: ''
     outputs:
       missing:
-        description: '"true" when the night has no run by 14:00 UTC, or its run is still going after six hours.'
+        description: '"true" when the night has no run six hours after its start hour, its run is still going after six hours, or the start hour is not valid.'
         value: ${{ jobs.start.outputs.missing }}
 
 permissions: {}
@@ -73,11 +87,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          START_HOUR: ${{ inputs.start-hour }}
         run: |
           set -euo pipefail
-          # The night that began at the last 08:00 UTC.
+          if [[ ! "$START_HOUR" =~ ^([01]?[0-9]|2[0-3])$ ]]; then
+            echo "missing=true" >> "$GITHUB_OUTPUT"
+            echo "::error::start-hour is '$START_HOUR', not an hour from 0 to 23. No nightly run was started."
+            exit 1
+          fi
+          # The night that began when it last was that hour. 10# because 08 is no octal number.
+          offset=$((10#$START_HOUR * 3600))
           now=$(date -u +%s)
-          began=$(((now - 28800) / 86400 * 86400 + 28800))
+          began=$(((now - offset) / 86400 * 86400 + offset))
           since=$(date -u -d "@$began" +%Y-%m-%dT%H:%M:%SZ)
           # State, creation time and address of tonight's runs that count, newest first.
           tonight() {

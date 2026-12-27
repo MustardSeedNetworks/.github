@@ -50,6 +50,8 @@ Checks
 14. Every name in a `go test -run` list matches a test of its packages, and
    every package named has one. A renamed test left the list and stayed green.
    Not checked: a program built with `go test -c` and run with `-test.run`.
+15. The nightly full suite names its start hour, and its two backup schedules are
+   at that hour and six hours later, when a night without a run is reported.
 
 Exit 0 clean, 1 on any finding.
 """
@@ -777,6 +779,23 @@ def msi_parts(root: Path) -> list[str]:
     return [f"{rel}: the Windows installer check never runs its part '{part}'" for part in missing]
 
 
+def nightly_hour(root: Path) -> list[str]:
+    """The backup schedules follow the start hour; before it they would find last night's run."""
+    rel = ".github/workflows/nightly-start.yml"
+    text = (root / rel).read_text() if (root / rel).exists() else ""
+    if "MustardSeedNetworks/.github/.github/workflows/nightly-start.yml@" not in text:
+        return []
+    hour = re.search(r"^\s+start-hour:\s*['\"]?(\d+)['\"]?\s*(?:#.*)?$", text, re.M)
+    if not hour or int(hour.group(1)) > 23:
+        return [f"{rel}: no start-hour from 0 to 23, so no night starts"]
+    start = int(hour.group(1))
+    want = sorted([start, (start + 6) % 24])
+    crons = [c.split() for c in re.findall(r"^\s+- cron:\s*['\"]([^'\"]+)['\"]", on_block(text), re.M)]
+    if sorted(int(c[1]) for c in crons if len(c) == 5 and c[1].isdigit()) == want and len(crons) == 2:
+        return []
+    return [f"{rel}: start-hour {start} needs two schedules, at {start}:13 and {(start + 6) % 24}:13 UTC"]
+
+
 # One command: `&&` or `;` outside quotes starts the next one.
 GO_TEST = re.compile(r"""\bgo test\b(?:'[^'\n]*'|"[^"\n]*"|&(?!&)|[^\n'"&;])*""")
 RUN_FLAG = re.compile(r"""\s-run[= ](?:'([^']*)'|"([^"]*)"|(\S+))""")
@@ -909,7 +928,8 @@ def main() -> int:
 
     for check in (composite_setup, govulncheck_advisory, ldflags_parity,
                   main_concurrency, locales_home, actions_budget,
-                  shared_policy_pin, release_gate, msi_parts, windows_only_tests, dead_test_names):
+                  shared_policy_pin, release_gate, msi_parts, windows_only_tests, dead_test_names,
+                  nightly_hour):
         for msg in check(root):
             fail(msg)
             findings += 1
