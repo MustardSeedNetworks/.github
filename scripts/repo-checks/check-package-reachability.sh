@@ -15,6 +15,9 @@
 # 2,800 unreachable lines were library code too, so an internal/-only gate
 # would have missed exactly the case it exists for.
 #
+# A test helper proves itself: a package whose name ends in "test" that a
+# _test.go file of another package imports, and that no program file does.
+#
 # Run from the root of the module being checked. Packages already unreachable
 # when this gate was adopted are recorded in the calling repo's
 # scripts/package-reachability-baseline.txt with a note. They are debt, not
@@ -54,6 +57,24 @@ all_packages=$(
     done | sort -u
 )
 
+# "program" or "test", then the package that a file of that kind imports. A
+# package's own tests do not count: they would keep a helper alive that nobody
+# uses.
+imports=$(
+    for goos in $GOOSES; do
+        GOOS=$goos go list -f '{{.ImportPath}} program {{join .Imports " "}}
+{{.ImportPath}} test {{join .TestImports " "}} {{join .XTestImports " "}}' ./... 2>/dev/null
+    done | awk '{ for (i = 3; i <= NF; i++) if ($i != $1) print $2, $i }' | sort -u
+)
+
+test_helper() {
+    case $1 in
+        *test) ;;
+        *) return 1 ;;
+    esac
+    grep -qxF "test $1" <<<"$imports" && ! grep -qxF "program $1" <<<"$imports"
+}
+
 baselined() {
     local pkg=$1
     # Comment and blank lines are ignored; the package path is the first field.
@@ -66,10 +87,15 @@ baselined() {
 
 new_unreachable=()
 still_unreachable=0
+helpers=0
 
 while read -r pkg; do
     [ -z "$pkg" ] && continue
     if grep -qxF "$pkg" <<<"$reachable"; then
+        continue
+    fi
+    if test_helper "$pkg"; then
+        helpers=$((helpers + 1))
         continue
     fi
     short=${pkg#"$MODULE/"}
@@ -81,7 +107,7 @@ while read -r pkg; do
 done <<<"$all_packages"
 
 if [ ${#new_unreachable[@]} -eq 0 ]; then
-    echo "✓ no new unreachable packages ($still_unreachable baselined)"
+    echo "✓ no new unreachable packages ($still_unreachable baselined, $helpers test helpers)"
     exit 0
 fi
 
@@ -92,9 +118,9 @@ for pkg in "${new_unreachable[@]}"; do
 done
 echo
 echo "No main package can reach these, so they are not in any shipped"
-echo "binary. Either wire them up, delete them, or — if a package is"
-echo "deliberately test-only or platform-gated — add it to $BASELINE_FILE"
-echo "with a line saying which."
+echo "binary. Wire them up or delete them. A helper that only tests import needs"
+echo "a name that ends in \"test\", and no program file may import it."
+echo "$BASELINE_FILE holds what was there before this gate and may not grow."
 echo
 echo "Before deleting: check for consumers Go tooling cannot see. A frontend"
 echo "importing a directory inside a Go package is invisible to go build, and"
