@@ -122,7 +122,7 @@ LISTEN = {
     "trellis": f"Environment=TRELLIS_ADDR={OWN_ADDRESS}:8446",
 }
 
-START_SIMULATION = "niac simulation start minimal -i sim0 --attachment-mode direct --approve-interface --session gate"
+START_SIMULATION = "niac simulation start basic-network -i sim0 --attachment-mode direct --approve-interface --session gate"
 STOP_SIMULATION = "niac simulation stop gate 2>&1"
 
 # A desktop user whose browser records the address it was asked to open.
@@ -566,7 +566,7 @@ systemctl daemon-reload; systemctl restart {product.service}""")
         self.sign_in(product, "after an update from Settings")
 
     def simulation(self) -> bool:
-        """Starts NIAC's smallest scenario on an interface of its own."""
+        """Starts NIAC's built-in scenario on an interface of its own."""
         return self.sh(f"""ip link show sim0 >/dev/null 2>&1 || ip link add sim0 type veth peer name sim1
 ip link set sim0 up; ip link set sim1 up
 {START_SIMULATION}""").returncode == 0 and self.running_for() >= 0
