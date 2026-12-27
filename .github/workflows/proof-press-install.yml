@@ -8,7 +8,15 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {product: seed, fault: ""}
+          - {product: stem, fault: "1"}
     env:
+      PRODUCT: ${{ matrix.product }}
+      FAULT: ${{ matrix.fault }}
       GH_TOKEN: ${{ github.token }}
       PYTHONUTF8: "1"
     steps:
@@ -22,6 +30,11 @@ jobs:
       - name: Install by hand after an undone update
         shell: pwsh
         run: |
-          python scripts/release-acceptance/fetch.py --repo stem --into releases | Out-Null
-          python -u scripts/release-acceptance/by_hand_windows.py --product stem --releases "$PWD/releases"
-          exit $LASTEXITCODE
+          python scripts/release-acceptance/fetch.py --repo $env:PRODUCT --into releases | Out-Null
+          python -u scripts/release-acceptance/by_hand_windows.py --product $env:PRODUCT --releases "$PWD/releases"
+          $failed = $LASTEXITCODE
+          if ($env:FAULT) {
+            if ($failed) { exit 0 }
+            Write-Output "::error::the check passes when older data comes back"; exit 1
+          }
+          exit $failed
