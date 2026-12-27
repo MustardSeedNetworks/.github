@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
 import shutil
@@ -114,7 +115,7 @@ class Report:
         if ok:
             self.passed += 1
         else:
-            (self.elsewhere if elsewhere else self.failed).append(what)
+            (self.elsewhere if elsewhere else self.failed).append(f"{what} ({known.issue}: {known.reason})" if known else what)
         word = "PASS" if ok else "NOTE" if elsewhere else "FAIL"
         print(f"{word}  {self.system}: {what}" + (f"\n      {detail}" if detail and not ok else ""), flush=True)
         return ok
@@ -178,6 +179,9 @@ class Report:
         print(f"\n{self.system}: {self.passed} passed, {len(self.failed)} failed, {len(self.elsewhere)} listed only")
         if self.elsewhere:
             print("Listed only, not a fault of the release under test:", *self.elsewhere, sep="\n  ")
+            if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+                with Path(summary).open("a", encoding="utf-8") as page:
+                    print(f"**{self.system}**: listed only, not a fault of the release under test\n", *(f"- {what}" for what in self.elsewhere), "", sep="\n", file=page)
         print(flush=True)
         return len(self.failed)
 

@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "release-acceptance"))
 import fetch
 import linux
 import macos
+import systems
 import windows
 from common import (
     Crasher,
@@ -46,9 +47,14 @@ def report(old: str = "v0.54.0", system: str = "Windows", others: set[str] | Non
 
 
 def result(run: Report, required: list[str]) -> tuple[int, str]:
+    """The faults, and what is printed and put on the run's summary page."""
     out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        failed = run.finish(required)
+    with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(out):
+        page = Path(folder) / "summary"
+        page.touch()
+        with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(page)}):
+            failed = run.finish(required)
+        out.write(page.read_text(encoding="utf-8"))
     return failed, out.getvalue()
 
 
@@ -65,6 +71,19 @@ class Judgement(unittest.TestCase):
         failed, out = result(run, [SETTINGS])
         self.assertEqual(failed, 0)
         self.assertIn("1 listed only", out)
+
+    def test_the_summary_says_why_a_check_is_only_listed(self) -> None:
+        run = report()
+        run.check(False, SETTINGS, "0.54.0 runs")
+        self.assertIn(f"- {SETTINGS} (MustardSeedNetworks/stem#2630: its Install button starts nothing on Windows)", result(run, [])[1])
+
+    def test_an_update_that_rpm_refuses_counts_from_the_first_updater_that_can(self) -> None:
+        stem, refused = [p for p in linux.PRODUCTS if p.name == "stem"], "0.58.0 runs\nstem update: package stem does not verify: no signature"
+        first = systems.UNSIGNED["stem"]
+        for old, said, failed in (("v0.58.0", refused, 0), ("v0.58.0", "0.58.0 runs\nanother fault", 1), (f"v{first}", refused, 1)):
+            run = systems.Updating(systems.UPDATES[-1], stem, Path(), {"stem": (old, "v9.0.0")})
+            run.check(False, f"stem: {old[1:]} updates itself to 9.0.0", said)
+            self.assertEqual(result(run, [])[0], failed, (old, said))
 
     def test_known_fault_expires_with_the_old_release(self) -> None:
         run = report(old="v0.54.1")
