@@ -16,9 +16,15 @@ or names the files that `go test -json` wrote:
 
     go test -json ./... | ./scripts/shared-check.sh skipped-tests -- --job backend
 
+A plain sh forgets the exit code before a pipe. Where one runs the command, this
+tells the check of a `go test` that ended without a word:
+
+    { go test -json ./... || echo '{"Action":"fail","Package":"go test"}'; } | …
+
 It is red for a test that skipped and is not listed, for a listed test that did
 not pass in the job its line names, and for a line that names a job no workflow
-gives to this check. A failed test is red here too, so a pipe cannot hide it.
+gives to this check. A failed test is red here too, so a pipe cannot hide it, and so is a package that
+started and never ended.
 
 Not covered: tests behind a build tag that no job sets, Vitest and Playwright.
 """
@@ -78,6 +84,7 @@ def read_events(lines: Iterable[str], module: str, echo: bool) -> tuple[dict[Tes
     """What became of each test, and what failed."""
     results: dict[Test, set[str]] = {}
     failed: list[str] = []
+    running: set[str] = set()
     for line in lines:
         try:
             event = json.loads(line)
@@ -95,10 +102,15 @@ def read_events(lines: Iterable[str], module: str, echo: bool) -> tuple[dict[Tes
             package = "."
         elif package.startswith(module + "/"):
             package = "./" + package.removeprefix(module + "/")
+        if action == "start":
+            running.add(package)
+        elif not test and action in ("pass", "skip", "fail"):
+            running.discard(package)
         if action in ("fail", "build-fail"):
             failed.append(f"{package} {test or ''}".rstrip())
         if test and action in ("pass", "skip", "fail"):
             results.setdefault((package, test), set()).add(action)
+    failed += [f"{package} was cut off, so it" for package in sorted(running)]
     return results, failed
 
 

@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -149,6 +151,54 @@ class SkippedTestsTest(unittest.TestCase):
         self.assertEqual(result.stdout.count("::error::"), 1, result.stdout)
         self.write("scripts/skipped-tests.txt", "./a TestTable/two none: an example\n")
         self.assert_green(self.check("backend", run.stdout))
+
+    def test_a_package_that_never_ended_is_red(self) -> None:
+        started = json.dumps({"Action": "start", "Package": f"{MODULE}/b"}) + "\n"
+        self.assert_red(self.check("backend", started + events(("./a", "TestX", "pass"))), "./b was cut off")
+        ended = json.dumps({"Action": "skip", "Package": f"{MODULE}/b"}) + "\n"
+        self.assert_green(self.check("backend", started + ended + events(("./a", "TestX", "pass"))))
+
+    @unittest.skipUnless(shutil.which("go"), "needs Go")
+    def test_a_run_that_breaks_is_red_from_a_plain_sh(self) -> None:
+        bodies = {
+            "a": "func TestFirst(t *testing.T) {}\nfunc TestSecond(t *testing.T) {}",
+            "broken": "func TestX(t *testing.T) { undefined() }",
+            "panics": 'func TestX(t *testing.T) { panic("boom") }',
+            "hangs": "func TestX(t *testing.T) { select {} }",
+            "exits": "func TestMain(m *testing.M) { os.Exit(3) }\nfunc TestX(t *testing.T) {}",
+        }
+        for package, body in bodies.items():
+            imports = 'import (\n\t"os"\n\t"testing"\n)' if "os." in body else 'import "testing"'
+            self.write(f"{package}/x_test.go", f"package {package}\n\n{imports}\n\n{body}\n")
+        self.write("scripts/skipped-tests.txt", "./a TestFirst backend\n./a TestSecond backend\n")
+        go = "go test -json -count=1"
+        told = """echo '{"Action":"fail","Package":"go test"}'"""
+        for name, command, expected in (
+            ("good", f"{go} ./a", None),
+            ("does not compile", f"{go} ./a ./broken", "./broken failed"),
+            ("panics", f"{go} ./a ./panics", "./panics TestX failed"),
+            ("runs into the time limit", f"{go} -timeout 2s ./a ./hangs", "./hangs failed"),
+            ("ends without a result", f"{go} ./a ./exits", "./exits failed"),
+            ("says nothing", "false", "./a TestFirst did not run"),
+            ("no such package", f"{go} ./nowhere", "./nowhere failed"),
+            ("cut off after the listed tests", f"({go} ./a; exit 137)", "go test failed"),
+        ):
+            with self.subTest(name):
+                script = f"{{ {command} || {told}; {go} -run '^TestSecond$' ./a || {told}; }} | " + shlex.join(
+                    ["python3", str(CHECKER), "--root", str(self.root), "--job", "backend"]
+                )
+                result = subprocess.run(
+                    ["sh", "-euc", script],
+                    cwd=self.root,
+                    env={**os.environ, "GOWORK": "off", "GOFLAGS": ""},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if expected is None:
+                    self.assert_green(result)
+                else:
+                    self.assert_red(result, expected)
 
 
 if __name__ == "__main__":
