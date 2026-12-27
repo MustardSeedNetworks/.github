@@ -21,7 +21,7 @@ inputs:
       govulncheck, npm-audit, npm-deps, json-casing, openapi-drift, schema-drift,
       token-discipline, release-notes (the
       pending-release gate), release-go, glibc, built-in-licenses.
-      package-reachability, types-drift, openapi-drift, schema-drift, govulncheck and release-go need Go (and
+      types-drift, openapi-drift, schema-drift, govulncheck and release-go need Go (and
       types-drift Node) set up by the calling job. built-in-licenses needs Go and Python 3.11.
     required: true
   args:
