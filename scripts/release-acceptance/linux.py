@@ -281,10 +281,7 @@ systemctl daemon-reload; systemctl restart {product.service}""")
     def listed(self, product: Product) -> set[str]:
         """The products its app switcher lists."""
         got = self.browser(mode="switcher", username=self.usernames.get(product.name, "admin"), origin=f"https://localhost:{product.port}")
-        links = got.get("detail", [])
-        self.check(bool(got["ok"]), f"{product.name}: the app switcher opens", json.dumps(got))
-        names = {f"https://localhost:{p.port}": p.name for p in PRODUCTS}
-        return {names.get(str(link).rstrip("/"), str(link)) for link in links} if got["ok"] and isinstance(links, list) else set()
+        return self.read_switcher(product.name, got, {p.port: p.name for p in PRODUCTS})
 
     def sign_in(self, product: Product, when: str) -> None:
         got = self.browser(mode="signin", username=self.usernames.get(product.name, "admin"), origin=f"https://localhost:{product.port}")
