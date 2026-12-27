@@ -296,10 +296,7 @@ systemctl daemon-reload; systemctl restart {product.service}""")
     def listed(self, product: Product) -> set[str]:
         """The products its app switcher lists."""
         got = self.browser(mode="switcher", username=self.usernames.get(product.name, "admin"), origin=f"https://localhost:{product.port}")
-        links = got.get("detail", [])
-        self.check(bool(got["ok"]), f"{product.name}: the app switcher opens", json.dumps(got))
-        names = {f"https://localhost:{p.port}": p.name for p in PRODUCTS}
-        return {names.get(str(link).rstrip("/"), str(link)) for link in links} if got["ok"] and isinstance(links, list) else set()
+        return self.read_switcher(product.name, got, {p.port: p.name for p in PRODUCTS})
 
     def sign_in(self, product: Product, when: str) -> None:
         got = self.browser(mode="signin", username=self.usernames.get(product.name, "admin"), origin=f"https://{self.host}:{product.port}")
@@ -521,7 +518,8 @@ systemctl daemon-reload; systemctl restart {product.service}""")
             self.check(run.returncode == 0 and is_version(now, new), f"{product.name}: {old} updates itself to {new}", f"{now or 'nothing'} runs\n{run.stdout[-1500:]}")
             self.sign_in(product, "after it updated itself")
             if product.name == "niac":
-                self.check(self.simulation(), f"{product.name}: the same simulation starts again after the update", self.sh("niac status 2>&1").stdout)
+                started, said = self.simulation()
+                self.check(started, f"{product.name}: the same simulation starts again after the update", said)
                 self.sh(STOP_SIMULATION)
             self.roll_back(product, "an update")
             self.cut_off(product, update)
@@ -566,11 +564,12 @@ systemctl daemon-reload; systemctl restart {product.service}""")
                    f"{now or 'nothing'} runs {late}\n{self.sh(f'journalctl --no-pager -n 30 -u {unit}').stdout[-1500:]}")
         self.sign_in(product, "after an update from Settings")
 
-    def simulation(self) -> bool:
-        """Starts NIAC's built-in scenario on an interface of its own."""
-        return self.sh(f"""ip link show sim0 >/dev/null 2>&1 || ip link add sim0 type veth peer name sim1
+    def simulation(self) -> tuple[bool, str]:
+        """Starts NIAC's built-in scenario on an interface of its own. Returns whether it runs, and what was said."""
+        run = self.sh(f"""ip link show sim0 >/dev/null 2>&1 || ip link add sim0 type veth peer name sim1
 ip link set sim0 up; ip link set sim1 up
-{START_SIMULATION}""").returncode == 0 and self.running_for() >= 0
+{START_SIMULATION} 2>&1""")
+        return run.returncode == 0 and self.running_for() >= 0, run.stdout
 
     def running_for(self) -> float:
         """The seconds that a simulation has run, or less than none if there is none."""
@@ -582,7 +581,8 @@ ip link set sim0 up; ip link set sim1 up
 
     def simulating(self, product: Product, update: str) -> None:
         """An update would end a running simulation, so it waits until somebody stops it."""
-        if not self.check(self.simulation(), f"{product.name}: a simulation starts", self.sh(f"{START_SIMULATION} 2>&1; niac status 2>&1").stdout):
+        started, said = self.simulation()
+        if not self.check(started, f"{product.name}: a simulation starts", said):
             return
         time.sleep(3)
         was, pid, ran = self.version(product), self.main_pid(product), self.running_for()
