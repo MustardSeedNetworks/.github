@@ -189,14 +189,14 @@ function Install([string]$verb, [string]$msi, [int]$want, [string[]]$more = @())
   if ($text -match '127\.0\.0\.1:1844|\[b\] \{c\}') { throw "$script:log shows the environment" }
 }
 # An upgrade during which the service must never run without its settings.
-function Install-Over([string]$msi, [int]$want) {
+function Install-Over([string]$msi, [int]$want, [string[]]$more = @()) {
   $watch = Start-ThreadJob {
     while ($true) {
       $client = [Net.Sockets.TcpClient]::new()
       try { $client.Connect('127.0.0.1', 8446); Get-Date -Format HH:mm:ss.fff; return } catch { Start-Sleep -Milliseconds 100 } finally { $client.Dispose() }
     }
   }
-  try { Install '/i' $msi $want } finally { Stop-Job $watch }
+  try { Install '/i' $msi $want $more } finally { Stop-Job $watch }
   $seen = Receive-Job $watch
   Remove-Job $watch
   if ($seen) { throw "the service ran without its settings at $seen" }
@@ -397,13 +397,62 @@ trap { Set-Content '$logs\deny.txt' `$_; exit 1 }
     if (Test-LeftStopped) { throw 'the uninstall left the note that the service was stopped' }
   }
 
-  # The new service refuses to start over a data folder that Users can change, and so
-  # does the older one until that is put right. It has its settings all the same, the
-  # notes are gone, and the log says that it has to be started by hand.
+  # The service refuses to start over a data folder that Users can change. An install finds
+  # that out while the older service runs.
+  function Get-ServiceProcess { (Get-CimInstance Win32_Service -Filter "Name='Trellis'").ProcessId }
+  $data = "$env:ProgramData\Trellis\data"
+  Test-Case 'a data folder that the service would refuse' {
+    Reset-Older
+    $process = Get-ServiceProcess
+    $null = Invoke-Checked icacls.exe @($data, '/grant', '*S-1-5-32-545:(OI)(CI)F')
+    $from = Get-Date
+    Install-Over $new 1603
+    if ((Get-ServiceProcess) -ne $process) { throw 'the install stopped the service' }
+    Assert-Upgrade 'after an install that the data folder ended' '0.0.1' 'Running'
+    if ((Get-Content -Raw -LiteralPath $script:log) -notmatch 'nothing was changed\. The reason is in the Application event log') { throw 'the log does not say where the reason is' }
+    $said = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'Trellis'; StartTime = $from } | Where-Object Message -Match 'nothing was installed' | Select-Object -First 1
+    if (-not $said) { throw 'the event log does not say why' }
+    Write-Host $said.Message
+    # It never keeps the product from being removed.
+    Install '/x' $old 0
+    $null = Invoke-Checked icacls.exe @($data, '/remove', '*S-1-5-32-545', '/t')
+    Reset-Older
+    Install-Over $new 0
+    Assert-Upgrade 'after the data folder was put right' '0.0.2' 'Running'
+  }
+  # A program that an administrator runs by hand can leave such files. An install repairs
+  # them while the service runs.
+  $endsAfterCheck = New-Package 'fails-right-after-the-check' $run "$env:SystemRoot\System32\cmd.exe /c exit 1" { param($sequence) 1 + (& $sequence 'CheckFolders') }
+  Test-Case 'files that a command left' {
+    Reset-Older
+    $process = Get-ServiceProcess
+    Set-Content "$data\left.tar.gz" 'a backup'
+    $left = "$data\left.tar.gz", "$data\certs\server.crt", "$data\certs\server.key"
+    foreach ($file in $left) {
+      $null = Invoke-Checked icacls.exe @($file, '/grant', "${env:USERNAME}:F")
+      if ("$(icacls.exe $file)" -notmatch [regex]::Escape($env:USERNAME)) { throw "$file is as before, so this proves nothing" }
+    }
+    Install-Over $endsAfterCheck 1603
+    if ((Get-ServiceProcess) -ne $process) { throw 'the install stopped the service' }
+    foreach ($file in $left) {
+      if ("$(icacls.exe $file)" -match [regex]::Escape($env:USERNAME)) { throw "$file was not repaired" }
+    }
+    # The older service reads its certificate and key again.
+    Restart-Service Trellis
+    Assert-Upgrade 'after a repair without an upgrade' '0.0.1' 'Running'
+    $null = Invoke-Checked icacls.exe @("$data\certs\server.key", '/grant', "${env:USERNAME}:F")
+    Install-Over $new 0
+    Assert-Upgrade 'after an upgrade over files that a command left' '0.0.2' 'Running'
+  }
+
+  # The new service refuses to start, and so does the older one until that is put right. It
+  # has its settings all the same, the notes are gone, and the log says that it has to be
+  # started by hand.
   Test-Case 'a new service that does not start' {
     Reset-Older
-    $null = Invoke-Checked icacls.exe @("$env:ProgramData\Trellis\data", '/grant', '*S-1-5-32-545:(OI)(CI)F')
-    Install-Over $new 1603
+    $null = Invoke-Checked icacls.exe @($data, '/grant', '*S-1-5-32-545:(OI)(CI)F')
+    # The updater looks at the folders itself, so its package does not.
+    Install-Over $new 1603 'UPDATER=1'
     if ((Get-Service Trellis).Status -eq 'Running') { throw 'the older service runs over a data folder that Users can change, so this proves nothing' }
     $differ = Compare-Object $script:settings (Get-Settings)
     if ($differ) { throw "the older service did not start, and has other settings: $($differ | Out-String)" }

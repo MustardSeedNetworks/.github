@@ -195,6 +195,18 @@ function Assert-RefusedMidUpdate([int]$status) {
     Write-Host "The answer $status held the uninstall back with 1603 and its reason in the log; the service ran on."
 }
 
+# Whether the service listens before it has been stopped for three seconds.
+function Test-ServiceStarts {
+    $stopped = 0
+    foreach ($try in 1..60) {
+        if (Get-NetTCPConnection -LocalPort $env:PORT -State Listen -ErrorAction SilentlyContinue) { return $true }
+        $stopped = if ((Get-Service $env:SERVICE).Status -eq 'Stopped') { $stopped + 1 } else { 0 }
+        if ($stopped -eq 3) { return $false }
+        Start-Sleep -Seconds 1
+    }
+    $false
+}
+
 function Assert-Shortcut {
     if (-not $env:SHORTCUT_ARGS) {
         if (Test-Path -LiteralPath $shortcut) { throw "the MSI made a shortcut it was not asked for: $shortcut" }
@@ -730,6 +742,43 @@ if ($env:PART -in 'all', 'install') {
             Assert-Purged 'After going back and a purge' (Join-Path $logs 'back-purge.log')
             Write-Host 'An upgrade and the way back left nothing behind.'
         }
+    }
+
+    # The package names the folders that the service checks, and a wrong name would check
+    # nothing. So the service itself says which files it refuses, and the installer has to
+    # refuse the same ones, while the service runs.
+    Test-Case 'the installer refuses what the service refuses' {
+        Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'folders-install.log')
+        if (-not (Test-ServiceStarts)) { throw 'the service does not run after the install' }
+        $folders = @($dataDir) + @(Get-ChildItem -LiteralPath $dataDir -Directory -Force | Where-Object { -not $_.LinkType } | ForEach-Object FullName)
+        $refusals = 0
+        foreach ($folder in $folders) {
+            $planted = Join-Path $folder 'planted.txt'
+            Set-Content -LiteralPath $planted -Value 'planted'
+            icacls.exe $planted /grant '*S-1-5-32-545:M' | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "icacls could not change the rights of $planted" }
+            $served = (Get-CimInstance Win32_Service -Filter "Name='$env:SERVICE'").ProcessId
+            $log = Join-Path $logs "folders-$(Split-Path -Leaf $folder).log"
+            $exit = (Start-Process msiexec.exe -ArgumentList @('/fa', "`"$msi`"", '/qn', '/l*v', "`"$log`"") -Wait -PassThru).ExitCode
+            if ($exit -notin 0, 1603) { throw "with $planted, the repair exited $exit" }
+            $still = (Get-CimInstance Win32_Service -Filter "Name='$env:SERVICE'").ProcessId
+            if ($exit -and $still -ne $served) { throw "with $planted, the refused repair stopped the service (process $served, now $still)" }
+            Stop-Service $env:SERVICE -WarningAction SilentlyContinue
+            Start-Service $env:SERVICE -ErrorAction SilentlyContinue
+            $starts = Test-ServiceStarts
+            if ($starts -eq [bool]$exit) { throw "with $planted, the service $(if ($starts) { 'starts' } else { 'does not start' }) and the installer exited $exit" }
+            Write-Host "With ${planted}: the service $(if ($starts) { 'starts' } else { 'refuses' }), the installer exited $exit."
+            $refusals += [int][bool]$exit
+            Remove-Item -LiteralPath $planted -Force
+            if (-not $starts) {
+                Start-Service $env:SERVICE -ErrorAction SilentlyContinue
+                if (-not (Test-ServiceStarts)) { throw "the service does not start again without $planted" }
+            }
+        }
+        if (-not $refusals) { throw 'the service refuses none of these files, so this proves nothing' }
+        Invoke-Msi @('/fa', "`"$msi`"") (Join-Path $logs 'folders-repair.log')
+        if (-not (Test-ServiceStarts)) { throw 'the service does not run after a repair with nothing planted' }
+        Invoke-Msi @('/x', "`"$msi`"", 'PURGE=1') (Join-Path $logs 'folders-remove.log')
     }
 
     Test-Case 'PURGE=1 while the service writes' {

@@ -606,6 +606,9 @@ jobs:
           binary-name: trellisd.exe
           install-dir-name: Trellis
           data-dir-name: Trellis
+          service-dir-names: |
+            data
+            logs
           service-name: Trellis
           service-display-name: Trellis
           service-description: Trellis Wi-Fi survey service (windows-msi self-test)
@@ -636,6 +639,9 @@ jobs:
           binary-name: trellisd.exe
           install-dir-name: Trellis
           data-dir-name: Trellis
+          service-dir-names: |
+            data
+            logs
           service-name: Trellis
           service-display-name: Trellis
           service-description: Trellis Wi-Fi survey service (windows-msi self-test)
@@ -676,6 +682,9 @@ jobs:
           binary-name: trellisd.exe
           install-dir-name: Trellis
           data-dir-name: Trellis
+          service-dir-names: |
+            data
+            logs
           service-name: Trellis
           service-display-name: Trellis
           service-description: Trellis Wi-Fi survey service (windows-msi self-test)
