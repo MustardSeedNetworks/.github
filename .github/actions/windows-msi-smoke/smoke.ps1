@@ -572,27 +572,46 @@ function Get-Running {
         ForEach-Object { "$($_.ProcessId) $($_.Name)" } | Sort-Object)
 }
 
-# Windows calls a service stopped while its process is still ending, and until that is
-# over it can hold files in the data directory.
-function Stop-Product {
-    $id = (Get-CimInstance Win32_Service -Filter "Name='$env:SERVICE'").ProcessId
-    if (-not $id) { throw "the service '$env:SERVICE' does not run, so it cannot be stopped" }
-    $process = [Diagnostics.Process]::GetProcessById($id)
-    # Without its handle, a process that has ended cannot be waited for.
-    $process.Handle | Out-Null
-    Stop-Service $env:SERVICE
-    $took = [Diagnostics.Stopwatch]::StartNew()
-    if (-not $process.WaitForExit(30000)) { throw "process $id of the service '$env:SERVICE' still runs 30 seconds after the service stopped" }
-    Write-Host "The service's process ended $($took.ElapsedMilliseconds) ms after the service stopped."
-}
-function Move-Data([string]$to) {
-    try { Move-Item -LiteralPath $dataDir -Destination $to } catch {
-        $why = "$_"
-        $held = @(Get-ChildItem -LiteralPath $dataDir -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object {
-                try { [IO.File]::Open($_.FullName, 'Open', 'Read', 'None').Dispose(); $false } catch { $true }
-            } | ForEach-Object FullName)
-        throw "$dataDir could not be moved: $why Files that cannot be opened: $($held -join ', '). Running from ${installDir}: $((Get-Running) -join ', ')"
+# Compiled before it is needed: a program may let go again within that second.
+Add-Type -Namespace Smoke -Name Holders -UsingNamespace Microsoft.Win32.SafeHandles -MemberDefinition @'
+[DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)]
+static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint how, uint flags, IntPtr template);
+[DllImport("ntdll")]
+static extern int NtQueryInformationFile(SafeFileHandle file, [Out] IntPtr[] status, [Out] IntPtr[] ids, int size, int kind);
+public static int[] Of(string path) {
+    // To read attributes only, which no other program can refuse; links are not followed.
+    using (SafeFileHandle file = CreateFileW(path, 0x80, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
+        IntPtr[] ids = new IntPtr[256];
+        // FileProcessIdsUsingFileInformation: a count, then the ids.
+        if (file.IsInvalid || NtQueryInformationFile(file, new IntPtr[2], ids, ids.Length * IntPtr.Size, 47) != 0) return new int[0];
+        int[] found = new int[(int)(ids[0].ToInt64() & 0xffffffff)];
+        for (int i = 0; i < found.Length; i++) found[i] = (int)ids[i + 1];
+        return found;
     }
+}
+'@
+# The programs that have a file or a directory under $path open, this one left out.
+function Get-Holders([string]$path) {
+    foreach ($file in @($path) + @(Get-ChildItem -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue | ForEach-Object FullName)) {
+        foreach ($id in [Smoke.Holders]::Of($file) | Where-Object { $_ -ne $PID }) { "$((Get-Process -Id $id -ErrorAction SilentlyContinue).Name) ($id) has $file" }
+    }
+}
+
+# Windows refuses to move a directory while a program has something in it open, and a
+# virus scan may. So this waits, and says for how long and for what. Not Move-Item: that
+# copies what it cannot move, and stops halfway at the open file.
+function Move-Data([string]$to) {
+    $took = [Diagnostics.Stopwatch]::StartNew()
+    $holders = @()
+    for ($try = 1; ; $try++) {
+        try { [IO.Directory]::Move($dataDir, $to); break } catch {
+            $why = $_.Exception.InnerException.Message
+            $holders = @($holders + @(Get-Holders $dataDir) | Select-Object -Unique)
+            if ($took.Elapsed.TotalSeconds -ge 10) { throw "$dataDir could not be moved, $try tries in $($took.ElapsedMilliseconds) ms: $why Open: $($holders -join '; ')" }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+    if ($try -gt 1) { Write-Host "::warning::$dataDir could be moved at try $try, after $($took.ElapsedMilliseconds) ms. Windows said: $why Open: $($holders -join '; ')" }
 }
 
 # What the installer wrote since $began. An uninstall that ends well can still have left
@@ -800,7 +819,7 @@ if ($env:PART -in 'all', 'install') {
     foreach ($owner in 'S-1-5-32-545', 'S-1-5-32-544') {
         Test-Case "PURGE=1 with a link of $owner in the place of the data" {
             Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs "linked-install-$owner.log")
-            Stop-Product
+            Stop-Service $env:SERVICE
             $moved = "$dataDir-moved"
             Move-Data $moved
             New-Item -ItemType File -Path (Join-Path $moved 'keep.txt') | Out-Null
@@ -823,7 +842,7 @@ if ($env:PART -in 'all', 'install') {
     # not start behind one, and nobody can say what it left trusted.
     Test-Case 'a link in the place of the data that only administrators can change' {
         Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'elsewhere-install.log')
-        Stop-Product
+        Stop-Service $env:SERVICE
         $moved = "$dataDir-moved"
         Move-Data $moved
         New-Item -ItemType File -Path (Join-Path $moved 'keep.txt') | Out-Null
@@ -841,7 +860,7 @@ if ($env:PART -in 'all', 'install') {
     # Anyone can make a folder of that name, so one that somebody else owns stays.
     Test-Case 'PURGE=1 with a data directory that somebody else owns' {
         Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'owned-install.log')
-        Stop-Product
+        Stop-Service $env:SERVICE
         icacls.exe $dataDir /setowner '*S-1-5-32-545' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "icacls could not change the owner of $dataDir" }
         Set-Unfinished 'fails'
