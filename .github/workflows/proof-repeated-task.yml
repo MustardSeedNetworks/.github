@@ -201,3 +201,23 @@ jobs:
           name: windows-msi-self-test-logs-${{ matrix.part }}
           path: ${{ runner.temp }}/msi-logs
           retention-days: 7
+
+  file-versions:
+    name: File versions in the released packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: List them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q >/dev/null && sudo apt-get install -yq msitools >/dev/null
+          for repo in seed stem niac-go trellis; do
+            mkdir "$repo"
+            gh release download -R "MustardSeedNetworks/$repo" -p '*.msi' -D "$repo"
+            for msi in "$repo"/*.msi; do
+              echo "FILES $msi"
+              msiinfo export "$msi" File | cut -f1,3,5
+            done
+          done
