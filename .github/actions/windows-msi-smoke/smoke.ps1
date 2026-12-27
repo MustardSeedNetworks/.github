@@ -572,6 +572,29 @@ function Get-Running {
         ForEach-Object { "$($_.ProcessId) $($_.Name)" } | Sort-Object)
 }
 
+# Windows calls a service stopped while its process is still ending, and until that is
+# over it can hold files in the data directory.
+function Stop-Product {
+    $id = (Get-CimInstance Win32_Service -Filter "Name='$env:SERVICE'").ProcessId
+    if (-not $id) { throw "the service '$env:SERVICE' does not run, so it cannot be stopped" }
+    $process = [Diagnostics.Process]::GetProcessById($id)
+    # Without its handle, a process that has ended cannot be waited for.
+    $process.Handle | Out-Null
+    Stop-Service $env:SERVICE
+    $took = [Diagnostics.Stopwatch]::StartNew()
+    if (-not $process.WaitForExit(30000)) { throw "process $id of the service '$env:SERVICE' still runs 30 seconds after the service stopped" }
+    Write-Host "The service's process ended $($took.ElapsedMilliseconds) ms after the service stopped."
+}
+function Move-Data([string]$to) {
+    try { Move-Item -LiteralPath $dataDir -Destination $to } catch {
+        $why = "$_"
+        $held = @(Get-ChildItem -LiteralPath $dataDir -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object {
+                try { [IO.File]::Open($_.FullName, 'Open', 'Read', 'None').Dispose(); $false } catch { $true }
+            } | ForEach-Object FullName)
+        throw "$dataDir could not be moved: $why Files that cannot be opened: $($held -join ', '). Running from ${installDir}: $((Get-Running) -join ', ')"
+    }
+}
+
 # What the installer wrote since $began. An uninstall that ends well can still have left
 # files alone: the log names each one, and why.
 function Show-Logs([datetime]$began) {
@@ -777,9 +800,9 @@ if ($env:PART -in 'all', 'install') {
     foreach ($owner in 'S-1-5-32-545', 'S-1-5-32-544') {
         Test-Case "PURGE=1 with a link of $owner in the place of the data" {
             Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs "linked-install-$owner.log")
-            Stop-Service $env:SERVICE
+            Stop-Product
             $moved = "$dataDir-moved"
-            Move-Item -LiteralPath $dataDir -Destination $moved
+            Move-Data $moved
             New-Item -ItemType File -Path (Join-Path $moved 'keep.txt') | Out-Null
             $access = (Get-Acl -LiteralPath $moved).Sddl
             New-Item -ItemType Junction -Path $dataDir -Target $moved | Out-Null
@@ -800,9 +823,9 @@ if ($env:PART -in 'all', 'install') {
     # not start behind one, and nobody can say what it left trusted.
     Test-Case 'a link in the place of the data that only administrators can change' {
         Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'elsewhere-install.log')
-        Stop-Service $env:SERVICE
+        Stop-Product
         $moved = "$dataDir-moved"
-        Move-Item -LiteralPath $dataDir -Destination $moved
+        Move-Data $moved
         New-Item -ItemType File -Path (Join-Path $moved 'keep.txt') | Out-Null
         New-Item -ItemType Junction -Path $dataDir -Target $moved | Out-Null
         icacls.exe $dataDir /setowner '*S-1-5-32-544' /L | Out-Null
@@ -818,7 +841,7 @@ if ($env:PART -in 'all', 'install') {
     # Anyone can make a folder of that name, so one that somebody else owns stays.
     Test-Case 'PURGE=1 with a data directory that somebody else owns' {
         Invoke-Msi @('/i', "`"$msi`"", 'TRUSTCERT=0') (Join-Path $logs 'owned-install.log')
-        Stop-Service $env:SERVICE
+        Stop-Product
         icacls.exe $dataDir /setowner '*S-1-5-32-545' | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "icacls could not change the owner of $dataDir" }
         Set-Unfinished 'fails'
