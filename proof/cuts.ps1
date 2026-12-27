@@ -86,19 +86,30 @@ function Test-Cut([string]$at) {
   Write-Host "cut $at, after: $where"
   $left = "program $(Test-Path $program), listed '$(Get-Listed)', service $((Get-Service Widget -ErrorAction Ignore).Status)"
   Write-Host "  left: $left; request waits: $(Test-Path "$data\update-request.json")"
-  # The next start of the computer: Windows tries the service, then the task after start runs,
-  # and again every five minutes.
+  # The next start of the computer: Windows tries the service, then the task after start runs.
+  # What Windows keeps in memory only is gone then, and the updater tells one start from
+  # another by that.
   $rounds = 0
   do {
     $rounds++
+    Remove-Item 'HKLM:\SOFTWARE\MustardSeedNetworks boot' -Recurse -ErrorAction Ignore
     try { Start-Service Widget } catch { Write-Host "  Windows could not start the service: $($_.Exception.Message)" }
     Invoke-Task 'Widget Update after start'
     Start-Sleep 5
     while ((Get-ScheduledTask -TaskName 'Widget Update').State -eq 'Running') { Start-Sleep 1 }
     $open = @(Get-ChildItem $env:ProgramData -Force -Filter '.widget-update-*' | Where-Object { Test-Path "$($_.FullName)\attempt.json" })
   } while (($open -or (Get-Service Widget -ErrorAction Ignore).Status -ne 'Running') -and $rounds -lt 4)
+  Remove-Aside
   Test-Whole "cut $at ($where), after $rounds rounds"
   $true
+}
+
+# The nightly run takes a request whose download was cut off. A run cannot delete the program
+# it was started as, so the first run after the next start does.
+function Remove-Aside {
+  if (Test-Path "$data\update-request.json") { Write-Host '  the nightly run'; Invoke-Task 'Widget Update' }
+  Remove-Item 'HKLM:\SOFTWARE\MustardSeedNetworks boot' -Recurse -ErrorAction Ignore
+  Invoke-Task 'Widget Update after start'
 }
 
 function Test-Whole([string]$when) {
@@ -137,7 +148,7 @@ if ($Part -eq 'second') {
   $ended = $false
   for ($at = $First; $at -le $Last; $at++) { if (-not (Test-Cut "$at")) { $ended = $true; break } }
   if (-not $ended) { Write-Host "::notice::stopped at cut $Last, and there are more" }
-  if ($ended) { Test-Whole 'without a cut' }
+  if ($ended) { Remove-Aside; Test-Whole 'without a cut' }
 }
 if ($cuts -lt 3) { throw "only $cuts cuts, so this proves little" }
 Reset-Widget

@@ -65,6 +65,8 @@ func main() {
 		if err == nil {
 			err = ask(update.ActionRollback, point.Version)
 		}
+	case "version --json":
+		err = json.NewEncoder(os.Stdout).Encode(info())
 	case "--version":
 		fmt.Println("widget " + version)
 	default: // setup and install-ca, which the package calls
@@ -80,6 +82,10 @@ func ask(action update.Action, target string) error {
 		update.SaveRequest(dataDir, update.Request{
 			Action: action, Trigger: update.TriggerRequest, RequestedAt: time.Now(), By: "proof", Version: target,
 		}))
+}
+
+func info() buildinfo.Info {
+	return buildinfo.Info{Product: "widget", Version: version, UIBuildHash: "none"}
 }
 
 func schema() int {
@@ -130,7 +136,7 @@ func prepare() (func(context.Context) error, error) {
 			http.Error(w, "not healthy", http.StatusServiceUnavailable)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(buildinfo.Info{Product: "widget", Version: version, UIBuildHash: "none"})
+		_ = json.NewEncoder(w).Encode(info())
 	})
 	serving, err := httpserver.Start(&http.Server{Handler: mux, ReadHeaderTimeout: time.Second}, ln)
 	if err != nil {
