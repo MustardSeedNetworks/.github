@@ -49,6 +49,11 @@ def must(command: str, timeout: float = 300) -> str:
     return said
 
 
+def going(end: float) -> bool:
+    """A load beside the sweeps ends with them."""
+    return time.time() < end and not any(WORK.glob("sweep*.json"))
+
+
 # --- the network ---------------------------------------------------------------------
 
 def lab() -> None:
@@ -131,7 +136,7 @@ def load_seed(end: float) -> None:
     seed = seed_ready(client)
 
     def discover() -> None:
-        while time.time() < end:
+        while going(end):
             status, said = seed.call("POST", "/discovery/engine/scan", {"scanType": "full", "includeWired": True, "includeWifi": True, "includeNameRes": True,
                                                                         "includePortScan": True, "includeProfiling": True, "freshWiredScan": True,
                                                                         "freshWifiScan": True, "portScanIntensity": "quick"})
@@ -139,14 +144,14 @@ def load_seed(end: float) -> None:
             time.sleep(2 if status == 200 else 5)
 
     def watch() -> None:
-        while time.time() < end:
+        while going(end):
             for path in ("/telemetry/link", "/interfaces", "/wifi/wifi/scan", "/wifi/wifi/status"):
                 status, said = seed.call("GET", path)
                 count(f"GET {path} {status}", str(said.get("error", "")))
             time.sleep(1)
 
     def capture() -> None:
-        while time.time() < end:
+        while going(end):
             status, said = seed.call("POST", "/wifi/capture/start", {"card": client}, seed.confirm())
             count(f"capture start {status}", str(said.get("error", "")))
             time.sleep(random.uniform(8, 20))
@@ -163,7 +168,7 @@ def load_seed(end: float) -> None:
 
 def load_links(end: float) -> None:
     """The cable of the network that is scanned, and a VLAN on it."""
-    while time.time() < end:
+    while going(end):
         ok = do("ip -n peer link set lab1 down", 20)[0]
         time.sleep(random.uniform(0.2, 3))
         ok &= do("ip -n peer link set lab1 up", 20)[0]
@@ -177,7 +182,7 @@ def load_namespaces(end: float) -> None:
 
     def one(n: int) -> None:
         turn = 0
-        while time.time() < end:
+        while going(end):
             turn += 1
             away = random.choice((f"ip netns del load{n}", f"ip link del va{n}; ip netns del load{n}"))
             ok, said = do(f"""ip netns add load{n} && ip link add va{n} type veth peer name vb{n} && ip link set vb{n} netns load{n} &&
@@ -191,13 +196,27 @@ ip -n load{n} route add default dev vb{n}; r=$?; {away}; exit $r""", 45)
 
 def load_containers(end: float) -> None:
     def one(n: int) -> None:
-        while time.time() < end:
+        while going(end):
             ok, said = do(f"podman run -d --rm --name load{n} localhost/load-init >/dev/null && podman exec load{n} systemctl is-system-running --wait", 90)
             up = ok or "degraded" in said
             count("container with systemd came up" if up else "container FAILED", "" if up else said)
             do(f"podman rm -f -t 5 load{n}", 60)
 
     together(*[lambda n=n: one(n) for n in range(1, 4)])
+
+
+def load_sweep(order: str, rounds: str, pauses: list[str]) -> None:
+    client = (WORK / "client").read_text()
+    log = WORK / "sweep.log"
+    must(f"bash /var/tmp/sweep.sh {client} {rounds} {order} {' '.join(pauses)} > {log} 2>&1", 6000)
+    said = log.read_text()
+    for what in re.findall(r"take (link=\S+ p2p=\w*)", said):
+        count(f"taken with {what}")
+    for size in re.findall(r"heard=(\d+)", said):
+        count("sweep heard frames" if int(size) > 24 else "sweep heard nothing")
+    for what in re.findall(r"FAILED: (.*)", said):
+        count("command failed", what)
+    count("finished" if "finished" in said else "NOT FINISHED")
 
 
 def together(*work) -> None:  # noqa: ANN002
@@ -239,6 +258,11 @@ def waiting() -> dict[str, tuple[str, int]]:
 KERNEL = re.compile(r"blocked for more than|rtnl|circular locking|inconsistent lock|BUG:|WARNING:|soft lockup|rcu.*stall|Oops", re.I)
 
 
+def kernel_lines() -> list[str]:
+    said = subprocess.run(["dmesg"], capture_output=True, text=True, check=False).stdout
+    return [line for line in said.split("\n") if KERNEL.search(line)]
+
+
 def health(thorough: bool) -> None:
     answer: dict[str, object] = {"ip route": timed(["ip", "route"], 2), "ip link": timed(["ip", "link"], 2)}
     first = waiting()
@@ -248,7 +272,15 @@ def health(thorough: bool) -> None:
         answer["stuck"] = [f"{t} {later[t][0]}" for t in first if t in later and later[t][1] == first[t][1]]
     else:
         answer["waiting now"] = [f"{t} {what}" for t, (what, _) in first.items()]
-    answer["kernel"] = [line for line in subprocess.run(["dmesg"], capture_output=True, text=True, check=False).stdout.split("\n") if KERNEL.search(line)][-40:]
+    lines = kernel_lines()
+    known = WORK / "known"
+    seen = set(known.read_text().split("\n")) if known.exists() else set()
+    answer["kernel"] = [line for line in lines if line not in seen][-40:]
+    if thorough:
+        known.write_text("\n".join(lines))
+        stats = Path("/proc/lockdep_stats")
+        if stats.exists():
+            answer["lock checking on"] = re.search(r"debug_locks:\s*(\d)", stats.read_text())[1] == "1"
     print(json.dumps(answer))
 
 
@@ -261,7 +293,10 @@ def main() -> None:
         health(what == "health-thorough")
     else:
         try:
-            {"seed": load_seed, "links": load_links, "namespaces": load_namespaces, "containers": load_containers}[what](time.time() + float(sys.argv[2]))
+            if what.startswith("sweep"):
+                load_sweep(what.split(".")[1], sys.argv[3], sys.argv[4:])
+            else:
+                {"seed": load_seed, "links": load_links, "namespaces": load_namespaces, "containers": load_containers}[what](time.time() + float(sys.argv[2]))
         except SystemExit as error:
             count("DID NOT RUN", str(error))
         (WORK / f"{what}.json").write_text(json.dumps({"counts": COUNTS, "notes": NOTES}))

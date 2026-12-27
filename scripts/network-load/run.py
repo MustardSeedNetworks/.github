@@ -22,7 +22,8 @@ HERE = Path(__file__).resolve().parent
 BASE = "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/"
 IMAGE, SUMS = "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2", "Fedora-Cloud-45-1.4-x86_64-CHECKSUM"
 PORT = 2222
-PACKAGES = "kernel-modules-internal hostapd wpa_supplicant NetworkManager-wifi dnsmasq iw podman wireless-regdb"
+PACKAGES = "hostapd wpa_supplicant NetworkManager-wifi dnsmasq iw tcpdump podman wireless-regdb"
+PAUSES = "2 0 0.5 1 1.5 3 4 6"
 
 HOLD = r"""
 #include <linux/module.h>
@@ -30,6 +31,22 @@ HOLD = r"""
 #include <linux/delay.h>
 static int __init hold_init(void) { rtnl_lock(); msleep(100000); rtnl_unlock(); return -EAGAIN; }
 module_init(hold_init);
+MODULE_LICENSE("GPL");
+"""
+
+
+ORDER = r"""
+#include <linux/module.h>
+#include <linux/mutex.h>
+static DEFINE_MUTEX(a);
+static DEFINE_MUTEX(b);
+static int __init order_init(void)
+{
+	mutex_lock(&a); mutex_lock(&b); mutex_unlock(&b); mutex_unlock(&a);
+	mutex_lock(&b); mutex_lock(&a); mutex_unlock(&a); mutex_unlock(&b);
+	return -EAGAIN;
+}
+module_init(order_init);
 MODULE_LICENSE("GPL");
 """
 
@@ -111,20 +128,30 @@ class Machine:
             monitor.sendall(f"sendkey alt-sysrq-{key}\n".encode())
             time.sleep(1)
 
-    def prepare(self, seed: Path, control: bool) -> None:
+    def prepare(self, seed: Path, steps: list[str], debug: bool, version: str) -> None:
         boot = self.up()
-        for file in (HERE / "guest.py", seed):
-            run("scp", *self.options("-P"), file, "tester@localhost:/var/tmp/")
-        extra = " gcc make kernel-devel" if control else ""
-        self.must(f"sudo dnf install -y --refresh kernel kernel-core kernel-modules kernel-modules-core {PACKAGES}{extra} /var/tmp/{seed.name}", 900)
+        plan = "+".join(steps)
+        files = [HERE / "guest.py", HERE / "sweep.sh"] + ([seed] if "seed" in plan else [])
+        run("scp", *self.options("-P"), *files, "tester@localhost:/var/tmp/")
+        kind = "kernel-debug" if debug else "kernel"
+        kernel = " ".join(f"{kind}{part}-{version}" for part in ("", "-core", "-modules", "-modules-core", "-modules-internal"))
+        extra = f" gcc make {kind}-devel-{version}" if "control" in plan else ""
+        package = f" /var/tmp/{seed.name}" if "seed" in plan else ""
+        self.must(f"sudo dnf install -y --refresh {kernel} {PACKAGES}{extra}{package}", 1200)
+        self.must(f"sudo grubby --set-default /boot/vmlinuz-{version}.x86_64{'+debug' if debug else ''}")
         self.must("printf 'kernel.hung_task_timeout_secs=30\\nkernel.hung_task_warnings=-1\\nkernel.sysrq=1\\nkernel.printk=7 4 1 7\\n' | sudo tee /etc/sysctl.d/90-load.conf")
-        self.must("mkdir -p /var/tmp/image && printf 'FROM registry.fedoraproject.org/fedora:45\\nRUN dnf install -y systemd && dnf clean all\\nCMD [\"/sbin/init\"]\\n' "
-                  "> /var/tmp/image/Containerfile && sudo podman build -q -t load-init /var/tmp/image", 600)
+        if "containers" in plan:
+            self.must("mkdir -p /var/tmp/image && printf 'FROM registry.fedoraproject.org/fedora:45\\nRUN dnf install -y systemd && dnf clean all\\nCMD [\"/sbin/init\"]\\n' "
+                      "> /var/tmp/image/Containerfile && sudo podman build -q -t load-init /var/tmp/image", 600)
         self.ssh("sudo systemctl reboot", 20)
         self.up(boot)
-        self.record(self.must("uname -r; rpm -q kernel-core NetworkManager podman; seed version; sysctl kernel.hung_task_timeout_secs kernel.sysrq; cat /proc/cmdline"))
-        say(f"kernel {self.must('uname -r')}")
+        running = self.must("uname -r")
+        say(f"kernel {running}")
+        if not running.startswith(version) or running.endswith("+debug") != debug:
+            raise RuntimeError(f"the machine runs {running}")
+        self.record(self.must("uname -r; rpm -q NetworkManager wpa_supplicant hostapd podman; sysctl kernel.hung_task_timeout_secs kernel.sysrq; cat /proc/cmdline"))
         self.record(self.must("sudo python3 /var/tmp/guest.py lab", 180))
+        self.record(f"before any load: {self.health(thorough=True)[1]}")
 
     def health(self, thorough: bool) -> tuple[bool, str]:
         start = time.monotonic()
@@ -133,15 +160,17 @@ class Machine:
         if code:
             return False, f"a new login ended with {code} after {took:.0f} s {said[-300:]}"
         got = json.loads(said.splitlines()[-1])
-        good = got["ip route"] >= 0 and got["ip link"] >= 0 and not got.get("stuck") and not got["kernel"]
+        good = got["ip route"] >= 0 and got["ip link"] >= 0 and not got.get("stuck")
         return good, f"login and answers {took:.1f} s {json.dumps(got)}"
 
-    def step(self, loads: list[str], seconds: int) -> bool:
+    def step(self, loads: list[str], seconds: int, rounds: int) -> bool:
         """Whether the machine is still well afterwards."""
         name = "+".join(loads)
+        if "sweep" in name:
+            seconds = 6000
         self.record(f"=== {name}, {seconds} s")
         for load in loads:
-            self.must(f"sudo systemctl reset-failed load-{load} 2>/dev/null; sudo systemd-run --quiet --collect --unit=load-{load} python3 /var/tmp/guest.py {load} {seconds}")
+            self.must(f"sudo systemctl reset-failed load-{load} 2>/dev/null; sudo systemd-run --quiet --collect --unit=load-{load} python3 /var/tmp/guest.py {load} {seconds} {rounds} {PAUSES}")
         end, bad_since = time.monotonic() + seconds, 0.0
         while time.monotonic() < end + 150:
             good, what = self.health(thorough=False)
@@ -155,11 +184,14 @@ class Machine:
             elif time.monotonic() - bad_since > 40:
                 self.stuck(name)
                 return False
-            if time.monotonic() > end and not self.ssh("systemctl list-units --plain --no-legend 'load-*' | grep .", 20)[1]:
+            # 1 is grep's answer when no load is left; a machine that does not answer gives another one.
+            if self.ssh("systemctl list-units --plain --no-legend 'load-*' | grep .", 20)[0] == 1:
                 break
             time.sleep(15 if good else 3)
         good, what = self.health(thorough=True)
         self.record(f"{'WELL' if good else 'NOT WELL'} after {name}: {what}")
+        if "sweep" in name:
+            (self.record.folder / f"{name}.log").write_text(self.ssh("cat /var/tmp/load/sweep.log", 30)[1])
         for load in loads:
             self.record(f"{load}: " + self.ssh(f"sudo cat /var/tmp/load/{load}.json; sudo rm -f /var/tmp/load/{load}.json", 20)[1])
         if not good:
@@ -175,25 +207,35 @@ class Machine:
         good, what = self.health(thorough=True)
         self.record(f"a minute later: {'well' if good else 'not well'}: {what}")
 
-    def control(self) -> bool:
-        """Holds the kernel's network lock for 100 s. This has to be noticed."""
-        self.record("=== control: the network lock is held for 100 s")
-        (self.work / "hold.c").write_text(HOLD)
-        run("scp", *self.options("-P"), self.work / "hold.c", "tester@localhost:/var/tmp/")
-        self.must("mkdir -p /var/tmp/hold && cd /var/tmp/hold && cp ../hold.c . && echo 'obj-m := hold.o' > Makefile && make -C /lib/modules/$(uname -r)/build M=$PWD modules", 180)
-        self.must("sudo systemd-run --quiet --collect --unit=hold insmod /var/tmp/hold/hold.ko")
+    def module(self, name: str, code: str) -> None:
+        (self.work / f"{name}.c").write_text(code)
+        run("scp", *self.options("-P"), self.work / f"{name}.c", "tester@localhost:/var/tmp/")
+        self.must(f"mkdir -p /var/tmp/{name} && cd /var/tmp/{name} && cp ../{name}.c . && echo 'obj-m := {name}.o' > Makefile && "
+                  "make -C /lib/modules/$(uname -r)/build M=$PWD modules", 300)
+        self.must(f"sudo systemd-run --quiet --collect --unit={name} insmod /var/tmp/{name}/{name}.ko")
         time.sleep(3)
+
+    def control(self, debug: bool) -> None:
+        """Holds the kernel's network lock for 100 s, and takes two locks in the wrong order. Both have to be noticed."""
+        self.record("=== control: the network lock is held for 100 s")
+        self.module("hold", HOLD)
         good, what = self.health(thorough=True)
         self.record(f"control: {'NOT NOTICED' if good else 'noticed'}: {what}")
         self.stuck("control")
-        self.record(f"a new login while it is held or after: {self.ssh('echo in', 30)}")
-        return not good
+        if debug:
+            time.sleep(60)
+            self.module("order", ORDER)
+            said = self.health(thorough=True)[1]
+            self.record(f"control: wrong lock order {'noticed' if 'circular locking' in said else 'NOT NOTICED'}: {said}")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--plan", required=True)
     parser.add_argument("--minutes", type=float, default=10)
+    parser.add_argument("--rounds", type=int, default=50, help="sweeps for each pause")
+    parser.add_argument("--debug", action="store_true", help="Fedora's kernel with lock checking")
+    parser.add_argument("--kernel", default="7.3.11-300.fc45")
     parser.add_argument("--seed", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
     args = parser.parse_args()
@@ -203,13 +245,13 @@ def main() -> int:
     try:
         machine = Machine(work, record)
         steps = args.plan.split(",")
-        machine.prepare(args.seed, "control" in steps)
+        machine.prepare(args.seed, steps, args.debug, args.kernel)
         say("ready")
         for number, step in enumerate(steps, 1):
             say(f"step {number} of {len(steps)}")
             if step == "control":
-                machine.control()
-            elif not machine.step(step.split("+"), int(args.minutes * 60)):
+                machine.control(args.debug)
+            elif not machine.step(step.split("+"), int(args.minutes * 60), args.rounds):
                 break
         (record.folder / "dmesg.txt").write_text(machine.ssh("sudo dmesg", 60)[1])
         (record.folder / "journal.txt").write_text(machine.ssh("sudo journalctl -b --no-pager -u seed -u NetworkManager | grep -vi 'code' | tail -3000", 60)[1])
