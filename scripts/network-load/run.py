@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Puts network load on a Fedora 45 virtual machine and records how it answers.
+
+    sudo python3 run.py --plan seed+links,seed+links+namespaces+containers --minutes 10 --seed seed.rpm --work DIR
+
+The results are written to DIR/results; the log only says how far it is.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BASE = "https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/x86_64/images/"
+IMAGE, SUMS = "Fedora-Cloud-Base-Generic-45-1.4.x86_64.qcow2", "Fedora-Cloud-45-1.4-x86_64-CHECKSUM"
+PORT = 2222
+PACKAGES = "kernel-modules-internal hostapd wpa_supplicant NetworkManager-wifi dnsmasq iw podman wireless-regdb"
+
+HOLD = r"""
+#include <linux/module.h>
+#include <linux/rtnetlink.h>
+#include <linux/delay.h>
+static int __init hold_init(void) { rtnl_lock(); msleep(100000); rtnl_unlock(); return -EAGAIN; }
+module_init(hold_init);
+MODULE_LICENSE("GPL");
+"""
+
+
+class Record:
+    def __init__(self, folder: Path) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        self.folder = folder
+        self.file = (folder / "record.txt").open("a")
+
+    def __call__(self, what: str) -> None:
+        self.file.write(f"{time.strftime('%H:%M:%S')} {what}\n")
+        self.file.flush()
+
+
+def say(what: str) -> None:
+    print(f"{time.strftime('%H:%M:%S')} {what}", flush=True)
+
+
+def run(*command: str | Path, timeout: int = 900) -> str:
+    done = subprocess.run([str(c) for c in command], capture_output=True, text=True, timeout=timeout, check=False)
+    if done.returncode:
+        raise RuntimeError(f"{command[0]} ended with {done.returncode}: {(done.stdout + done.stderr)[-1500:]}")
+    return done.stdout
+
+
+class Machine:
+    def __init__(self, work: Path, record: Record) -> None:
+        self.work, self.record = work, record
+        self.key, self.console = work / "key", record.folder / "console.txt"
+        image = work / IMAGE
+        run("curl", "-fsSL", "--retry", "3", "-o", image, BASE + IMAGE)
+        listed = re.search(rf"SHA256 \({re.escape(IMAGE)}\) = (\w+)", run("curl", "-fsSL", "--retry", "3", BASE + SUMS))
+        with image.open("rb") as file:
+            if not listed or hashlib.file_digest(file, "sha256").hexdigest() != listed[1]:
+                raise RuntimeError("the image's checksum is not the published one")
+        run("qemu-img", "resize", image, "20G")
+        run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", self.key)
+        (work / "user-data").write_text("#cloud-config\nusers:\n  - name: tester\n    sudo: ALL=(ALL) NOPASSWD:ALL\n"
+                                        f"    ssh_authorized_keys: ['{self.key.with_suffix('.pub').read_text().strip()}']\n")
+        (work / "meta-data").write_text("instance-id: load\nlocal-hostname: load\n")
+        run("cloud-localds", work / "seed.iso", work / "user-data", work / "meta-data")
+        self.process = subprocess.Popen([
+            "qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "8192", "-display", "none",
+            "-drive", f"file={image},if=virtio", "-drive", f"file={work / 'seed.iso'},if=virtio,format=raw,readonly=on",
+            "-netdev", f"user,id=n,hostfwd=tcp:127.0.0.1:{PORT}-:22", "-device", "virtio-net-pci,netdev=n",
+            "-serial", f"file:{self.console}", "-monitor", f"unix:{work / 'monitor'},server,nowait"])
+
+    def options(self, flag: str) -> list[str]:
+        return ["-i", str(self.key), flag, str(PORT), "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=10"]
+
+    def ssh(self, command: str, timeout: float = 60) -> tuple[int, str]:
+        """255 if the machine did not let anybody in, 124 if it did not answer in time."""
+        try:
+            done = subprocess.run(["ssh", *self.options("-p"), "tester@localhost", command], capture_output=True, text=True, timeout=timeout, check=False)
+        except subprocess.TimeoutExpired:
+            return 124, ""
+        return done.returncode, (done.stdout + done.stderr).strip()
+
+    def must(self, command: str, timeout: float = 600) -> str:
+        code, said = self.ssh(command, timeout)
+        if code:
+            raise RuntimeError(f"{command[:120]} ended with {code}: {said[-1500:]}")
+        return said
+
+    def up(self, not_boot: str = "") -> str:
+        end = time.monotonic() + 300
+        while time.monotonic() < end:
+            code, boot = self.ssh("cat /proc/sys/kernel/random/boot_id", 20)
+            if code == 0 and boot != not_boot:
+                return boot
+            time.sleep(3)
+        raise RuntimeError("the machine is not there")
+
+    def sysrq(self, key: str) -> None:
+        with socket.socket(socket.AF_UNIX) as monitor:
+            monitor.connect(str(self.work / "monitor"))
+            monitor.sendall(f"sendkey alt-sysrq-{key}\n".encode())
+            time.sleep(1)
+
+    def prepare(self, seed: Path, control: bool) -> None:
+        boot = self.up()
+        for file in (HERE / "guest.py", seed):
+            run("scp", *self.options("-P"), file, "tester@localhost:/var/tmp/")
+        extra = " gcc make kernel-devel" if control else ""
+        self.must(f"sudo dnf install -y --refresh kernel kernel-core kernel-modules kernel-modules-core {PACKAGES}{extra} /var/tmp/{seed.name}", 900)
+        self.must("printf 'kernel.hung_task_timeout_secs=30\\nkernel.hung_task_warnings=-1\\nkernel.sysrq=1\\nkernel.printk=7 4 1 7\\n' | sudo tee /etc/sysctl.d/90-load.conf")
+        self.must("mkdir -p /var/tmp/image && printf 'FROM registry.fedoraproject.org/fedora:45\\nRUN dnf install -y systemd && dnf clean all\\nCMD [\"/sbin/init\"]\\n' "
+                  "> /var/tmp/image/Containerfile && sudo podman build -q -t load-init /var/tmp/image", 600)
+        self.ssh("sudo systemctl reboot", 20)
+        self.up(boot)
+        self.record(self.must("uname -r; rpm -q kernel-core NetworkManager podman; seed version; sysctl kernel.hung_task_timeout_secs kernel.sysrq; cat /proc/cmdline"))
+        say(f"kernel {self.must('uname -r')}")
+        self.record(self.must("sudo python3 /var/tmp/guest.py lab", 180))
+
+    def health(self, thorough: bool) -> tuple[bool, str]:
+        start = time.monotonic()
+        code, said = self.ssh(f"sudo python3 /var/tmp/guest.py health{'-thorough' if thorough else ''}", 90 if thorough else 45)
+        took = time.monotonic() - start - (31 if thorough and '"stuck"' in said else 0)
+        if code:
+            return False, f"a new login ended with {code} after {took:.0f} s {said[-300:]}"
+        got = json.loads(said.splitlines()[-1])
+        good = got["ip route"] >= 0 and got["ip link"] >= 0 and not got.get("stuck") and not got["kernel"]
+        return good, f"login and answers {took:.1f} s {json.dumps(got)}"
+
+    def step(self, loads: list[str], seconds: int) -> bool:
+        """Whether the machine is still well afterwards."""
+        name = "+".join(loads)
+        self.record(f"=== {name}, {seconds} s")
+        for load in loads:
+            self.must(f"sudo systemctl reset-failed load-{load} 2>/dev/null; sudo systemd-run --quiet --collect --unit=load-{load} python3 /var/tmp/guest.py {load} {seconds}")
+        end, bad_since = time.monotonic() + seconds, 0.0
+        while time.monotonic() < end + 150:
+            good, what = self.health(thorough=False)
+            self.record(f"{'ok ' if good else 'BAD'} {what}")
+            if good:
+                bad_since = 0.0
+            elif not bad_since:
+                bad_since = time.monotonic()
+                # Asked again at once: a busy machine is not a stuck one.
+                continue
+            elif time.monotonic() - bad_since > 40:
+                self.stuck(name)
+                return False
+            if time.monotonic() > end and not self.ssh("systemctl list-units --plain --no-legend 'load-*' | grep .", 20)[1]:
+                break
+            time.sleep(15 if good else 3)
+        good, what = self.health(thorough=True)
+        self.record(f"{'WELL' if good else 'NOT WELL'} after {name}: {what}")
+        for load in loads:
+            self.record(f"{load}: " + self.ssh(f"sudo cat /var/tmp/load/{load}.json; sudo rm -f /var/tmp/load/{load}.json", 20)[1])
+        if not good:
+            self.stuck(name)
+        return good
+
+    def stuck(self, name: str) -> None:
+        for key in ("w", "d"):
+            self.sysrq(key)
+            time.sleep(10)
+        self.record(f"STUCK during {name}: sysrq w and d are on the console")
+        time.sleep(45)
+        good, what = self.health(thorough=True)
+        self.record(f"a minute later: {'well' if good else 'not well'}: {what}")
+
+    def control(self) -> bool:
+        """Holds the kernel's network lock for 100 s. This has to be noticed."""
+        self.record("=== control: the network lock is held for 100 s")
+        (self.work / "hold.c").write_text(HOLD)
+        run("scp", *self.options("-P"), self.work / "hold.c", "tester@localhost:/var/tmp/")
+        self.must("mkdir -p /var/tmp/hold && cd /var/tmp/hold && cp ../hold.c . && echo 'obj-m := hold.o' > Makefile && make -C /lib/modules/$(uname -r)/build M=$PWD modules", 180)
+        self.must("sudo systemd-run --quiet --collect --unit=hold insmod /var/tmp/hold/hold.ko")
+        time.sleep(3)
+        good, what = self.health(thorough=True)
+        self.record(f"control: {'NOT NOTICED' if good else 'noticed'}: {what}")
+        self.stuck("control")
+        self.record(f"a new login while it is held or after: {self.ssh('echo in', 30)}")
+        return not good
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--plan", required=True)
+    parser.add_argument("--minutes", type=float, default=10)
+    parser.add_argument("--seed", type=Path, required=True)
+    parser.add_argument("--work", type=Path, required=True)
+    args = parser.parse_args()
+    work = args.work.resolve()
+    record = Record(work / "results")
+    machine = None
+    try:
+        machine = Machine(work, record)
+        steps = args.plan.split(",")
+        machine.prepare(args.seed, "control" in steps)
+        say("ready")
+        for number, step in enumerate(steps, 1):
+            say(f"step {number} of {len(steps)}")
+            if step == "control":
+                machine.control()
+            elif not machine.step(step.split("+"), int(args.minutes * 60)):
+                break
+        (record.folder / "dmesg.txt").write_text(machine.ssh("sudo dmesg", 60)[1])
+        (record.folder / "journal.txt").write_text(machine.ssh("sudo journalctl -b --no-pager -u seed -u NetworkManager | grep -vi 'code' | tail -3000", 60)[1])
+    except (RuntimeError, OSError, subprocess.SubprocessError, ValueError) as error:
+        record(f"ENDED EARLY: {type(error).__name__}: {error}")
+        say("ended early")
+    finally:
+        if machine:
+            machine.process.kill()
+    say("done")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

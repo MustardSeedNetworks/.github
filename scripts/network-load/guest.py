@@ -1,0 +1,270 @@
+"""Runs inside the virtual machine, as root: makes a small network and works on it."""
+
+from __future__ import annotations
+
+import http.cookiejar
+import json
+import os
+import random
+import re
+import secrets
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+API = "https://localhost:8443/api/v1"
+WORK = Path("/var/tmp/load")
+COUNTS: dict[str, int] = {}
+NOTES: list[str] = []
+LOCK = threading.Lock()
+
+
+def count(what: str, note: str = "") -> None:
+    with LOCK:
+        COUNTS[what] = COUNTS.get(what, 0) + 1
+        if note and len(NOTES) < 40 and note not in NOTES:
+            NOTES.append(f"{what}: {note}")
+
+
+def do(command: str, timeout: float = 60) -> tuple[bool, str]:
+    """Never waits for a program that cannot be ended."""
+    process = subprocess.Popen(["/bin/sh", "-c", command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        said = process.communicate(timeout=timeout)[0]
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, 9)
+        return False, "no answer in time"
+    return process.returncode == 0, said.strip()[-600:]
+
+
+def must(command: str, timeout: float = 300) -> str:
+    ok, said = do(command, timeout)
+    if not ok:
+        raise SystemExit(f"{command[:200]}: {said}")
+    return said
+
+
+# --- the network ---------------------------------------------------------------------
+
+def lab() -> None:
+    must("modprobe mac80211_hwsim radios=2")
+    time.sleep(3)
+    phys = sorted(p.name for p in Path("/sys/class/ieee80211").iterdir())
+    names = [must(f"ls /sys/class/ieee80211/{p}/device/net").split()[0] for p in phys[-2:]]
+    print(phys, names)
+    must("ip netns add ap; ip netns add peer")
+    must(f"iw phy {phys[-2]} set netns name ap")
+    Path("/run/ap.conf").write_text(f"interface={names[0]}\ndriver=nl80211\nssid=load\nhw_mode=g\nchannel=6\nwpa=2\nwpa_key_mgmt=WPA-PSK\n"
+                                    "rsn_pairwise=CCMP\nwpa_passphrase=only-in-this-vm\n")
+    must(f"ip -n ap link set lo up; ip -n ap link set {names[0]} up; ip -n ap addr add 10.88.0.1/24 dev {names[0]}")
+    must("ip netns exec ap hostapd -B -P /run/ap.pid /run/ap.conf >/run/ap.log 2>&1")
+    must(f"ip netns exec ap dnsmasq --conf-file=/dev/null --interface={names[0]} --bind-interfaces --dhcp-range=10.88.0.10,10.88.0.50,1h "
+         "--pid-file=/run/ap-dns.pid --dhcp-leasefile=/run/ap.leases --port=0 >/run/ap-dns.log 2>&1")
+    must("ip link add lab0 type veth peer name lab1; ip link set lab1 netns peer; ip addr add 10.77.0.1/24 dev lab0; ip link set lab0 up")
+    must("ip -n peer link set lo up; ip -n peer link set lab1 up; for n in $(seq 2 30); do ip -n peer addr add 10.77.0.$n/24 dev lab1; done")
+    for _ in range(12):
+        ok, said = do(f"nmcli device wifi rescan ifname {names[1]}; sleep 3; nmcli device wifi connect load password only-in-this-vm ifname {names[1]}", 60)
+        if ok:
+            break
+        time.sleep(3)
+    else:
+        raise SystemExit(f"the client does not join: {said}")
+    (WORK / "client").write_text(names[1])
+    print(must("uname -r; ip -br link; iw dev; nmcli -t device"))
+
+
+# --- the loads -----------------------------------------------------------------------
+
+class Seed:
+    def __init__(self, password: str) -> None:
+        self.password = password
+        self.jar = http.cookiejar.CookieJar()
+        self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()),
+                                                  urllib.request.HTTPCookieProcessor(self.jar))
+        self.csrf = ""
+
+    def call(self, method: str, path: str, body: object = None, step_up: str = "", timeout: float = 90) -> tuple[int, dict]:
+        headers = {"Content-Type": "application/json", "X-CSRF-Token": self.csrf}
+        if step_up:
+            headers["X-Seed-Step-Up"] = step_up
+        request = urllib.request.Request(API + path, method=method, headers=headers, data=None if body is None else json.dumps(body).encode())
+        try:
+            with self.opener.open(request, timeout=timeout) as response:
+                return response.status, json.loads(response.read() or b"{}")
+        except urllib.error.HTTPError as error:
+            return error.code, {"error": error.read().decode(errors="replace")[:300]}
+        except (OSError, ValueError) as error:
+            return 0, {"error": str(error)}
+
+    def sign_in(self) -> None:
+        status, said = self.call("POST", "/auth/login", {"username": "admin", "password": self.password})
+        if status != 200:
+            raise SystemExit(f"sign-in: {status} {said.get('error')}")
+        self.csrf = self.call("GET", "/auth/csrf")[1].get("token", "")
+
+    def confirm(self) -> str:
+        return self.call("POST", "/auth/step-up", {"password": self.password})[1].get("token", "")
+
+
+def seed_ready(client: str) -> Seed:
+    kept = WORK / "password"
+    if not kept.exists():
+        kept.touch(0o600)
+        kept.write_text(secrets.token_urlsafe(24))
+        must("systemctl stop seed; sudo -u seed env -C /var/lib/seed seed license trial")
+        must(f"seed setup --password-stdin --updates off < {kept}")
+        must(f"seed interface approve lab0; seed interface approve {client}; systemctl start seed; sleep 5")
+    seed = Seed(kept.read_text())
+    seed.sign_in()
+    status, said = seed.call("PUT", "/interface", {"interface": "lab0"})
+    count("choose the interface", f"{status} {said.get('error', '')}")
+    return seed
+
+
+def load_seed(end: float) -> None:
+    client = (WORK / "client").read_text()
+    seed = seed_ready(client)
+
+    def discover() -> None:
+        while time.time() < end:
+            status, said = seed.call("POST", "/discovery/engine/scan", {"scanType": "full", "includeWired": True, "includeWifi": True, "includeNameRes": True,
+                                                                        "includePortScan": True, "includeProfiling": True, "freshWiredScan": True,
+                                                                        "freshWifiScan": True, "portScanIntensity": "quick"})
+            count(f"discovery {status}", str(said.get("error", "")))
+            time.sleep(2 if status == 200 else 5)
+
+    def watch() -> None:
+        while time.time() < end:
+            for path in ("/telemetry/link", "/interfaces", "/wifi/wifi/scan", "/wifi/wifi/status"):
+                status, said = seed.call("GET", path)
+                count(f"GET {path} {status}", str(said.get("error", "")))
+            time.sleep(1)
+
+    def capture() -> None:
+        while time.time() < end:
+            status, said = seed.call("POST", "/wifi/capture/start", {"card": client}, seed.confirm())
+            count(f"capture start {status}", str(said.get("error", "")))
+            time.sleep(random.uniform(8, 20))
+            status, said = seed.call("GET", "/wifi/capture")
+            count(f"capture is {said.get('state')}", str(said.get("problem", "")))
+            if "seedmon0" in do("ip -br link", 5)[1]:
+                count("monitor interface seen")
+            status, said = seed.call("POST", "/wifi/capture/stop")
+            count(f"capture stop {status}", str(said.get("error", "")))
+            time.sleep(random.uniform(3, 10))
+
+    together(discover, watch, capture)
+
+
+def load_links(end: float) -> None:
+    """The cable of the network that is scanned, and a VLAN on it."""
+    while time.time() < end:
+        ok = do("ip -n peer link set lab1 down", 20)[0]
+        time.sleep(random.uniform(0.2, 3))
+        ok &= do("ip -n peer link set lab1 up", 20)[0]
+        do("ip link add link lab0 name lab0.7 type vlan id 7 && ip link set lab0.7 up; sleep 0.3; ip link del lab0.7", 20)
+        count("cable out and in" if ok else "cable FAILED")
+        time.sleep(random.uniform(1, 6))
+
+
+def load_namespaces(end: float) -> None:
+    do("ip link add loadbr type bridge; ip link set loadbr up", 20)
+
+    def one(n: int) -> None:
+        turn = 0
+        while time.time() < end:
+            turn += 1
+            away = random.choice((f"ip netns del load{n}", f"ip link del va{n}; ip netns del load{n}"))
+            ok, said = do(f"""ip netns add load{n} && ip link add va{n} type veth peer name vb{n} && ip link set vb{n} netns load{n} &&
+ip link set va{n} master loadbr up && ip -n load{n} addr add 10.99.{n}.{turn % 250 + 1}/16 dev vb{n} && ip -n load{n} link set vb{n} up &&
+ip -n load{n} route add default dev vb{n}; r=$?; {away}; exit $r""", 45)
+            count("namespace made and deleted" if ok else "namespace FAILED", "" if ok else said)
+
+    together(*[lambda n=n: one(n) for n in range(1, 5)])
+    do("ip link del loadbr", 20)
+
+
+def load_containers(end: float) -> None:
+    def one(n: int) -> None:
+        while time.time() < end:
+            ok, said = do(f"podman run -d --rm --name load{n} localhost/load-init >/dev/null && podman exec load{n} systemctl is-system-running --wait", 90)
+            up = ok or "degraded" in said
+            count("container with systemd came up" if up else "container FAILED", "" if up else said)
+            do(f"podman rm -f -t 5 load{n}", 60)
+
+    together(*[lambda n=n: one(n) for n in range(1, 4)])
+
+
+def together(*work) -> None:  # noqa: ANN002
+    threads = [threading.Thread(target=w, daemon=True) for w in work]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(1500)
+
+
+# --- how the machine is --------------------------------------------------------------
+
+def timed(command: list[str], limit: float) -> float:
+    """Seconds until the program ended, or -1. It is not waited for: it may never end."""
+    start = time.monotonic()
+    process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    while time.monotonic() - start < limit:
+        if process.poll() is not None:
+            return round(time.monotonic() - start, 3)
+        time.sleep(0.01)
+    return -1
+
+
+def waiting() -> dict[str, tuple[str, int]]:
+    """The tasks in state D, and how often each has been switched out."""
+    found = {}
+    for status in Path("/proc").glob("[0-9]*/task/[0-9]*/status"):
+        try:
+            text = status.read_text()
+            if "\nState:\tD" in text:
+                stack = (status.parent / "stack").read_text().split("\n")[:6]
+                switches = sum(map(int, re.findall(r"ctxt_switches:\s*(\d+)", text)))
+                found[status.parent.name] = (text.split("\n")[0][6:] + " " + " < ".join(s.split()[-1].split("+")[0] for s in stack if s), switches)
+        except OSError:
+            continue
+    return found
+
+
+KERNEL = re.compile(r"blocked for more than|rtnl|circular locking|inconsistent lock|BUG:|WARNING:|soft lockup|rcu.*stall|Oops", re.I)
+
+
+def health(thorough: bool) -> None:
+    answer: dict[str, object] = {"ip route": timed(["ip", "route"], 2), "ip link": timed(["ip", "link"], 2)}
+    first = waiting()
+    if thorough and first:
+        time.sleep(31)
+        later = waiting()
+        answer["stuck"] = [f"{t} {later[t][0]}" for t in first if t in later and later[t][1] == first[t][1]]
+    else:
+        answer["waiting now"] = [f"{t} {what}" for t, (what, _) in first.items()]
+    answer["kernel"] = [line for line in subprocess.run(["dmesg"], capture_output=True, text=True, check=False).stdout.split("\n") if KERNEL.search(line)][-40:]
+    print(json.dumps(answer))
+
+
+def main() -> None:
+    WORK.mkdir(exist_ok=True)
+    what = sys.argv[1]
+    if what == "lab":
+        lab()
+    elif what in ("health", "health-thorough"):
+        health(what == "health-thorough")
+    else:
+        try:
+            {"seed": load_seed, "links": load_links, "namespaces": load_namespaces, "containers": load_containers}[what](time.time() + float(sys.argv[2]))
+        except SystemExit as error:
+            count("DID NOT RUN", str(error))
+        (WORK / f"{what}.json").write_text(json.dumps({"counts": COUNTS, "notes": NOTES}))
+
+
+main()
