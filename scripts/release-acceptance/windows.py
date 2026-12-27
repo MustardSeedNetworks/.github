@@ -526,18 +526,18 @@ $id""")
         return next(folder.rglob((PROGRAMS / product.binary).name))
 
     def install_after_undo(self, product: Product, releases: Path) -> None:
-        """Neither release starts, so the update stays unfinished until an administrator installs the new one. That one stays, with what it saves."""
-        old, new = self.packages[product.name]
+        """The updater ends while it undoes the update, and an administrator installs the new release. That one stays, with what it saves."""
+        new = self.packages[product.name][1]
         wanted = self.versions[product.name][1]
-        program, before, after = str(PROGRAMS / product.binary), self.unpacked(product, old), self.unpacked(product, new)
-        with self.blocked(after):
+        program, output = str(PROGRAMS / product.binary), ""
+        with self.blocked(self.unpacked(product, new)):
             run = subprocess.Popen([program, "update", "--source", str(releases)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    text=True, encoding="utf-8", errors="replace")
-            # The previous release has to start the update, but must not come back after it.
-            while run.poll() is None and self.version(product):
-                time.sleep(0.2)
-            with self.blocked(before):
-                output = run.communicate(timeout=1200)[0]
+            for line in run.stdout or ():
+                output += line
+                if "rolling back" in line:
+                    run.kill()
+            run.wait(timeout=60)
         unfinished = [path.parent.name for root in (PROGRAMS, DATA) for depth in (".*-update-*", "*/.*-update-*") for path in root.glob(f"{depth}/attempt.json")]
         ok, detail = self.msi("/i", new)
         self.wait_up(product)
