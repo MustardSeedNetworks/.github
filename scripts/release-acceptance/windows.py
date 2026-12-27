@@ -519,6 +519,46 @@ $id""")
         return subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'\n" + script],
                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, check=False)
 
+    def unpacked(self, product: Product, package: Path) -> Path:
+        """The program that a package holds."""
+        folder = Path(tempfile.mkdtemp(prefix="unpacked-"))
+        subprocess.run(["msiexec.exe", "/a", str(package), "/qn", f"TARGETDIR={folder}"], check=True, timeout=600)
+        return next(folder.rglob((PROGRAMS / product.binary).name))
+
+    def install_after_undo(self, product: Product, releases: Path) -> None:
+        """Neither release starts, so the update stays unfinished until an administrator installs the new one. That one stays, with what it saves."""
+        old, new = self.packages[product.name]
+        wanted = self.versions[product.name][1]
+        program, before, after = str(PROGRAMS / product.binary), self.unpacked(product, old), self.unpacked(product, new)
+        with self.blocked(after):
+            run = subprocess.Popen([program, "update", "--source", str(releases)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, encoding="utf-8", errors="replace")
+            # The previous release has to start the update, but must not come back after it.
+            while run.poll() is None and self.version(product):
+                time.sleep(0.2)
+            with self.blocked(before):
+                output = run.communicate(timeout=1200)[0]
+        unfinished = [path.parent.name for root in (PROGRAMS, DATA) for depth in (".*-update-*", "*/.*-update-*") for path in root.glob(f"{depth}/attempt.json")]
+        ok, detail = self.msi("/i", new)
+        self.wait_up(product)
+        # A file of the person who runs this would keep the service from starting again.
+        saved = DATA / product.data / "keep-me"
+        saved.write_text(product.name, encoding="utf-8")
+        self.ps(f"takeown /A /F '{saved}'")
+        # The nightly run, what comes after a start of the computer, and a restart.
+        for option in ("--scheduled", "--settle"):
+            later = subprocess.run([program, "update", option], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
+            output += later.stdout + later.stderr
+        self.ps(f"Restart-Service {product.service}")
+        self.wait_up(product)
+        now = self.version(product)
+        kept = saved.exists() and saved.read_text(encoding="utf-8") == product.name
+        self.check(run.returncode != 0 and bool(unfinished) and ok and is_version(now, wanted) and kept,
+                   f"{product.name}: {wanted} installed by hand after an undone update stays, with its data",
+                   f"the update exited {run.returncode} and left {unfinished or 'no mark'}, {now or 'nothing'} runs, the file is {'there' if kept else 'gone'}\n"
+                   f"{detail[-400:]}\n{output[-1800:]}{self.service_errors(product)}")
+        self.sign_in(product, "after that install by hand")
+
     def undo(self, product: Product, releases: Path) -> None:
         """The previous release undoes an update that does not start. If it cannot, it leaves Windows broken, so this comes last."""
         old, new = self.packages[product.name]
@@ -526,9 +566,7 @@ $id""")
         was, wanted = self.versions[product.name]
         self.set_up(product)
         program = PROGRAMS / product.binary
-        unpacked = Path(tempfile.mkdtemp(prefix="unpacked-"))
-        subprocess.run(["msiexec.exe", "/a", str(new), "/qn", f"TARGETDIR={unpacked}"], check=True, timeout=600)
-        replacement = next(unpacked.rglob(program.name))
+        replacement = self.unpacked(product, new)
         if set(program_hashes(program.read_bytes())) & set(program_hashes(replacement.read_bytes())):
             raise RuntimeError(f"Windows cannot tell {was} from {wanted}")
         since = time.time()
@@ -605,7 +643,8 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], buil
                            f"after an update from {shell} and a purge, the system is as it was before the install"]
             checks += [f"an update is rolled back to {old}", "sign-in works after an update was rolled back", *restarted,
                        "Install can be pressed in Settings", *previous, f"the update gets as far as starting {new}",
-                       f"an update that does not start is undone, and {old} runs again", "sign-in works after an update that was undone"]
+                       f"an update that does not start is undone, and {old} runs again", "sign-in works after an update that was undone",
+                       f"{new} installed by hand after an undone update stays, with its data", "sign-in works after that install by hand"]
         names += [f"{product.name}: {check}" for check in checks]
     return names
 
@@ -644,6 +683,7 @@ def main() -> int:
     run.clean_install(products, {p.name for p in products} if args.releases else set(builds))
     if args.releases and not manual:
         run.undo(products[0], args.releases)
+        run.install_after_undo(products[0], args.releases)
     return 1 if run.finish(required(products, run.versions, set(builds), bool(args.releases), manual)) else 0
 
 
