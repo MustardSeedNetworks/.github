@@ -7,7 +7,7 @@
 
   This installs, breaks and kills installers: for a throwaway runner only.
 #>
-param([Parameter(Mandatory)][ValidateSet('failed-upgrade', 'cut-off-upgrade', 'cut-off-removal')][string]$Part)
+param([Parameter(Mandatory)][ValidateSet('failed-upgrade', 'cut-off-upgrade', 'cut-off-removal', 'stays-stopped')][string]$Part)
 $ErrorActionPreference = 'Stop'
 
 $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\Trellis'
@@ -269,6 +269,34 @@ function Assert-LeftOff([string]$when) {
   $service = Get-Service Trellis
   if ($service.Status -ne 'Stopped' -or $service.StartType -ne 'Disabled') { throw "$when, the service is $($service.Status) and $($service.StartType), want Stopped and Disabled" }
   if (-not (Test-Noted)) { throw "$when, the noted settings are gone" }
+}
+
+if ($Part -eq 'stays-stopped') {
+  $failsLate = New-Package 'fails-after-the-new-one-runs' $run "$env:SystemRoot\System32\cmd.exe /c exit 1" $atTheEnd
+  function Ask([string]$which, [string]$case) {
+    & "$PWD\dist\$which.exe" '-test.run=^TestProofAsk$' '-test.v' | Where-Object { $_ -match 'PROOF' } | ForEach-Object { Write-Host "[$which, $case] $_" }
+    if ($LASTEXITCODE -ne 0) { throw "$which could not ask" }
+    Write-Host "[$which, $case] afterwards the service is $((Get-Service Trellis).Status)"
+    [string](Get-Service Trellis).Status
+  }
+  foreach ($which in 'before', 'after') {
+    Test-Case "${which}: stopped, then a failed upgrade" {
+      Reset-Older 'auto' 'Stopped'
+      Install-Over $failsLate 1603
+      Write-ExitCode 'after the failed upgrade'
+      if (-not (Test-LeftStopped)) { throw 'nothing says that the service was stopped' }
+      $want = if ($which -eq 'before') { 'Running' } else { 'Stopped' }
+      $is = Ask $which 'stopped on purpose'
+      if ($is -ne $want) { throw "the service is $is, expected $want" }
+    }
+    Test-Case "${which}: Windows is still to start it" {
+      Reset-Older 'auto' 'Stopped'
+      Install-Over $failsLate 1603
+      Remove-Item -LiteralPath $stopped
+      $is = Ask $which 'still to be started'
+      if ($is -ne 'Running') { throw "the service is $is, expected Running" }
+    }
+  }
 }
 
 if ($Part -eq 'failed-upgrade') {
