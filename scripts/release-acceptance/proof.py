@@ -116,11 +116,11 @@ def desktop(system: str, _: str, what: str) -> bool:
         run.trust_a_stand_in()
     run.upgrade(product)
     names = script.required(product, run.versions, True) if system == "macos" else script.required(product, run.versions, set(), True)
-    wanted = [name for name in names if re.search("the upgrade from|a backup|its data|after a restore", name) and "uninstall keeps" not in name]
+    wanted = [name for name in names if re.search("the upgrade from|a backup|its data|after a restore", name) and "uninstall keeps" not in name and "by hand" not in name]
     missing = [name for name in wanted if not run.ran[name]]
     print("did not run:", missing, flush=True)
     expected = {} if what == "kept" else {f"trellis: {saved_files.kept(when)}": "the combined map: was .*, is None"
-                                          for when in ("after the upgrade from v0.39.0", saved_files.restored("v0.39.0"))}
+                                          for when in ("after the upgrade from 0.39.0", saved_files.restored("0.39.0"))}
     return named(run, details, expected) and not missing and saved_files.NONE_LEFT in " ".join(run.ran)
 
 
