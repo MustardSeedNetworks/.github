@@ -1,22 +1,14 @@
 #!/usr/bin/env python3
-"""Has Stem save one of each of its files, or says what it has in them (saved_files.py).
-
-It runs on the computer Stem runs on, where only Python's own library is. It reads one JSON request
-on standard input, so the password reaches no command line, and prints one JSON answer.
-"""
+"""Has Stem save one of each of its files, or says what it has in them (saved_files.py)."""
 
 from __future__ import annotations
 
 import json
 import os
-import ssl
-import sys
-import time
-import urllib.error
-import urllib.request
-from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
+
+from product_program import Program, number, run
 
 # A documentation address. Nothing answers there, and a run that failed is saved like any other.
 PEER = "192.0.2.77"
@@ -28,56 +20,17 @@ DATA = Path("/var/lib/stem")
 PAUSED = {"profile": "custom", "portFilter": 4322}
 
 
-class Stem:
-    """An administrator signed in to Stem."""
+class Stem(Program):
+    api = "api/v1/"
 
-    def __init__(self, request: dict[str, object]):
-        self.origin, self.packets = request["origin"], request["packets"]
-        self.headers = {"Content-Type": "application/json"}
-        # The certificate is the browser checks' subject.
-        self.context = ssl._create_unverified_context()
-        account = {"username": request["username"], "password": request["password"]}
-        self.wait("Stem does not answer", self.answers, 60)
-        self.headers["Authorization"] = "Bearer " + self.call("POST", "auth/login", account)["token"]
+    def sign_in(self, username: str) -> None:
+        self.headers["Authorization"] = "Bearer " + self.call("POST", "auth/login", {"username": username, "password": self.password})["token"]
         self.headers["X-Csrf-Token"] = self.call("GET", "auth/csrf-token")["token"]
-        self.password = request["password"]
-
-    def answers(self) -> bool:
-        try:
-            self.version()
-        except OSError:
-            return False
-        return True
-
-    def version(self) -> str:
-        with urllib.request.urlopen(f"{self.origin}/__version", context=self.context, timeout=30) as answer:
-            return json.load(answer)["version"]
-
-    def call(self, method: str, path: str, body: object = None) -> dict:
-        request = urllib.request.Request(f"{self.origin}/api/v1/{path}", method=method, headers=self.headers,
-                                         data=None if body is None else json.dumps(body).encode())
-        try:
-            with urllib.request.urlopen(request, context=self.context, timeout=30) as answer:
-                return json.load(answer)
-        except urllib.error.HTTPError as error:
-            said = error.read().decode()
-            if error.code == 429:  # Five sign-ins a minute, and the other checks sign in too.
-                time.sleep(json.loads(said)["retryAfter"] + 1)
-                return self.call(method, path, body)
-            raise RuntimeError(f"{method} {path}: {error.code} {said[:400]}") from None
 
     def confirmed(self, method: str, path: str, body: object) -> dict:
         """A call that Stem asks the password for. Each confirmation is good for one."""
         token = self.call("POST", "auth/step-up", {"password": self.password})["token"]
-        self.headers["X-Stem-Step-Up"] = token
-        return self.call(method, path, body)
-
-    def wait(self, what: str, done: Callable[[], bool], seconds: int = 120) -> None:
-        for _ in range(seconds):
-            if done():
-                return
-            time.sleep(1)
-        raise RuntimeError(f"{what} within {seconds} seconds")
+        return self.call(method, path, body, **{"X-Stem-Step-Up": token})
 
     def interface(self) -> str:
         """The one that has the computer's address."""
@@ -92,7 +45,7 @@ class Stem:
         code = self.confirmed("POST", "reflector/pairing", {"host": PEER})["code"]
         device = self.call("POST", "devices", {"name": "kept", "address": PEER, "port": 3842})
         self.confirmed("PUT", f"devices/{device['id']}/pairing", {"code": code})
-        if self.packets:
+        if self.linux:
             self.confirmed("POST", "interfaces/approvals", {"name": port})
             self.call("POST", "reflector/config", SETTINGS)
             self.call("POST", "test/start", {"interface": port, "peer": PEER, "tests": TESTS})
@@ -114,7 +67,7 @@ class Stem:
             "the link speed": next(((card.get("linkSpeed") or {}).get("mbps") for card in self.call("GET", "interfaces")
                                     if card["name"] == self.interface()), None),
         }
-        if self.packets:
+        if self.linux:
             settings = self.call("GET", "reflector/config")
             found["the reflector's settings"] = {name: settings.get(name) for name in SETTINGS}
             # The oldest: a reflector that ran since is in the list too.
@@ -125,13 +78,12 @@ class Stem:
         return found
 
     def formats(self) -> dict[str, int]:
-        """The number of the format of each kind of file: those in a folder of their own by its name, the others by theirs."""
-        found = {}
+        """Those in a folder of their own by its name, the others by theirs."""
+        found: dict[str, int] = {}
         for path in DATA.rglob("*.json"):
-            content = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(content, dict) and isinstance(content.get("format"), int):
+            if (at := number(path)) is not None:
                 kind = path.name if path.parent == DATA else path.parent.name
-                found[kind] = max(content["format"], found.get(kind, 0))
+                found[kind] = max(at, found.get(kind, 0))
         return found
 
     def reflect(self) -> None:
@@ -156,23 +108,5 @@ class Stem:
         os.chown(mark, DATA.stat().st_uid, DATA.stat().st_gid)
 
 
-def main() -> None:
-    request = json.load(sys.stdin)
-    answer: dict[str, object] = {}
-    try:
-        stem = Stem(request)
-        if request["do"] in ("save", "pause", "reflect"):
-            getattr(stem, str(request["do"]))()
-        answer["files"] = stem.files()
-        if stem.packets:  # Linux, as root
-            answer["formats"] = stem.formats()
-        if request.get("reflecting"):
-            stem.wait("the paused reflector does not start", stem.reflecting, 60)
-            answer["files"]["the paused reflector"] = "runs"
-    except Exception as error:  # the caller shows it as the reason
-        answer["error"] = f"{type(error).__name__}: {error}"
-    print(json.dumps(answer))
-
-
 if __name__ == "__main__":
-    main()
+    run(Stem, "pause", "reflect")

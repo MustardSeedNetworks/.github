@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -26,6 +27,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "release-acceptance"))
 import fetch
 import linux
 import macos
+import product_program
 import saved_files
 import systems
 import windows
@@ -339,7 +341,7 @@ class FilesOfStem(unittest.TestCase):
         ):
             with self.subTest(why):
                 check, answers = mock.Mock(), [{"files": saved}, answer]
-                files = saved_files.SavedFiles("stem", check, lambda _, answers=answers: answers.pop(0), packets=False)
+                files = saved_files.SavedFiles("stem", check, lambda _, answers=answers: answers.pop(0), linux=False)
                 files.save()
                 files.look("after a restart")
                 ok, _, detail = check.call_args.args
@@ -349,9 +351,34 @@ class FilesOfStem(unittest.TestCase):
     def test_nothing_saved_is_never_a_pass(self) -> None:
         for answer in ({"files": {"the run": None}}, {"error": "no session"}):
             check = mock.Mock()
-            files = saved_files.SavedFiles("stem", check, lambda _, answer=answer: answer, packets=False)
+            files = saved_files.SavedFiles("stem", check, lambda _, answer=answer: answer, linux=False)
             files.save()
             self.assertFalse(check.call_args.args[0])
+
+    def test_every_product_has_a_whole_program(self) -> None:
+        for product in saved_files.KEEPS:
+            with self.subTest(product):
+                module = importlib.import_module(saved_files.program(product).stem)
+                programs = [each for each in vars(module).values() if isinstance(each, type) and issubclass(each, product_program.Program)
+                            and each is not product_program.Program]
+                self.assertEqual(1, len(programs))
+                self.assertLessEqual({"sign_in", "save", "files", "formats"}, set(vars(programs[0])))
+
+    def test_only_stem_has_a_reflector_to_pause(self) -> None:
+        for product, asked in (("stem", ["pause", "reflect"]), ("trellis", [])):
+            with self.subTest(product):
+                ask = mock.Mock(return_value={})
+                files = saved_files.SavedFiles(product, mock.Mock(), ask, linux=True)
+                files.pause()
+                files.reflect()
+                self.assertEqual(asked, [call.args[0]["do"] for call in ask.call_args_list])
+
+    def test_a_file_without_a_number_has_none(self) -> None:
+        for content, expected in (('{"format": 3}', 3), ('{"format": "deb"}', None), ("[1]", None), ("not JSON", None)):
+            with self.subTest(content), tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / "file"
+                path.write_text(content, encoding="utf-8")
+                self.assertEqual(expected, product_program.number(path))
 
 
 GH = """#!/bin/bash
