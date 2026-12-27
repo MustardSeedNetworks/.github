@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "release-acceptance"))
 import fetch
 import linux
 import macos
+import stem_files
 import systems
 import windows
 from common import (
@@ -225,6 +226,53 @@ class Judgement(unittest.TestCase):
             self.assertIn("stem: sign-in works after an update that was undone", names)
             self.assertIn("stem: Install can be pressed in Settings", names)
             self.assertIn("stem: 0.54.0 updates itself to 0.55.0 from Settings", names)
+
+
+class FilesOfStem(unittest.TestCase):
+    AGAIN = ("stem: what it saved is all there after a restart", "stem: what it saved is all there after it is installed again")
+
+    def required(self, old: str, new: str) -> list[list[str]]:
+        stem = {module: [p for p in module.PRODUCTS if p.name == "stem"] for module in (linux, macos, windows)}
+        return [linux.required("ubuntu", stem[linux], {"stem": (f"v{old}", f"v{new}", "v0.53.0")}, True),
+                macos.required(stem[macos], {"stem": (old, new)}, True), windows.required(stem[windows], {"stem": (old, new)}, set(), True)]
+
+    def test_every_update_from_the_first_release_that_keeps_them_is_checked(self) -> None:
+        for names in self.required("0.58.0", "0.59.0"):
+            self.assertTrue(any(re.fullmatch(r"stem: what it saved is all there after the upgrade from v?0\.58\.0", name) for name in names))
+            self.assertIn("stem: what it saved is all there after an update from Settings", names)
+
+    def test_the_first_release_itself_is_restarted_and_installed_again(self) -> None:
+        for names in self.required("0.57.0", "0.58.0"):
+            self.assertTrue(set(self.AGAIN) <= set(names))
+            self.assertNotIn("stem: what it saved is all there after an update from Settings", names)
+
+    def test_a_release_from_before_is_not_checked(self) -> None:
+        for names in self.required("0.56.0", "0.57.0"):
+            self.assertFalse([name for name in names if "saved is all there" in name])
+
+    def test_what_is_lost_is_named(self) -> None:
+        saved = {"the run": "R1", "the link speed": 321}
+        for why, answer, said in (
+            ("all is there", {"files": saved}, None),
+            ("one is gone", {"files": saved | {"the run": None}}, "the run: was R1, is None"),
+            ("one is not what it was", {"files": saved | {"the link speed": 10000}}, "the link speed: was 321, is 10000"),
+            ("Stem does not answer", {"error": "URLError: refused"}, "URLError: refused"),
+        ):
+            with self.subTest(why):
+                check, answers = mock.Mock(), [{"files": saved}, answer]
+                files = stem_files.StemFiles(check, lambda _, answers=answers: answers.pop(0), packets=False)
+                files.save()
+                files.look("after a restart")
+                ok, _, detail = check.call_args.args
+                self.assertEqual(ok, said is None)
+                self.assertIn(said or "", detail)
+
+    def test_nothing_saved_is_never_a_pass(self) -> None:
+        for answer in ({"files": {"the run": None}}, {"error": "no session"}):
+            check = mock.Mock()
+            files = stem_files.StemFiles(check, lambda _, answer=answer: answer, packets=False)
+            files.save()
+            self.assertFalse(check.call_args.args[0])
 
 
 GH = """#!/bin/bash

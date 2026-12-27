@@ -43,9 +43,11 @@ from common import (
     packages_under_test,
     pairs,
     prepare_browser,
+    since,
     turned_down,
     version_in,
 )
+from stem_files import KEEPS, StemFiles, again_checks, checks_of_files, settings_checks
 
 OPEN_PORTS = "sudo pfctl -q -d; sudo pfctl -q -f /etc/pf.conf"
 
@@ -214,6 +216,10 @@ class Acceptance(Report):
             self.install(product, old, "previous release")
             self.set_up(product)
             was, wanted = self.versions[product.name]
+            files = self.stem_files() if checks_of_files(product.name, was, wanted) else None
+            keeps = since(KEEPS, product.name, was)
+            if files and keeps:
+                files.save()
             certificate, name = fingerprint(product.port), self.sh("hostname").stdout.strip()
             if self.sh(f"sudo scutil --set HostName {OTHER_NAME}; hostname").stdout.strip() != OTHER_NAME:
                 raise RuntimeError("this Mac cannot be given another name")
@@ -223,9 +229,22 @@ class Acceptance(Report):
             now = self.version(product)
             self.check(is_version(now, wanted), f"{product.name}: the upgrade from {was} runs {wanted}", f"{now or 'nothing'} runs")
             self.sign_in(product, "after the upgrade")
+            if files and keeps:
+                files.look(f"after the upgrade from {was}")
+            elif files:
+                files.save()
+                self.sh(f"sudo launchctl kickstart -k system/{product.service}")
+                self.wait_up(product)
+                files.look("after a restart")
+                self.install(product, new, "new release over itself")
+                files.look("after it is installed again")
             self.trusted(product)
             self.uninstall(product, purge=True)
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and an uninstall")
+
+    def stem_files(self) -> StemFiles:
+        port = next(product.port for product in PRODUCTS if product.name == "stem")
+        return StemFiles.here(self.check, {"origin": f"https://localhost:{port}", "username": self.usernames.get("stem", "admin"), "password": self.password})
 
     def update_itself(self, product: Product, releases: Path, manual: bool) -> None:
         """The previous release installs the new one with its own updater."""
@@ -254,6 +273,9 @@ class Acceptance(Report):
         self.install(product, self.packages[product.name][0], "previous release")
         was, wanted = self.versions[product.name]
         self.set_up(product)
+        files = self.stem_files() if settings_checks(product.name, was) else None
+        if files:
+            files.save()
         # Looks for releases there; the button installs one.
         looked = self.sh(f"sudo '{product.binary}' update --mode check --source '{releases}' 2>&1")
         pressed = self.browser(product, "update")
@@ -264,6 +286,8 @@ class Acceptance(Report):
         self.check(not late and is_version(now, wanted), f"{product.name}: {was} updates itself to {wanted} from Settings",
                    f"{now or 'nothing'} runs {late}\n{self.sh(f'sudo tail -c 1500 /usr/local/{product.name}/logs/update.log').stdout}")
         self.sign_in(product, "after an update from Settings")
+        if files:
+            files.look("after an update from Settings")
         self.uninstall(product, purge=True)
         self.compare(before, self.snapshot(), f"{product.name}: after an update from Settings and an uninstall")
 
@@ -358,6 +382,7 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], gate
                   "the Applications entry opens its page", "opening it again reuses the running copy", "the Applications entry has its icon",
                   "it is back after a restart", "sign-in works after a restart", "uninstall", "its Applications entry and service are gone",
                   "an uninstall keeps its data"]
+        checks += again_checks(product.name, old, new)
         if product.service:
             checks.append(purge)
         if len(products) > 1 and product != products[-1]:
@@ -370,7 +395,7 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], gate
                 continue
             checks += [f"{old} updates itself to {new}", "sign-in works after it updated itself", *previous, f"the update gets as far as starting {new}",
                        f"an update that does not start is undone, and {old} runs again", "sign-in works after an update that was undone",
-                       *previous, "Install can be pressed in Settings", f"{old} updates itself to {new} from Settings", "sign-in works after an update from Settings",
+                       *previous, "Install can be pressed in Settings", f"{old} updates itself to {new} from Settings", "sign-in works after an update from Settings", *settings_checks(product.name, old),
                        purge, "after an update from Settings and an uninstall, the system is as it was before the install"]
         names += [f"{product.name}: {check}" for check in checks]
     return names

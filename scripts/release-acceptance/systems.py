@@ -25,8 +25,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from common import Known, download, is_version, last_releases, pairs, plain, releases_in
-from linux import PRODUCTS, Acceptance, Product, since
+from common import Known, download, is_version, last_releases, pairs, plain, releases_in, since
+from linux import PRODUCTS, Acceptance, Product
 
 APT = """
 ENV DEBIAN_FRONTEND=noninteractive
