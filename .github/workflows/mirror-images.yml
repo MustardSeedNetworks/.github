@@ -46,7 +46,7 @@ jobs:
       fail-fast: false
       matrix:
         source:
-          - docker.io/goreleaser/goreleaser-cross:v1.27.3-6-v2.20.5@sha256:df50f4e327cc219a279ed0612f28eec1b6a477e132e93e7bccb4ced3e97c5e34
+          - docker.io/goreleaser/goreleaser-cross:v1.27.3-7-v2.20.6@sha256:91549420904aa33c337c1a7f80158fae9fb37e810ec6bb77abf0a65e87ff51a4
     steps:
       - name: Copy to ghcr.io by digest
         env:
