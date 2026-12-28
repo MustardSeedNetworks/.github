@@ -1,9 +1,9 @@
-name: Proof updater cuts
+name: Proof request after a start
 
 # The packages get the updater and the installer's helper of roots main.
 on:
   push:
-    branches: [proof/updater-cuts]
+    branches: [proof/request-after-start]
 
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: c3f00b097cb2918cc0d82e48a462b5d659d07e04
+          ref: f6e963fda07455345f89b9193ba80259f97ce3bf
           path: roots
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -34,7 +34,7 @@ jobs:
         run: |
           git -C roots log --oneline -1
           Copy-Item -Recurse proof/cutwidget roots/pkg/update/testdata/cutwidget
-          foreach ($version in '1.0.0', '2.0.0', '3.0.0') {
+          foreach ($version in '1.0.0', '2.0.0') {
             $flags = "-X main.version=$version" + $(if ($version -eq '3.0.0') { ' -X main.broken=never-healthy' })
             go build -C roots -trimpath -ldflags $flags -o "$PWD\dist\$version\widget.exe" ./pkg/update/testdata/cutwidget
             if ($LASTEXITCODE -ne 0) { throw "build $version failed" }
@@ -85,28 +85,6 @@ jobs:
           boot-task-args: update --settle
           output: dist/widget-2.0.0-windows-amd64.msi
 
-      - name: Package 3.0.0
-        uses: ./.github/actions/windows-msi
-        with:
-          product-name: Widget
-          version: 3.0.0
-          upgrade-code: 5E0A8C51-7F6B-4C0E-9D34-2B1C7A90E6F2
-          go-module: roots
-          license: roots/LICENSE
-          binary: dist/3.0.0/widget.exe
-          binary-name: widget.exe
-          install-dir-name: Widget
-          data-dir-name: Widget
-          service-name: Widget
-          service-display-name: Widget
-          service-description: Small product for the update proof
-          port: '9123'
-          update-task-name: Widget Update
-          update-task-args: update --scheduled
-          boot-task-name: Widget Update after start
-          boot-task-args: update --settle
-          output: dist/widget-3.0.0-windows-amd64.msi
-
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages
@@ -121,9 +99,9 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        part: [update, undo, rollback, second]
+        part: [download]
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -146,3 +124,42 @@ jobs:
           name: logs-${{ matrix.part }}
           path: ${{ runner.temp }}/cut-logs
           retention-days: 7
+
+  unix:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/roots
+          ref: f6e963fda07455345f89b9193ba80259f97ce3bf
+          path: roots
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: MustardSeedNetworks/niac-go
+          path: niac-go
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: roots/go.mod
+          cache: false
+
+      - name: End the download, start again, look
+        run: |
+          cp -R proof/latewidget roots/pkg/update/testdata/latewidget
+          place=/var/lib/widget
+          [ "$(uname)" = Linux ] || place=/usr/local/widget
+          go build -C roots -trimpath -ldflags "-X main.place=$place" -o "$PWD/widget" ./pkg/update/testdata/latewidget
+          sudo bash proof/late.sh "$PWD/widget" "$PWD/niac-go"

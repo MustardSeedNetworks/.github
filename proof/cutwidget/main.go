@@ -258,6 +258,10 @@ func (local) Open(context.Context, string, string) (io.ReadCloser, error) {
 }
 
 func (local) Fetch(_ context.Context, _ release.Source, _, asset, dir string) (string, error) {
+	slog.Info("download", "asset", asset)
+	if _, err := os.Lstat(filepath.Join(place, "hang")); err == nil {
+		time.Sleep(time.Hour)
+	}
 	data, err := os.ReadFile(filepath.Join(place, asset))
 	if err != nil {
 		return "", err

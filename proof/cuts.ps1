@@ -1,6 +1,6 @@
 # Ends an update, its undoing or a rollback after each change to the updater's records, then
 # does what the next start of the computer does, and looks at what is there. Throwaway runner only.
-param([Parameter(Mandatory)][ValidateSet('update', 'undo', 'rollback', 'second')][string]$Part, [int]$First = 1, [int]$Last = 60)
+param([Parameter(Mandatory)][ValidateSet('update', 'undo', 'rollback', 'second', 'download')][string]$Part, [int]$First = 1, [int]$Last = 60)
 $ErrorActionPreference = 'Stop'
 $place = 'C:\cutproof'
 $data = "$env:ProgramData\Widget"
@@ -139,6 +139,51 @@ function Test-Whole([string]$when) {
     $script:failures += "${when}: $($wrong -join '; ')"
     Write-Host "::error::${when}: $($wrong -join '; ')"
   } else { Write-Host "  OK" }
+}
+
+if ($Part -eq 'download') {
+  # The updater is ended during its download, by the installed tasks. The time between two
+  # runs of the task after start is waited for here, as its trigger needs a real start.
+  function Get-Downloads { @(Select-String 'msg=download' "$place\widget.log").Count }
+  function Wait-Downloads([int]$count, [int]$seconds) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) { if ((Get-Downloads) -eq $count) { return $true }; Start-Sleep 1 }
+    $false
+  }
+  function Stop-Updater { Stop-ScheduledTask 'Widget Update'; Get-Process widget | Where-Object Id -ne (Get-CimInstance Win32_Service -Filter "Name='Widget'").ProcessId | Stop-Process -Force; Start-Sleep 2 }
+  function Assert([bool]$good, [string]$what) { if (-not $good) { Get-Content "$place\widget.log" -Tail 40 | Out-Host; throw "not so: $what" }; Write-Host "$([DateTime]::UtcNow.ToString('HH:mm:ss')) $what" }
+  Reset-Widget
+  $script:settings = Get-Settings
+  $request = "$data\update-request.json"
+  Set-Content "$place\hang" ''
+  Invoke-Checked ask install
+  Start-ScheduledTask 'Widget Update'
+  Assert (Wait-Downloads 1 60) 'the download is on'
+  Stop-Updater
+  Assert (Test-Path $request) 'ended there, and the request waits'
+  foreach ($round in 1, 2) {
+    Remove-Item 'HKLM:\SOFTWARE\MustardSeedNetworks boot' -Recurse -ErrorAction Ignore
+    if ($round -eq 2) { Remove-Item "$place\hang" }
+    Invoke-Task 'Widget Update after start'
+    Assert (-not (Wait-Downloads ($round + 1) 160)) "start ${round}: the first run began no download"
+    Invoke-Task 'Widget Update after start'
+    Assert (Wait-Downloads ($round + 1) 60) "start ${round}: the next run started the updater"
+    if ($round -eq 1) {
+      Stop-Updater
+      Start-Sleep 160
+      Invoke-Task 'Widget Update after start'
+      Assert (-not (Wait-Downloads 3 30)) 'ended again, and not begun once more'
+      Assert (Test-Path $request) 'the request waits'
+    }
+  }
+  Wait-Answer '2.0.0'
+  while ((Get-ScheduledTask -TaskName 'Widget Update').State -eq 'Running') { Start-Sleep 1 }
+  Assert (-not (Test-Path $request)) 'the request is answered'
+  Remove-Aside
+  Test-Whole 'after the download was ended twice'
+  if ($failures) { throw ($failures -join "`n") }
+  Reset-Widget
+  exit 0
 }
 
 if ($Part -eq 'second') {
