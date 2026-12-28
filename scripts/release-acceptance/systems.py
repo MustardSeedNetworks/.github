@@ -73,7 +73,7 @@ class System(Acceptance):
             self.wait_up(product)
             got = self.version(product)
             self.check(plain(got) == wanted, f"{product.name}: the service runs {wanted}",
-                       f"it answers {got or 'nothing'}\n" + self.sh(f"journalctl --no-pager -n 20 -u {product.service}").stdout)
+                       f"it answers {got or 'nothing'}\n" + self.sh(f"journalctl --no-pager -o cat -n 400 -u {product.service} | grep -v -e '[║╔╚╠]' | grep -n -i -B12 -A3 -e 'exited\\|Failed with\\|Error\\|Fatal\\|panic\\|signal' | head -80").stdout)
 
     def required(self) -> list[str]:
         return [check for p in self.products for check in
