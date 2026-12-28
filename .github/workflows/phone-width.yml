@@ -245,7 +245,7 @@ jobs:
       # version is pinned here, as the Renovate job already does.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "26.14.0"
+          node-version: "26.15.1"
           # setup-node caches on its own whenever the caller's package.json
           # names a packageManager, and that save is per pull request ref.
           package-manager-cache: false
