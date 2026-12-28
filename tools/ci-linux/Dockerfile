@@ -19,7 +19,7 @@
 # owned by that uid, so git trusts it, and tests that act only as root
 # (stem's veth/XDP suites create interfaces) skip here exactly as they do on
 # the runner. As root they ran and failed (stem#2384 race job 154644244462).
-FROM ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
 
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
