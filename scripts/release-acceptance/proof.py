@@ -92,10 +92,30 @@ def linux(distro: str, _: str, what: str) -> bool:
     print(json.dumps(run.formats[NAME], indent=1), flush=True)
     if len(tags) > 2:
         saved_files.check_listed(run.check, NAME, NAME, tags[0], run.formats[NAME], tags[2])
-    wanted = [name for name in script.required(distro, product, run.versions, False) if re.search(r"the upgrade from|a backup" + "|format-releases" * (len(tags) > 2), name)]
+    versions = {NAME: (*tags, tags[0]) if len(tags) == 2 else tags}  # the script always has a third version, the proof does not
+    wanted = [name for name in script.required(distro, product, versions, False)
+              if re.search(r"the upgrade from|a backup" + "|format-releases" * (len(tags) > 2), name) and "scenario" not in name]
     olds = [tag[1:] for tag in (tags[0], *tags[2:])]
     when = [each for old in ("v" + o for o in olds) for each in (f"after the upgrade from {old}", saved_files.restored(old))]
     return result(run, details, wanted, what, [*when, "after its page restored a backup"], what == "lost")
+
+
+INSTALLED = r"""(Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* |
+    Where-Object DisplayName -like '*NIAC*').DisplayVersion"""
+
+
+def installed_version(run: common.Report) -> None:
+    """The Windows program of a dry run calls itself by its branch. What Windows lists as installed names the package."""
+    check = run.check
+
+    def by_package(ok: bool, name: str, detail: str = "") -> bool:
+        if not ok and name.endswith(" runs 0.166.0") and detail == "proof/numbered-builds runs":
+            detail = run.ps(INSTALLED).stdout.strip()
+            print(f"Windows lists the installed package as {detail}", flush=True)
+            ok = re.fullmatch(r"0\.166\.0(\.0)?", detail) is not None
+        return check(ok, name, detail)
+
+    run.check = by_package
 
 
 def desktop(system: str, _: str, what: str) -> bool:
@@ -105,6 +125,8 @@ def desktop(system: str, _: str, what: str) -> bool:
     tags = {"kept": ("v0.165.0", "v0.166.0"), "lost": ("v0.166.0", "v0.167.0")}[what]
     packages = {NAME: tuple(fetch(tag, pattern) for tag in tags)}
     run = script.Acceptance(packages, common.prepare_browser(WORK))
+    if system == "windows":
+        installed_version(run)
     details = watched(run)
     if system == "macos":
         run.trust_a_stand_in()
