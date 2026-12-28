@@ -50,7 +50,7 @@ from common import (
     the_package,
     turned_down,
 )
-from saved_files import IN_NO_BACKUP, KEEPS, RESUMES, SavedFiles, backup_checks, check_listed, checks_of_files, listed_checks, program, restored, restores, settings_checks
+from saved_files import IN_NO_BACKUP, KEEPS, RESTORE_SAYS, RESUMES, SavedFiles, backup_checks, check_listed, checks_of_files, listed_checks, program, restored, restores, says, settings_checks
 
 BROWSER_IMAGE = "accept-browser"
 # certutil gives a browser a certificate the way its own import dialog does.
@@ -654,6 +654,8 @@ ip link set sim0 up; ip link set sim1 up
         emptied = self.while_stopped(product, f'find {data} -mindepth 1 -delete && left=$(find {data} -mindepth 1) && echo "left: $left" && test -z "$left"')
         run = self.while_stopped(product, restore)
         self.check(emptied.returncode == 0 and run.returncode == 0, f"{product.name}: {restores(old)}", f"{emptied.stdout}\n{run.stdout[-1500:]}")
+        if sentence := RESTORE_SAYS.get(product.name):
+            self.check(sentence in " ".join(run.stdout.split()), f"{product.name}: {says(old)}", run.stdout[-1500:])
         files.look(restored(old), IN_NO_BACKUP[product.name] | {RESUMES.get(product.name, "")})
 
     def install_again(self, product: Product, files: SavedFiles) -> None:

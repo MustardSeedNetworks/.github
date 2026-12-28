@@ -16,11 +16,14 @@ from common import CHANGED_A_FORMAT, FIRST, HERE, browser_result, changed_a_form
 
 # The first release whose files every later one reads. An update from an older release loses them, which its release page says.
 # A product here has a program, and each needs one before it updates from its v1.0.0.
-KEEPS = {"stem": "0.58.0", "trellis": "0.36.0"}
+KEEPS = {"stem": "0.58.0", "trellis": "0.36.0", "seed": "0.311.0"}
 # What an update has to start again on Linux.
 RESUMES = {"stem": "the paused reflector"}
 # What a product leaves out of a backup on purpose, as its help says.
-IN_NO_BACKUP = {"stem": {"the API token"}, "trellis": {"the adapter choice"}}
+IN_NO_BACKUP = {"stem": {"the API token"}, "trellis": {"the adapter choice"},
+                "seed": {"the trial", "the API token", "the image", "the report", "the copy of the settings"}}
+# What a restore says about a part that is in no backup.
+RESTORE_SAYS = {"seed": "This computer has no license, and a backup never holds one."}
 SAVED = "it saves what this looks for later"
 
 
@@ -44,9 +47,13 @@ def restores(old: str) -> str:
     return f"the new release restores a backup that {old} made"
 
 
+def says(old: str) -> str:
+    return f"restoring the backup that {old} made says what was not in it"
+
+
 def backup_checks(product: str, old: str) -> list[str]:
     """On Linux only. Restoring on macOS and Windows is not covered."""
-    return [f"{old} makes a backup", restores(old), kept(restored(old))] if since(KEEPS, product, old) or from_first(product, old) else []
+    return [f"{old} makes a backup", restores(old), kept(restored(old)), *[says(old)] * (product in RESTORE_SAYS)] if since(KEEPS, product, old) or from_first(product, old) else []
 
 
 def checks_of_files(product: str, old: str, new: str) -> list[str]:

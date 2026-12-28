@@ -269,7 +269,9 @@ class EveryV1(unittest.TestCase):
 
     def test_a_product_without_a_program_is_red_from_its_first_release_on(self) -> None:
         for old, expected in (("0.99.0", 0), ("1.0.0", 1)):
-            self.assertEqual(expected, len([name for name in saved_files.checks_of_files("seed", old, "1.1.0") if "is all there" in name]))
+            with mock.patch.dict(saved_files.KEEPS):
+                del saved_files.KEEPS["seed"]
+                self.assertEqual(expected, len([name for name in saved_files.checks_of_files("seed", old, "1.1.0") if "is all there" in name]))
 
     def test_a_raised_format_has_to_be_in_the_list(self) -> None:
         for why, older, previous, listed, right in (
@@ -392,6 +394,18 @@ class FilesOfStem(unittest.TestCase):
                 run.while_stopped.side_effect = [subprocess.CompletedProcess([], code, "") for code in (emptied, restored)]
                 linux.Acceptance.restore(run, product, mock.Mock(), "v1.0.0")
                 self.assertEqual(passed, run.check.call_args.args[0])
+
+    def test_a_restore_says_what_was_not_in_the_backup(self) -> None:
+        product = next(p for p in linux.PRODUCTS if p.name == "seed")
+        for why, said, passed in (("it says so", f"Restored 4 files\n{saved_files.RESTORE_SAYS['seed']} If you", True), ("it is silent", "Restored 4 files", False)):
+            with self.subTest(why):
+                run = mock.MagicMock(spec=linux.Acceptance)
+                run.while_stopped.side_effect = [subprocess.CompletedProcess([], 0, text) for text in ("", said)]
+                linux.Acceptance.restore(run, product, mock.Mock(), "1.0.0")
+                self.assertEqual([(True, "seed: the new release restores a backup that 1.0.0 made"), (passed, f"seed: {saved_files.says('1.0.0')}")],
+                                 [call.args[:2] for call in run.check.call_args_list])
+        self.assertIn(saved_files.says("1.0.0"), saved_files.backup_checks("seed", "1.0.0"))
+        self.assertNotIn(saved_files.says("1.0.0"), saved_files.backup_checks("stem", "1.0.0"))
 
     def test_a_folder_that_does_not_exist_was_not_emptied(self) -> None:
         product = next(p for p in linux.PRODUCTS if p.name == "stem")
