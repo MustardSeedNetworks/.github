@@ -50,7 +50,7 @@ from common import (
     the_package,
     turned_down,
 )
-from stem_files import KEEPS, PROGRAM, StemFiles, checks_of_files, settings_checks
+from saved_files import KEEPS, SavedFiles, check_listed, checks_of_files, listed_checks, program, settings_checks
 
 BROWSER_IMAGE = "accept-browser"
 # certutil gives a browser a certificate the way its own import dialog does.
@@ -163,6 +163,7 @@ class Acceptance(Report):
         self.name = f"accept-{distro}"
         self.usernames: dict[str, str] = {}
         self.host = "localhost"  # where the product under test answers
+        self.formats: dict[str, dict[str, dict[str, int]]] = {}  # by product, release and kind of file
 
     def sh(self, script: str, user: str = "root", timeout: int = 600) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -210,7 +211,7 @@ class Acceptance(Report):
         older = self.spec["older"] if any(self.versions[p.name][which].startswith(DRY_RUN) for p in products) else ""
         run = self.sh(f"{self.spec['again' if again else 'install']} {older} {files} 2>&1", timeout=900)
         names = ", ".join(p.name for p in products)
-        self.check(run.returncode == 0, f"install {names} {('previous', 'new', 'older')[which]} release", run.stdout[-1500:])
+        self.check(run.returncode == 0, f"install {names} {('previous', 'new', 'older')[min(which, 2)]} release", run.stdout[-1500:])
         return run.stdout
 
     def open_from_menu(self, product: Product) -> str:
@@ -459,9 +460,9 @@ systemctl daemon-reload; systemctl restart {product.service}""")
         self.check(state == "masked inactive", f"{product.name}: {STAYS_MASKED}", f"it is {state}")
 
     def upgrade(self, start: int = 0) -> None:
-        """Installs the new release over the previous one, or with start 2 over the one before that."""
+        """Installs the new release over the previous one, with start 2 over the one before that, and with more over the ones before v1's formats changed."""
         self.start()
-        for product in self.products:
+        for product in [p for p in self.products if start < len(self.versions[p.name])]:
             old, new = self.versions[product.name][start], self.versions[product.name][1]
             output = self.install([product], start)
             self.first_run(product, output, old)
@@ -469,17 +470,18 @@ systemctl daemon-reload; systemctl restart {product.service}""")
             settings = f"find {product.data} -name update.json -exec cat {{}} +"
             chosen = self.sh(settings).stdout
             certificate = self.fingerprint(product)
-            files = self.stem_files() if checks_of_files(product.name, old, new) else None
+            files = self.saved_files(product) if since(KEEPS, product.name, new) else None
             keeps = since(KEEPS, product.name, old)
             if files and keeps:
                 files.save()
+                self.formats.setdefault(product.name, {})[old] = files.formats
                 files.pause()
             name = self.rename(OTHER_NAME)
             timer = f"{product.service}-update-boot.timer"
             with_timer = repeats_from(product.name, new)
             if with_timer and start == 0:
                 self.let_fire(timer)
-            elif with_timer and self.distro == "ubuntu":
+            elif with_timer and start == 2 and self.distro == "ubuntu":
                 self.sh(f"systemctl start {timer}; systemctl stop {timer}")
             output = self.install([product], 1)
             self.wait_up(product)
@@ -493,15 +495,16 @@ systemctl daemon-reload; systemctl restart {product.service}""")
             self.check(now == chosen if chosen else not now or json.loads(now).get("mode") == "off",
                        f"{product.name}: the upgrade from {old} keeps the choice about updates", f"was {chosen or 'none'}, is {now or 'none'}")
             self.sign_in(product, f"after the upgrade from {old}")
+            if files and keeps:
+                # Before anything restarts the product: a paused reflector comes back at the first start only.
+                files.look(f"after the upgrade from {old}")
             if with_timer and start == 0:
                 self.repeats(product, old)
-            elif with_timer and self.distro == "ubuntu":
+            elif with_timer and start == 2 and self.distro == "ubuntu":
                 self.kept_off(product, old)
             if product.name == "trellis" and start == 0:
                 self.reachable(product)
-            if files and keeps:
-                files.look(f"after the upgrade from {old}")
-            elif files:
+            if files and not keeps:
                 self.install_again(product, files)
             self.rename(name)
 
@@ -568,7 +571,7 @@ systemctl daemon-reload; systemctl restart {product.service}""")
         unit = f"{product.service}-update.service"
         # Looks for releases there; the button installs one.
         looked = self.sh(f"{product.binary} update --mode check --source {releases} 2>&1")
-        files = self.stem_files() if settings_checks(product.name, old) else None
+        files = self.saved_files(product) if settings_checks(product.name, old) else None
         if files:
             files.save()
             files.reflect()
@@ -614,16 +617,15 @@ ip link set sim0 up; ip link set sim1 up
         stopped = self.sh(STOP_SIMULATION)
         self.check(stopped.returncode == 0 and self.running_for() < 0, f"{product.name}: the simulation can be stopped", stopped.stdout)
 
-    def stem_files(self) -> StemFiles:
+    def saved_files(self, product: Product) -> SavedFiles:
         def ask(request: dict[str, object]) -> dict[str, object]:
-            port = next(product.port for product in PRODUCTS if product.name == "stem")
-            request |= {"origin": f"https://{self.host}:{port}", "username": self.usernames.get("stem", "admin"), "password": self.password}
-            return browser_result(subprocess.run(["podman", "exec", "-i", self.name, "python3", "-c", PROGRAM.read_text(encoding="utf-8")],
+            request |= {"origin": f"https://{self.host}:{product.port}", "username": self.usernames.get(product.name, "admin"), "password": self.password}
+            return browser_result(subprocess.run(["podman", "exec", "-i", self.name, "python3", "-c", program(product.name).read_text(encoding="utf-8")],
                                                  input=json.dumps(request), capture_output=True, text=True, timeout=400, check=False))
 
-        return StemFiles(self.check, ask, packets=True)
+        return SavedFiles(product.name, self.check, ask, packets=True)
 
-    def install_again(self, product: Product, files: StemFiles) -> None:
+    def install_again(self, product: Product, files: SavedFiles) -> None:
         """Without an older release that keeps its files, a restart and a second install show whether this one finds them."""
         files.save()
         # systemd refuses a service that starts often within a short time, as these checks have it do. That is not their subject.
@@ -763,7 +765,8 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
     """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
     names = []
     for product in products:
-        old, new, older = versions[product.name]
+        old, new, *earlier = versions[product.name]
+        older = earlier[0]
         first_run = ["the service runs and starts with the computer", "the install prints one first-run link",
                      "the install output asks for no sudo command", "a setup code is available after a default install",
                      "setup finishes in the browser from that link"]
@@ -786,7 +789,8 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
         if product.name == "niac":
             checks += ["a scenario is saved in the browser", "a backup as root holds that scenario and leaves nothing of root's behind",
                        "a backup as the service's account holds that scenario"]
-        for start in (old, older):
+        checks += listed_checks(product.name, old, older)
+        for start in (old, *earlier):
             checks += [*(f"{check} ({start})" for check in first_run), f"the upgrade from {start} runs {new}",
                        f"the upgrade from {start} offers no new setup link", f"the upgrade from {start} keeps its data, settings and logs",
                        f"the upgrade from {start} keeps the choice about updates", kept_certificate(start),
@@ -817,8 +821,8 @@ def required(distro: str, products: list[Product], versions: dict[str, tuple[str
             if own_address(distro, product):
                 checks.append("it listens on an address of its own, and nowhere else")
         names += [f"{product.name}: {check}" for check in checks]
-        twice = sum(not since(KEEPS, product.name, start) and since(KEEPS, product.name, new) for start in (old, older))
-        names += [f"install {product.name} new release"] * ((5 if again else 4) + twice + (gate and not manual)) + [f"install {product.name} older release"] + [f"install {product.name} previous release"] * (2 if manual else 4 if gate else 1)
+        twice = sum(not since(KEEPS, product.name, start) and since(KEEPS, product.name, new) for start in (old, *earlier))
+        names += [f"install {product.name} new release"] * ((5 if again else 4) + twice + len(earlier[1:]) + (gate and not manual)) + [f"install {product.name} older release"] * len(earlier) + [f"install {product.name} previous release"] * (2 if manual else 4 if gate else 1)
     names.append(f"After {'a purge' if distro == 'ubuntu' else 'an uninstall and deleting the data'}, the system is as it was before the install")
     return names + ["purge"] * (distro == "ubuntu")
 
@@ -867,10 +871,10 @@ def main() -> int:
     versions = {p.name: releases_in(args.releases, before=2) if args.releases else last_releases(p.repo, chosen.get(p.name), before=2) for p in products}
     for product in products:
         if run_id := builds.get(product.name):
-            previous, latest, _ = versions[product.name]
-            versions[product.name] = (latest, download_build(product, run_id, packages, args.distro), previous)
-    for name, (previous, new, older) in versions.items():
-        print(f"{name}: {previous} -> {new}, and {older} -> {new}")
+            previous, latest, *earlier = versions[product.name]
+            versions[product.name] = (latest, download_build(product, run_id, packages, args.distro), previous, *earlier)
+    for name, (previous, new, *earlier) in versions.items():
+        print(f"{name}: {', '.join((previous, *earlier))} -> {new}")
     for product in products:
         for tag in versions[product.name]:
             for distro in args.distro:
@@ -901,8 +905,13 @@ def main() -> int:
         try:
             run.clean_install()
             run.upgrade()
-            # An administrator may skip a release, so the new one opens data that is two older.
-            run.upgrade(start=2)
+            # An administrator may skip releases, so the new one opens data that is older.
+            for start in range(2, max(map(len, versions.values()))):
+                run.upgrade(start)
+            for product in products:
+                previous, _, older, *_ = versions[product.name]
+                if listed_checks(product.name, previous, older):
+                    check_listed(run.check, product.name, product.repo, previous, run.formats.get(product.name, {}), older)
             if args.releases:
                 run.update_itself("/packages/releases", manual)
         finally:

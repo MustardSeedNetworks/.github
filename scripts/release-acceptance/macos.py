@@ -47,7 +47,7 @@ from common import (
     turned_down,
     version_in,
 )
-from stem_files import KEEPS, StemFiles, again_checks, checks_of_files, settings_checks
+from saved_files import KEEPS, SavedFiles, again_checks, settings_checks
 
 OPEN_PORTS = "sudo pfctl -q -d; sudo pfctl -q -f /etc/pf.conf"
 
@@ -92,8 +92,8 @@ pgrep -lf '/(seed|stem|niac|trellisd)( |$)' | sed 's/^[0-9]* /running /'
 
 
 class Acceptance(Report):
-    def __init__(self, packages: dict[str, tuple[Path, Path]], browser: Path, others: set[str] | None = None):
-        super().__init__("macOS", {name: (version_in(old), version_in(new)) for name, (old, new) in packages.items()}, others)
+    def __init__(self, packages: dict[str, tuple[Path, ...]], browser: Path, others: set[str] | None = None):
+        super().__init__("macOS", {name: tuple(map(version_in, each)) for name, each in packages.items()}, others)
         self.packages = packages
         self.browser_dir = browser
         self.usernames: dict[str, str] = {}
@@ -210,13 +210,12 @@ class Acceptance(Report):
             self.sh(f"rm -rf '{product.data}'")
 
     def upgrade(self, products: list[Product]) -> None:
-        for product in products:
-            old, new = self.packages[product.name]
+        for product, old in [(p, old) for p in products for old in (self.packages[p.name][0], *self.packages[p.name][2:])]:
+            new, was, wanted = self.packages[product.name][1], version_in(old), self.versions[product.name][1]
             before = self.snapshot()
             self.install(product, old, "previous release")
             self.set_up(product)
-            was, wanted = self.versions[product.name]
-            files = self.stem_files() if checks_of_files(product.name, was, wanted) else None
+            files = self.saved_files(product) if since(KEEPS, product.name, wanted) else None
             keeps = since(KEEPS, product.name, was)
             if files and keeps:
                 files.save()
@@ -242,15 +241,15 @@ class Acceptance(Report):
             self.uninstall(product, purge=True)
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and an uninstall")
 
-    def stem_files(self) -> StemFiles:
-        port = next(product.port for product in PRODUCTS if product.name == "stem")
-        return StemFiles.here(self.check, {"origin": f"https://localhost:{port}", "username": self.usernames.get("stem", "admin"), "password": self.password})
+    def saved_files(self, product: Product) -> SavedFiles:
+        account = {"origin": f"https://localhost:{product.port}", "username": self.usernames.get(product.name, "admin"), "password": self.password}
+        return SavedFiles.here(product.name, self.check, account)
 
     def update_itself(self, product: Product, releases: Path, manual: bool) -> None:
         """The previous release installs the new one with its own updater."""
         before = self.snapshot()
         self.install(product, self.packages[product.name][0], "previous release")
-        was, wanted = self.versions[product.name]
+        was, wanted = self.versions[product.name][:2]
         self.set_up(product)
         pid = self.pid(product)
         run = self.sh(f"sudo '{product.binary}' update --source '{releases}' 2>&1", timeout=1200)
@@ -271,9 +270,9 @@ class Acceptance(Report):
         """The previous release installs the new one when an administrator asks for it in Settings."""
         before = self.snapshot()
         self.install(product, self.packages[product.name][0], "previous release")
-        was, wanted = self.versions[product.name]
+        was, wanted = self.versions[product.name][:2]
         self.set_up(product)
-        files = self.stem_files() if settings_checks(product.name, was) else None
+        files = self.saved_files(product) if settings_checks(product.name, was) else None
         if files:
             files.save()
         # Looks for releases there; the button installs one.
@@ -299,7 +298,7 @@ class Acceptance(Report):
     def undo(self, product: Product, releases: Path) -> None:
         """The previous release undoes an update that does not start. If it cannot, it leaves the Mac broken, so this comes last."""
         self.install(product, self.packages[product.name][0], "previous release")
-        was, wanted = self.versions[product.name]
+        was, wanted = self.versions[product.name][:2]
         self.set_up(product)
         # In place of the new program goes a script that ends at once when launchd starts it, and says so in a file.
         # Until it is there the port is shut: launchd may start the program first, and the updater could catch it answering.
@@ -367,22 +366,23 @@ exit 1
         self.compare(before, self.snapshot(), "After removing everything")
 
 
-def required(products: list[Product], versions: dict[str, tuple[str, str]], gate: bool, manual: bool = False) -> list[str]:
+def required(products: list[Product], versions: dict[str, tuple[str, ...]], gate: bool, manual: bool = False) -> list[str]:
     """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
     names = ["the runner trusts a certificate of its own", "After removing everything, the system is as it was before the install"]
     for product in products:
-        old, new = versions[product.name]
+        old, new, *first = versions[product.name]
         purge = "uninstall --purge" if product.service else "uninstall"
         set_up = ["a default install offers one first-run link", "setup finishes in the browser from that link"]
         previous = ["install the previous release", "the previous release answers", *set_up]
-        checks = [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {old} runs {new}", kept_certificate(old),
-                  "sign-in works after the upgrade", "the installed certificate gives no warning", purge,
-                  "after an upgrade and an uninstall, the system is as it was before the install",
-                  "install the new release", "the new release answers", *set_up, "the installed certificate gives no warning",
+        checks = []
+        for start in (old, *first):
+            checks += [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {start} runs {new}",
+                       kept_certificate(start), "sign-in works after the upgrade", "the installed certificate gives no warning", purge,
+                       "after an upgrade and an uninstall, the system is as it was before the install", *again_checks(product.name, start, new)]
+        checks += ["install the new release", "the new release answers", *set_up, "the installed certificate gives no warning",
                   "the Applications entry opens its page", "opening it again reuses the running copy", "the Applications entry has its icon",
                   "it is back after a restart", "sign-in works after a restart", "uninstall", "its Applications entry and service are gone",
                   "an uninstall keeps its data"]
-        checks += again_checks(product.name, old, new)
         if product.service:
             checks.append(purge)
         if len(products) > 1 and product != products[-1]:

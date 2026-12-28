@@ -54,7 +54,7 @@ from common import (
     turned_down,
     version_in,
 )
-from stem_files import KEEPS, StemFiles, again_checks, checks_of_files, settings_checks
+from saved_files import KEEPS, SavedFiles, again_checks, settings_checks
 
 
 def program_hashes(program: bytes) -> list[str]:
@@ -219,8 +219,8 @@ BROWSERS = "'msedge.exe','chrome.exe','firefox.exe','iexplore.exe'"
 
 
 class Acceptance(Report):
-    def __init__(self, packages: dict[str, tuple[Path, Path]], browser: Path, others: set[str] | None = None):
-        super().__init__("Windows", {name: (version_in(old), version_in(new)) for name, (old, new) in packages.items()}, others)
+    def __init__(self, packages: dict[str, tuple[Path, ...]], browser: Path, others: set[str] | None = None):
+        super().__init__("Windows", {name: tuple(map(version_in, each)) for name, each in packages.items()}, others)
         self.packages = packages
         self.browser_dir = browser
         self.usernames: dict[str, str] = {}
@@ -398,13 +398,12 @@ Restart-Service {product.service}""")
         self.check(trust.returncode == 0 and run.returncode == 0, f"{product.name}: {REACHABLE}", trust.stdout + trust.stderr + run.stderr)
 
     def upgrade(self, products: list[Product]) -> None:
-        for product in products:
-            old, new = self.packages[product.name]
+        for product, old in [(p, old) for p in products for old in (self.packages[p.name][0], *self.packages[p.name][2:])]:
+            new, was, wanted = self.packages[product.name][1], version_in(old), self.versions[product.name][1]
             before = self.snapshot()
             self.install(product, old, "previous release")
             self.set_up(product)
-            was, wanted = self.versions[product.name]
-            files = self.stem_files() if checks_of_files(product.name, was, wanted) else None
+            files = self.saved_files(product) if since(KEEPS, product.name, wanted) else None
             keeps = since(KEEPS, product.name, was)
             if files and keeps:
                 files.save()
@@ -432,9 +431,9 @@ Restart-Service {product.service}""")
             self.uninstall(product, new, purge=True)
             self.compare(before, self.snapshot(), f"{product.name}: after an upgrade and a purge")
 
-    def stem_files(self) -> StemFiles:
-        port = next(product.port for product in PRODUCTS if product.name == "stem")
-        return StemFiles.here(self.check, {"origin": f"https://localhost:{port}", "username": self.usernames.get("stem", "admin"), "password": self.password})
+    def saved_files(self, product: Product) -> SavedFiles:
+        account = {"origin": f"https://localhost:{product.port}", "username": self.usernames.get(product.name, "admin"), "password": self.password}
+        return SavedFiles.here(product.name, self.check, account)
 
     def service_errors(self, product: Product) -> str:
         """What Windows recorded about the service: the updater cannot say why it did not start."""
@@ -450,7 +449,7 @@ Restart-Service {product.service}""")
         """
         before = self.snapshot()
         self.install(product, self.packages[product.name][0], "previous release")
-        was, wanted = self.versions[product.name]
+        was, wanted = self.versions[product.name][:2]
         self.set_up(product)
         program = PROGRAMS / product.binary
         command = {"PowerShell": ["pwsh", "-NoProfile", "-Command", f"& '{program}' update --source '{releases}'; exit $LASTEXITCODE"],
@@ -459,7 +458,7 @@ Restart-Service {product.service}""")
                    "Settings": [str(program), "update", "--mode", "check", "--source", str(releases)]}[shell]
         pid = self.pid(product)
         run = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1200, check=False)
-        files = self.stem_files() if shell == "Settings" and settings_checks(product.name, was) else None
+        files = self.saved_files(product) if shell == "Settings" and settings_checks(product.name, was) else None
         if files:
             files.save()
         if shell == "Settings":
@@ -600,9 +599,9 @@ $id""")
 
     def undo(self, product: Product, releases: Path) -> None:
         """The previous release undoes an update that does not start. If it cannot, it leaves Windows broken, so this comes last."""
-        old, new = self.packages[product.name]
+        old, new = self.packages[product.name][:2]
         self.install(product, old, "previous release")
-        was, wanted = self.versions[product.name]
+        was, wanted = self.versions[product.name][:2]
         self.set_up(product)
         program = PROGRAMS / product.binary
         replacement = self.unpacked(product, new)
@@ -652,12 +651,12 @@ $id""")
         self.compare(before, self.snapshot(), "After removing everything")
 
 
-def required(products: list[Product], versions: dict[str, tuple[str, str]], built: set[str], gate: bool, manual: bool = False) -> list[str]:
+def required(products: list[Product], versions: dict[str, tuple[str, ...]], built: set[str], gate: bool, manual: bool = False) -> list[str]:
     """The checks a run must have made. Leaving one out of the script is then a failure, not a pass."""
     names = ["After removing everything, the system is as it was before the install"]
     restarted = ["the service stops", "it stops cleanly", "it is back after a restart", "sign-in works after a restart"]
     for product in products:
-        old, new = versions[product.name]
+        old, new, *first = versions[product.name]
         set_up = ["a default install offers one first-run link", "setup finishes with no certificate warning"]
         previous = ["install the previous release", "the previous release answers", *set_up]
         purge = ["uninstall and delete the data", "a purge removes its data"]
@@ -670,9 +669,10 @@ def required(products: list[Product], versions: dict[str, tuple[str, str]], buil
         if len(products) > 1:
             checks.append("the app switcher opens")
         if product.name not in built:
-            checks += [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {old} runs {new}",
-                       kept_certificate(old), *([REACHABLE] if product.name == "trellis" else []),
-                       "sign-in works after the upgrade", *again_checks(product.name, old, new), *purge, "after an upgrade and a purge, the system is as it was before the install"]
+            for start in (old, *first):
+                checks += [*previous, "install the new release over it", "the new release over it answers", f"the upgrade from {start} runs {new}",
+                           kept_certificate(start), *([REACHABLE] if product.name == "trellis" else []),
+                           "sign-in works after the upgrade", *again_checks(product.name, start, new), *purge, "after an upgrade and a purge, the system is as it was before the install"]
         if manual:
             checks += [*previous, turned_down(old, new), "sign-in works after a refused update", *purge,
                        "after an update from PowerShell and a purge, the system is as it was before the install"]

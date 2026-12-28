@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Has Stem save one of each of its files, or says what it has in them (stem_files.py).
+"""Has Stem save one of each of its files, or says what it has in them (saved_files.py).
 
 It runs on the computer Stem runs on, where only Python's own library is. It reads one JSON request
 on standard input, so the password reaches no command line, and prints one JSON answer.
@@ -22,6 +22,8 @@ from pathlib import Path
 PEER = "192.0.2.77"
 SPEED = 321
 SETTINGS = {"profile": "custom", "portFilter": 4321}
+TESTS = [{"testType": "rfc2544_throughput"}]
+DATA = Path("/var/lib/stem")
 # Other than the saved ones, as a reflector that an update paused may have been started.
 PAUSED = {"profile": "custom", "portFilter": 4322}
 
@@ -86,15 +88,18 @@ class Stem:
         port = self.interface()
         self.call("POST", "license/trial")  # Devices need it.
         self.call("POST", "interfaces/speed", {"name": port, "mbps": SPEED})
+        self.confirmed("POST", "tokens", {"name": "kept", "scope": "read"})
         code = self.confirmed("POST", "reflector/pairing", {"host": PEER})["code"]
         device = self.call("POST", "devices", {"name": "kept", "address": PEER, "port": 3842})
         self.confirmed("PUT", f"devices/{device['id']}/pairing", {"code": code})
         if self.packets:
             self.confirmed("POST", "interfaces/approvals", {"name": port})
             self.call("POST", "reflector/config", SETTINGS)
-            self.call("POST", "test/start", {"interface": port, "peer": PEER, "tests": [{"testType": "rfc2544_throughput"}]})
+            self.call("POST", "test/start", {"interface": port, "peer": PEER, "tests": TESTS})
             self.wait("the test does not end", lambda: self.call("GET", "stats")["testStatus"] not in ("starting", "running"))
             self.wait("the run is not saved", lambda: bool(self.call("GET", "runs")["runs"]), 10)
+            self.call("POST", "campaigns", {"interface": port, "deviceIds": [device["id"]], "tests": TESTS})
+            self.wait("the campaign does not end", lambda: self.call("GET", "campaigns")["campaigns"][0]["status"] == "completed")
 
     def files(self) -> dict[str, object]:
         """What Stem has in its files, by the names that a failure shows."""
@@ -102,6 +107,7 @@ class Stem:
         reflector = self.call("GET", "reflector/pairing")
         found = {
             "the trial": self.call("GET", "license").get("expiresAt"),
+            "the API token": next((token["id"] for token in self.call("GET", "tokens")["tokens"] if token["name"] == "kept"), None),
             "the device": device.get("address"),
             "the device's pairing": (device.get("pairing") or {}).get("fingerprint"),
             "the reflector's pairing": reflector.get("fingerprint"),
@@ -114,6 +120,18 @@ class Stem:
             # The oldest: a reflector that ran since is in the list too.
             runs = self.call("GET", "runs")["runs"]
             found["the run"] = self.call("GET", f"runs/{runs[-1]['id']}")["id"] if runs else None
+            campaigns = self.call("GET", "campaigns")["campaigns"]
+            found["the campaign"] = self.call("GET", f"campaigns/{campaigns[-1]['id']}")["id"] if campaigns else None
+        return found
+
+    def formats(self) -> dict[str, int]:
+        """The number of the format of each kind of file: those in a folder of their own by its name, the others by theirs."""
+        found = {}
+        for path in DATA.rglob("*.json"):
+            content = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(content, dict) and isinstance(content.get("format"), int):
+                kind = path.name if path.parent == DATA else path.parent.name
+                found[kind] = max(content["format"], found.get(kind, 0))
         return found
 
     def reflect(self) -> None:
@@ -130,13 +148,12 @@ class Stem:
         Only a release after this one can make Stem write it, so this does. The next real update is tested by reflect.
         """
         version = self.version()
-        data = Path("/var/lib/stem")
-        mark = data / "reflector-resume.json"
+        mark = DATA / "reflector-resume.json"
         mark.write_text(json.dumps({
             "format": 1, **PAUSED, "signatureFilter": None, "ouiFilter": "", "interface": self.interface(), "updateId": "gate",
             "from": version, "to": version, "pausedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}), encoding="utf-8")
         mark.chmod(0o600)
-        os.chown(mark, data.stat().st_uid, data.stat().st_gid)
+        os.chown(mark, DATA.stat().st_uid, DATA.stat().st_gid)
 
 
 def main() -> None:
@@ -147,6 +164,8 @@ def main() -> None:
         if request["do"] in ("save", "pause", "reflect"):
             getattr(stem, str(request["do"]))()
         answer["files"] = stem.files()
+        if stem.packets:  # Linux, as root
+            answer["formats"] = stem.formats()
         if request.get("reflecting"):
             stem.wait("the paused reflector does not start", stem.reflecting, 60)
             answer["files"]["the paused reflector"] = "runs"
