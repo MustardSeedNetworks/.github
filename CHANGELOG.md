@@ -1,5 +1,37 @@
 # Changelog
 
+## [3.2.0](https://github.com/MustardSeedNetworks/.github/compare/v3.1.0...v3.2.0) (2026-12-28)
+
+
+### Features
+
+* **nightly:** start each repo's full suite at its own hour ([#679](https://github.com/MustardSeedNetworks/.github/issues/679)) ([84d6ee2](https://github.com/MustardSeedNetworks/.github/commit/84d6ee28989e95fc17ebf9eb9c7e28467b7b265d))
+
+
+### Bug Fixes
+
+* **repo-checks:** notice a go test that was cut off ([#693](https://github.com/MustardSeedNetworks/.github/issues/693)) ([472eca4](https://github.com/MustardSeedNetworks/.github/commit/472eca404984679e1e14a2052fe991087655b2d5))
+* **repo-checks:** see files behind build tags in package-reachability ([#689](https://github.com/MustardSeedNetworks/.github/issues/689)) ([3f9b65b](https://github.com/MustardSeedNetworks/.github/commit/3f9b65b144ae17be487e8d241d3243ff4f6573ec))
+* **windows-msi-smoke:** wait until the data can be moved ([#691](https://github.com/MustardSeedNetworks/.github/issues/691)) ([ac05f09](https://github.com/MustardSeedNetworks/.github/commit/ac05f0921ef6700739c712862cd2c5dc5bf21da2))
+* **windows-msi:** end the installer before the slow last steps ([#683](https://github.com/MustardSeedNetworks/.github/issues/683)) ([7b6b29f](https://github.com/MustardSeedNetworks/.github/commit/7b6b29fe9e78305c4a913fdb6cff6ef89e627ba8))
+* **windows-msi:** refuse a file with a version number ([#685](https://github.com/MustardSeedNetworks/.github/issues/685)) ([d830902](https://github.com/MustardSeedNetworks/.github/commit/d830902883f0a6ebc800f1071315a49802ce7e58))
+* **windows-msi:** show why stopping the service can take a minute ([#676](https://github.com/MustardSeedNetworks/.github/issues/676)) ([1b2e28a](https://github.com/MustardSeedNetworks/.github/commit/1b2e28abf25a17f92546b17b79b38666b0f1ecb9))
+
+
+### Tests
+
+* **release-gate:** look for Stem's own files after an update ([#687](https://github.com/MustardSeedNetworks/.github/issues/687)) ([3234c5f](https://github.com/MustardSeedNetworks/.github/commit/3234c5f92211c86d2551d036eaabf30b46658be2))
+* **release-gate:** name the first versions that carry the fedora 45 fix ([#681](https://github.com/MustardSeedNetworks/.github/issues/681)) ([e889158](https://github.com/MustardSeedNetworks/.github/commit/e8891584bd5d7f53221b80f3a15fb6814f9c6c36))
+
+
+### Miscellaneous
+
+* **deps:** lock file maintenance ([#704](https://github.com/MustardSeedNetworks/.github/issues/704)) ([acd6e7e](https://github.com/MustardSeedNetworks/.github/commit/acd6e7e19c8e7f7b9f54e3e67264c0f6f2ea31cb))
+* **deps:** lock file maintenance ([#706](https://github.com/MustardSeedNetworks/.github/issues/706)) ([7eadfdb](https://github.com/MustardSeedNetworks/.github/commit/7eadfdbcc79cf6d825bd6429a331ddf3854249e9))
+* **deps:** update goreleaser/goreleaser-cross docker tag to v1.27.3-7-v2.20.6 ([#705](https://github.com/MustardSeedNetworks/.github/issues/705)) ([f677714](https://github.com/MustardSeedNetworks/.github/commit/f677714d172469046db80ccfc4397c56d72f0dd3))
+* **deps:** update mustardseednetworks/.github action to v3.1.0 ([#677](https://github.com/MustardSeedNetworks/.github/issues/677)) ([298dcd0](https://github.com/MustardSeedNetworks/.github/commit/298dcd09ba26280dbd75645fcac4385bead13cdd))
+* **deps:** update ubuntu:24.04 docker digest to 541f4bc ([#701](https://github.com/MustardSeedNetworks/.github/issues/701)) ([099b483](https://github.com/MustardSeedNetworks/.github/commit/099b4839cf47d46f5045067a4bed2a8cc9987dbb))
+
 ## [3.1.0](https://github.com/MustardSeedNetworks/.github/compare/v3.0.0...v3.1.0) (2026-12-27)
 
 
