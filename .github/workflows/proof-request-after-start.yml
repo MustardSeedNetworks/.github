@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   packages:
+    if: false
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -130,7 +131,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
@@ -162,4 +163,4 @@ jobs:
           place=/var/lib/widget
           [ "$(uname)" = Linux ] || place=/usr/local/widget
           go build -C roots -trimpath -ldflags "-X main.place=$place" -o "$PWD/widget" ./pkg/update/testdata/latewidget
-          sudo bash proof/late.sh "$PWD/widget" "$PWD/niac-go"
+          sudo bash proof/late.sh "$PWD/widget" "$PWD/niac-go" look

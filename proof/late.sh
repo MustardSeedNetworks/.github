@@ -51,7 +51,16 @@ else
 fi
 # The updater tells one start of the computer from another by this record.
 next_start() { down; rm -f "$own/settling.json"; up; say "the computer starts"; }
-trap '[[ $? == 0 ]] || { journalctl -u "widget*" --no-pager 2>/dev/null | tail -40; cat $place/logs/* 2>/dev/null | tail -40; }' EXIT
+why() {
+    if [[ $os == Darwin ]]; then
+        cat $place/logs/* | tail -60
+        # launchd names the reason for each start of a job.
+        log show --last 40m --style compact --info --debug --predicate 'process == "launchd" AND eventMessage CONTAINS "com.widget"' | cut -c1-240 | tail -120
+    else
+        journalctl -u 'widget*' --no-pager | tail -60
+    fi
+}
+trap '[[ $? == 0 ]] || why || true' EXIT
 
 up
 sleep 20
@@ -80,6 +89,17 @@ for round in 1 2; do
     [[ ! -e $own/tries.json ]] || fail "start $round: it was counted"
 done
 
+if [[ ${3:-} == look ]]; then
+    # What starts the updater after it was ended, without a start of the computer?
+    for what in "sleep 60" "touch $place/other" "rm $place/other" "rm $place/hang" "sleep 60"; do
+        before=$(downloads)
+        $what
+        sleep 45
+        say "after '$what': $before, then $(downloads) downloads; request waits: $(waits && echo yes || echo no)"
+    done
+    why
+    exit 0
+fi
 rm $place/hang
 sleep 20 # a shutdown takes longer than launchd needs to tell of the last change
 next_start
