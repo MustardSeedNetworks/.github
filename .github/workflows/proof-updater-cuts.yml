@@ -21,7 +21,7 @@ jobs:
         with:
           persist-credentials: false
           repository: MustardSeedNetworks/roots
-          ref: c3f00b097cb2918cc0d82e48a462b5d659d07e04
+          ref: aa307a50ae38087eab91556d18105203b6d3c429
           path: roots
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
