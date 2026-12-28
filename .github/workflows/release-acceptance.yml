@@ -48,10 +48,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {distro: ubuntu, product: stem, what: kept}
-          - {distro: fedora, product: stem, what: kept}
-          - {distro: fedora, product: stem, what: same}
-          - {distro: ubuntu, product: stem, what: unsaid}
+          - {distro: ubuntu, product: niac, what: kept}
+          - {distro: fedora, product: niac, what: kept}
+          - {distro: ubuntu, product: niac, what: lost}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -66,10 +65,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {system: windows, product: stem, what: kept}
-          - {system: windows, product: trellis, what: kept}
-          - {system: windows, product: trellis, what: lost}
-          - {system: macos, product: trellis, what: lost}
+          - {system: windows, product: niac, what: kept}
+          - {system: macos, product: niac, what: kept}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

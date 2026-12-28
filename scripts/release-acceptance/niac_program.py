@@ -27,7 +27,7 @@ WALK = """.1.3.6.1.2.1.1.1.0 = STRING: "Kept switch"
 """
 PROFILE = {"role": "kept", "deviceType": "switch", "vendor": "Kept", "model": "K1", "platform": "Kept OS", "software": "1.0"}
 PACKETS = 987_654_321
-TOKENS = Path("/var/lib/niac/tokens.json")
+TOKENS = DATA / "tokens.json"
 # NIAC has no token file until its service is told of one.
 SETTING = Path("/etc/systemd/system/niac.service.d/kept-tokens.conf")
 SECRET = Path("/root/kept-token")
@@ -114,8 +114,6 @@ class Niac(Program):
             if (at := number(path, "schemaVersion" if in_state else "format")) is not None:
                 kind = path.name if path.parent in (DATA, DATA / "state") else path.parent.name
                 found[kind] = max(at, found.get(kind, 0))
-        if self.linux and (at := number(TOKENS)) is not None:
-            found["the API tokens"] = at
         # NIAC holds its database open, so only the number is read, wherever it is in there.
         if numbers := re.findall(rb'format\{\s*"format":\s*(\d+)', (DATA / "niac.db").read_bytes()):
             found["niac.db"] = max(map(int, numbers))
