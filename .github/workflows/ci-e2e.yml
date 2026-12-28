@@ -293,7 +293,7 @@ jobs:
 
       - name: Install libpcap build tools
         if: ${{ inputs.static-libpcap }}
-        uses: MustardSeedNetworks/.github/.github/actions/apt-install@15485b006c2bc0c8a2758e2c47a838124aaf9444 # v3.1.0
+        uses: MustardSeedNetworks/.github/.github/actions/apt-install@2325706117625b23e2ee94d26b51a28e6195ed47 # v3.2.0
         timeout-minutes: 22
         with:
           packages: flex bison
@@ -477,7 +477,7 @@ jobs:
 
       - name: Enforce flake budget
         if: ${{ !cancelled() }}
-        uses: MustardSeedNetworks/.github/.github/actions/flake-budget@15485b006c2bc0c8a2758e2c47a838124aaf9444 # v3.1.0
+        uses: MustardSeedNetworks/.github/.github/actions/flake-budget@2325706117625b23e2ee94d26b51a28e6195ed47 # v3.2.0
         with:
           report: ${{ inputs.flake-report }}
           budget: ${{ inputs.flake-budget }}
@@ -599,7 +599,7 @@ jobs:
 
       - name: Enforce flake budget
         if: ${{ !cancelled() }}
-        uses: MustardSeedNetworks/.github/.github/actions/flake-budget@15485b006c2bc0c8a2758e2c47a838124aaf9444 # v3.1.0
+        uses: MustardSeedNetworks/.github/.github/actions/flake-budget@2325706117625b23e2ee94d26b51a28e6195ed47 # v3.2.0
         with:
           report: ${{ inputs.flake-report }}
           budget: ${{ inputs.flake-budget }}
