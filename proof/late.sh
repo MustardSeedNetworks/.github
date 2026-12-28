@@ -81,8 +81,10 @@ for round in 1 2; do
 done
 
 rm $place/hang
+sleep 20 # a shutdown takes longer than launchd needs to tell of the last change
 next_start
-within 480 4 || fail "the updater did not begin"
+within 120 4 && fail "start 3: the updater began within two minutes"
+within 360 4 || fail "the updater did not begin"
 sleep 5
 waits && fail "the request that was answered still waits"
 grep -q '"outcome":"failed"' $place/data/update-status.json || fail "the status does not say what became of it"

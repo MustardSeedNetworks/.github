@@ -144,7 +144,7 @@ function Test-Whole([string]$when) {
 if ($Part -eq 'download') {
   # The updater is ended during its download, by the installed tasks. The time between two
   # runs of the task after start is waited for here, as its trigger needs a real start.
-  function Get-Downloads { @(Select-String 'msg=download' "$place\widget.log").Count }
+  function Get-Downloads { @(Select-String 'msg=download .*asset=widget-2' "$place\widget.log").Count }
   function Wait-Downloads([int]$count, [int]$seconds) {
     $end = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $end) { if ((Get-Downloads) -eq $count) { return $true }; Start-Sleep 1 }
