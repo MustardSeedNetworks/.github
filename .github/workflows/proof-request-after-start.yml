@@ -131,9 +131,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest]
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,4 +163,4 @@ jobs:
           place=/var/lib/widget
           [ "$(uname)" = Linux ] || place=/usr/local/widget
           go build -C roots -trimpath -ldflags "-X main.place=$place" -o "$PWD/widget" ./pkg/update/testdata/latewidget
-          sudo bash proof/late.sh "$PWD/widget" "$PWD/niac-go" look
+          sudo bash proof/late.sh "$PWD/widget" "$PWD/niac-go" trials

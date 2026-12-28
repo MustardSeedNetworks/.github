@@ -37,6 +37,10 @@ func main() {
 			return func() error { return nil }
 		},
 	}
+	if strings.HasPrefix(strings.Join(os.Args[1:], " "), "update --scheduled") {
+		note("start")
+		defer note("end")
+	}
 	var err error
 	switch args := strings.Join(os.Args[1:], " "); args {
 	case "serve":
@@ -63,6 +67,14 @@ func main() {
 	}
 }
 
+// note adds a line that says when this process did what.
+func note(what string) {
+	if f, err := os.OpenFile(filepath.Join(place, "times"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+		_, _ = fmt.Fprintf(f, "%.3f updater %d %s\n", float64(time.Now().UnixMicro())/1e6, os.Getpid(), what)
+		_ = f.Close()
+	}
+}
+
 type local struct{}
 
 func (local) Latest(context.Context) (string, error) { return "v2.0.0", nil }
@@ -80,6 +92,7 @@ func (local) Fetch(context.Context, release.Source, string, string, string) (str
 	if err = errors.Join(err, f.Close()); err != nil {
 		return "", err
 	}
+	note("download")
 	if _, err = os.Lstat(filepath.Join(place, "hang")); err == nil {
 		time.Sleep(time.Hour)
 	}

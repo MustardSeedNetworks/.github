@@ -64,6 +64,54 @@ trap '[[ $? == 0 ]] || why || true' EXIT
 
 up
 sleep 20
+if [[ ${3:-} == trials ]]; then
+    # Does anything start the updater a second time? Each case ten times. The times of every
+    # start, end and download and of every change of the request go to one file.
+    python3 - "$place" <<'EOF' &
+import os, sys, time
+place, last = sys.argv[1], None
+path = place + "/data/update-request.json"
+while True:
+    try:
+        st = os.stat(path); now = (st.st_ino, st.st_mtime_ns)
+    except FileNotFoundError:
+        now = None
+    if now != last:
+        with open(place + "/times", "a") as f:
+            f.write("%.3f request %s\n" % (time.time(), "gone" if now is None else "written, inode %d" % now[0]))
+        last = now
+    time.sleep(0.002)
+EOF
+    watcher=$!
+    count() { grep -c "updater .* $1" "$place/times" || true; }
+    mark() { python3 -c 'import sys,time; print("%.3f script %s" % (time.time(), sys.argv[1]))' "$1" >> $place/times; }
+    for case in killed killed-folder-changed killed-later-folder-changed ends-by-itself written-while-it-runs; do
+        extra=0 again=0
+        for trial in 1 2 3 4 5 6 7 8 9 10; do
+            rm -f $place/data/update-request.json
+            sleep 12
+            echo "== $case $trial" >> $place/times
+            if [[ $case == ends-by-itself ]]; then rm -f $place/hang; else touch $place/hang; fi
+            sleep 12
+            starts=$(count start) loads=$(count download)
+            $widget ask
+            for _ in $(seq 300); do [[ $(count download) != "$loads" ]] && break; sleep 0.1; done
+            case $case in
+            killed) mark kill; end_updater ;;
+            killed-folder-changed) mark kill; end_updater; touch $place/other; rm $place/other; mark "folder changed" ;;
+            killed-later-folder-changed) sleep 3; mark kill; end_updater; touch $place/other; rm $place/other; mark "folder changed" ;;
+            written-while-it-runs) sleep 1; touch $place/data/update-request.json; sleep 1; mark kill; end_updater ;;
+            esac
+            sleep 25
+            extra=$((extra + $(count start) - starts - 1)) again=$((again + $(count download) - loads - 1))
+            pkill -KILL -f "widget update --scheduled" || true
+        done
+        say "$case: 10 times, $extra more starts and $again more downloads"
+    done
+    kill $watcher
+    cat $place/times
+    exit 0
+fi
 touch $place/hang
 $widget ask
 say "an administrator asks"
@@ -89,17 +137,6 @@ for round in 1 2; do
     [[ ! -e $own/tries.json ]] || fail "start $round: it was counted"
 done
 
-if [[ ${3:-} == look ]]; then
-    # What starts the updater after it was ended, without a start of the computer?
-    for what in "sleep 60" "touch $place/other" "rm $place/other" "rm $place/hang" "sleep 60"; do
-        before=$(downloads)
-        $what
-        sleep 45
-        say "after '$what': $before, then $(downloads) downloads; request waits: $(waits && echo yes || echo no)"
-    done
-    why
-    exit 0
-fi
 rm $place/hang
 sleep 20 # a shutdown takes longer than launchd needs to tell of the last change
 next_start
