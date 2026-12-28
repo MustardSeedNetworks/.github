@@ -1,0 +1,30 @@
+name: Proof Seed on ARM
+on:
+  push:
+    branches: [proof/seed-arm]
+permissions:
+  contents: read
+jobs:
+  start:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - name: Install the published package and show why the service ends
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -u
+          echo "commit ${GITHUB_SHA}"
+          uname -a
+          curl -fsSL -o seed.deb https://github.com/MustardSeedNetworks/seed/releases/download/v0.311.0/seed_0.311.0_arm64.deb
+          sudo -E apt-get install -y ./seed.deb > install.log 2>&1 || { tail -40 install.log; exit 1; }
+          sleep 25
+          systemctl status seed --no-pager -l | head -30 || true
+          echo "== journal"
+          sudo journalctl -u seed --no-pager -o cat | grep -v '║\|╔\|╚\|╠' | head -120
+          echo "== kernel"
+          sudo dmesg | tail -15
+          echo "== file"
+          file /usr/bin/seed; ldd /usr/bin/seed || true
+          echo "== log file"
+          sudo tail -30 /var/log/seed/seed.log 2>/dev/null || sudo find /var/lib/seed /var/log/seed -maxdepth 2 | head -30
