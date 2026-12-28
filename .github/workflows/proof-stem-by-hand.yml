@@ -1,0 +1,22 @@
+name: Proof, Stem by hand on Fedora 45
+on:
+  push:
+    branches: [proof/stem-by-hand]
+permissions:
+  contents: read
+concurrency:
+  group: proof-stem-by-hand
+  cancel-in-progress: true
+jobs:
+  measure:
+    name: Two commands on Fedora 45
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install by hand, and compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -u scripts/release-acceptance/stem_by_hand.py --run 52090225547 --work "$HOME/by-hand"
