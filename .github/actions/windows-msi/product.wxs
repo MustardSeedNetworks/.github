@@ -27,6 +27,7 @@
                   it the updater keeps (kept otherwise). It also removes the
                   product when an update was cut off, which otherwise has to be
                   finished first.
+    UPDATER=1     the product's own updater runs this. Not for use by hand.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall"
@@ -71,6 +72,7 @@
     <Property Id="FIREWALL" Value="1" Secure="yes" />
     <Property Id="OPENSETUP" Value="1" Secure="yes" />
     <Property Id="PURGE" Secure="yes" />
+    <Property Id="UPDATER" Secure="yes" />
     <!-- NET_FW_PROFILE2_DOMAIN | NET_FW_PROFILE2_PRIVATE: never Public. -->
     <Property Id="FWPROFILE" Value="3" />
 
@@ -195,6 +197,9 @@
     <SetProperty Action="SayFailed" Id="HelperFailed" Sequence="execute" Before="DropOnUndo" Condition="NOT Installed"
                  Value="$(var.HelperFailed)" />
     <CustomAction Id="Place" BinaryRef="Helper" ExeCommand="Place" Execute="deferred" Impersonate="no" Return="check" />
+    <!-- From inside the package, like Place: only such a step has a text for the window. The
+         reason is in the event log. -->
+    <CustomAction Id="CheckFolders" BinaryRef="Helper" ExeCommand="CheckFolders" Execute="deferred" Impersonate="no" Return="check" />
     <!-- An uninstall goes on without it, and Report says so. -->
     <CustomAction Id="PlaceToRemove" BinaryRef="Helper" ExeCommand="Place" Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="DropOnUndo" BinaryRef="Helper" ExeCommand="Drop" Execute="rollback" Impersonate="no" Return="ignore" />
@@ -289,7 +294,10 @@
       <Custom Action="DropOnUndo" After="CheckUndone" Condition="NOT RESUME" />
       <Custom Action="Place" After="DropOnUndo" Condition="$(var.Installing)" />
       <Custom Action="FindProgram" After="Place" Condition="$(var.Installing)" />
-      <Custom Action="ForgetServiceAtEnd" After="FindProgram" Condition="$(var.Installing)" />
+      <!-- Before the service is stopped. The product's own updater has looked already, and
+           has stopped the service. -->
+      <Custom Action="CheckFolders" After="FindProgram" Condition="$(var.Installing) AND UPDATER &lt;&gt; &quot;1&quot;" />
+      <Custom Action="ForgetServiceAtEnd" After="CheckFolders" Condition="$(var.Installing)" />
       <Custom Action="DiscardSettingsAtEnd" After="ForgetServiceAtEnd" Condition="$(var.Uninstalling)" />
       <Custom Action="FinishInstallAtEnd" After="DiscardSettingsAtEnd" Condition="$(var.Installing)" />
       <Custom Action="FinishAtEnd" After="FinishInstallAtEnd" Condition="NOT ($(var.Installing))" />

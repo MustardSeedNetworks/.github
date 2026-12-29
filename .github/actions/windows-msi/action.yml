@@ -60,6 +60,14 @@ inputs:
   data-dir-name:
     description: 'Folder under ProgramData the service keeps its data in (the product''s windowsDataDir).'
     required: true
+  service-dir-names:
+    description: 'Folders in data-dir-name that the service checks when it starts, one per line (the product''s update.CLI.ServiceDirs). Empty: the whole of data-dir-name, which is right for a product that keeps its data directly in it. The first one has the certificates, in its folder certs.'
+    required: false
+    default: ''
+  backup-dir-name:
+    description: 'Folder that the product''s commands write backups to, in the first of service-dir-names, or in data-dir-name if there are none. Empty: that folder itself.'
+    required: false
+    default: ''
   service-name:
     description: 'Windows service name.'
     required: true
@@ -204,6 +212,8 @@ runs:
         THIRD_PARTY_FILE: ${{ inputs.third-party-licenses }}
         INSTALL_DIR: ${{ inputs.install-dir-name }}
         DATA_DIR: ${{ inputs.data-dir-name }}
+        SERVICE_DIRS: ${{ inputs.service-dir-names }}
+        BACKUP_DIR: ${{ inputs.backup-dir-name }}
         SERVICE: ${{ inputs.service-name }}
         SERVICE_DISPLAY: ${{ inputs.service-display-name }}
         SERVICE_DESCRIPTION: ${{ inputs.service-description }}
@@ -250,6 +260,7 @@ runs:
         # What the helper knows is fixed here: it takes no names from the command line.
         $product = [ordered]@{
           name = $env:PRODUCT; version = $version; upgradeCode = $env:UPGRADE_CODE.Trim('{}'); service = $env:SERVICE; program = $env:BINARY_NAME; data = $env:DATA_DIR
+          serviceDirs = [string[]]@($env:SERVICE_DIRS -split '\r?\n' | ForEach-Object Trim | Where-Object { $_ }); backupDir = $env:BACKUP_DIR
           updateTask = $env:UPDATE_TASK; updateTaskArgs = $env:UPDATE_ARGS; bootTask = $env:BOOT_TASK; bootTaskArgs = $env:BOOT_ARGS
         } | ConvertTo-Json -Compress
         $product = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($product))
@@ -266,7 +277,7 @@ runs:
         if ($status -ne 0) { throw "the installer's own program does not build ($status)" }
         # It refuses names that are not plain, and folders that are not the product's.
         $status = (Start-Process $helper Report -Wait -PassThru -RedirectStandardOutput "$helper.txt").ExitCode
-        if ($status -ne 0) { throw "the installer's own program refuses this product: $(Get-Content -Raw "$helper.txt")" }
+        if ($status -ne 0) { throw "the installer's own program refuses this product. If it does not know a field, raise roots to v0.84.0 or newer. $(Get-Content -Raw "$helper.txt")" }
 
         $extras = Join-Path $env:RUNNER_TEMP 'windows-msi-extras.wxs'
         & (Join-Path $env:GITHUB_ACTION_PATH 'extras.ps1') -Output $extras -BinaryName $env:BINARY_NAME `

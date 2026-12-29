@@ -771,7 +771,7 @@ class WindowsMsiOrder(unittest.TestCase):
         self.assertIn("InstallExecute", early)
         for name in early:
             if not name.endswith(("OnUndo", "AtEnd")):
-                self.assertIn(self.conditions[name], ("$(var.Installing)", "NOT Installed"), name)
+                self.assertIn(self.conditions[name].split(" AND ")[0], ("$(var.Installing)", "NOT Installed"), name)
 
     def test_an_install_stops_beside_an_older_version_before_it_changes_anything(self) -> None:
         # InstallInitialize undoes an upgrade that was cut off, which can bring that version back.
@@ -794,6 +794,15 @@ class WindowsMsiOrder(unittest.TestCase):
         self.assert_order("FinishInstallAtEnd", "WelcomeAtEnd")
         text = (ROOT / ".github/actions/windows-msi/product.wxs").read_text(encoding="utf-8")
         self.assertIn('<MajorUpgrade Schedule="afterInstallExecute"', text)
+
+    def test_the_folders_are_checked_while_the_service_runs(self) -> None:
+        self.assert_order("Place", "CheckFolders", "ForgetServiceAtEnd", "KeepService", "InstallExecute", "StopServices")
+        # Never in an uninstall, and never on the way back of a failed install.
+        # The updater has looked before it stopped the service.
+        self.assertEqual(self.conditions["CheckFolders"], '$(var.Installing) AND UPDATER <> "1"')
+        text = (ROOT / ".github/actions/windows-msi/product.wxs").read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r'<CustomAction [^>]*ExeCommand="CheckFolders" Execute="(\w+)"', text), ["deferred"])
+        self.assertNotIn("CheckFoldersOnUndo", text)
 
     def test_a_resumed_install_leaves_what_the_one_before_it_needs_to_be_undone(self) -> None:
         for name in ("DropOnUndo", "UndoServiceOnUndo"):
