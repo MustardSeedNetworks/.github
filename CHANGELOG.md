@@ -1,5 +1,34 @@
 # Changelog
 
+## [3.2.1](https://github.com/MustardSeedNetworks/.github/compare/v3.2.0...v3.2.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** update dependency renovate to v45.45.1 ([#718](https://github.com/MustardSeedNetworks/.github/issues/718)) ([8f3fbf5](https://github.com/MustardSeedNetworks/.github/commit/8f3fbf51fa1fa5f86143fa1fb617ae24bd9a84ea))
+* **deps:** update frontend dependencies ([#710](https://github.com/MustardSeedNetworks/.github/issues/710)) ([95826d7](https://github.com/MustardSeedNetworks/.github/commit/95826d7ee15864847e2b4e4ca2fbd58c6b3372ba))
+
+
+### Tests
+
+* **release-gate:** update from every release whose data must survive ([#716](https://github.com/MustardSeedNetworks/.github/issues/716)) ([e2584af](https://github.com/MustardSeedNetworks/.github/commit/e2584afbe5426d369fc7b3a07c53a763c2a6c6ef))
+
+
+### Miscellaneous
+
+* **deps:** lock file maintenance ([#707](https://github.com/MustardSeedNetworks/.github/issues/707)) ([5df5e02](https://github.com/MustardSeedNetworks/.github/commit/5df5e02acfeb66c5b907a6eb204773a086d4ec3d))
+* **deps:** lock file maintenance ([#709](https://github.com/MustardSeedNetworks/.github/issues/709)) ([a8d84e8](https://github.com/MustardSeedNetworks/.github/commit/a8d84e8cbd2ed2be10afdf7f19e7d13fd641188c))
+* **deps:** lock file maintenance ([#711](https://github.com/MustardSeedNetworks/.github/issues/711)) ([d925658](https://github.com/MustardSeedNetworks/.github/commit/d925658b6530f371d4fe2b3ab120995c13b93d4b))
+* **deps:** lock file maintenance ([#713](https://github.com/MustardSeedNetworks/.github/issues/713)) ([58e8fdd](https://github.com/MustardSeedNetworks/.github/commit/58e8fddf2cc58b6aa0957f54e52fe0c68a1233fc))
+* **deps:** lock file maintenance ([#714](https://github.com/MustardSeedNetworks/.github/issues/714)) ([07494b5](https://github.com/MustardSeedNetworks/.github/commit/07494b56c2d51ab047cda6f1c5db03f6bb5431ed))
+* **deps:** lock file maintenance ([#715](https://github.com/MustardSeedNetworks/.github/issues/715)) ([bbd0a4f](https://github.com/MustardSeedNetworks/.github/commit/bbd0a4f95ac1b5aa19afa00118ed1e8ce9202761))
+* **deps:** lock file maintenance ([#717](https://github.com/MustardSeedNetworks/.github/issues/717)) ([a4cce2a](https://github.com/MustardSeedNetworks/.github/commit/a4cce2a7892c8a217293e4c26311f9391a0919d8))
+* **deps:** lock file maintenance ([#719](https://github.com/MustardSeedNetworks/.github/issues/719)) ([6be42e2](https://github.com/MustardSeedNetworks/.github/commit/6be42e23e1dc9aa4461bf1417a4a286e85470a5b))
+* **deps:** lock file maintenance ([#720](https://github.com/MustardSeedNetworks/.github/issues/720)) ([c8131ab](https://github.com/MustardSeedNetworks/.github/commit/c8131ab0f4ecccc6beb1253cdb2ff84547ffbe77))
+* **deps:** update github actions ([#703](https://github.com/MustardSeedNetworks/.github/issues/703)) ([6bcb6ba](https://github.com/MustardSeedNetworks/.github/commit/6bcb6ba8609b6b00f795546ee1f5705000b07a5d))
+* **deps:** update mustardseednetworks/.github action to v3.2.0 ([#712](https://github.com/MustardSeedNetworks/.github/issues/712)) ([6ba3d8d](https://github.com/MustardSeedNetworks/.github/commit/6ba3d8de191e183f16865dc5ad546fcbb8bf888c))
+* **deps:** update node toolchain to v26.15.1 ([#702](https://github.com/MustardSeedNetworks/.github/issues/702)) ([961648f](https://github.com/MustardSeedNetworks/.github/commit/961648fcb1b8b516fa88dfb96354eff67c33d4bc))
+
 ## [3.2.0](https://github.com/MustardSeedNetworks/.github/compare/v3.1.0...v3.2.0) (2026-12-28)
 
 
