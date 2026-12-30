@@ -52,17 +52,17 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: MustardSeedNetworks/.github/.github/actions/setup-go@2325706117625b23e2ee94d26b51a28e6195ed47 # v3.2.0
+        uses: MustardSeedNetworks/.github/.github/actions/setup-go@7a488ad3a57b48c15d893ee659f8319fb02b8898 # v3.2.1
         with:
           save: 'false'
 
       - name: Set up Node.js
-        uses: MustardSeedNetworks/.github/.github/actions/setup-node@2325706117625b23e2ee94d26b51a28e6195ed47 # v3.2.0
+        uses: MustardSeedNetworks/.github/.github/actions/setup-node@7a488ad3a57b48c15d893ee659f8319fb02b8898 # v3.2.1
 
       - name: Install build packages
         if: inputs.apt-packages != ''
         timeout-minutes: 10
-        uses: MustardSeedNetworks/.github/.github/actions/apt-install@2325706117625b23e2ee94d26b51a28e6195ed47 # v3.2.0
+        uses: MustardSeedNetworks/.github/.github/actions/apt-install@7a488ad3a57b48c15d893ee659f8319fb02b8898 # v3.2.1
         with:
           packages: ${{ inputs.apt-packages }}
 
@@ -115,6 +115,6 @@ jobs:
 
       - name: Run govulncheck and npm audit
         if: ${{ !cancelled() }}
-        uses: MustardSeedNetworks/.github/.github/actions/repo-checks@2325706117625b23e2ee94d26b51a28e6195ed47 # v3.2.0
+        uses: MustardSeedNetworks/.github/.github/actions/repo-checks@7a488ad3a57b48c15d893ee659f8319fb02b8898 # v3.2.1
         with:
           checks: govulncheck npm-audit
