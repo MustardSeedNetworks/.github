@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.2.2](https://github.com/MustardSeedNetworks/.github/compare/v3.2.1...v3.2.2) (2026-12-30)
+
+
+### Miscellaneous
+
+* **deps:** update dependency tar to v8.2.1 [security] ([#721](https://github.com/MustardSeedNetworks/.github/issues/721)) ([6c32191](https://github.com/MustardSeedNetworks/.github/commit/6c32191cc7d46e1749ddd740cd18a947425b11eb))
+* **deps:** update dependency tar to v8.2.2 [security] ([#723](https://github.com/MustardSeedNetworks/.github/issues/723)) ([dff99ba](https://github.com/MustardSeedNetworks/.github/commit/dff99ba995d8888527767210c3431dd95ceef04d))
+* **deps:** update mustardseednetworks/.github action to v3.2.1 ([#722](https://github.com/MustardSeedNetworks/.github/issues/722)) ([4916edc](https://github.com/MustardSeedNetworks/.github/commit/4916edce25de7b7aa1c8695ee9304708766ae4aa))
+
 ## [3.2.1](https://github.com/MustardSeedNetworks/.github/compare/v3.2.0...v3.2.1) (2026-12-29)
 
 
