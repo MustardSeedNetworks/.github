@@ -17,7 +17,7 @@
       "gcp-metadata": "9.3.0"
     },
     "@yarnpkg/core": {
-      "tar": "8.2.1"
+      "tar": "8.2.2"
     },
     "cacache": {
       "glob": "14.0.9"
