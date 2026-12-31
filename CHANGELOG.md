@@ -1,5 +1,14 @@
 # Changelog
 
+## [3.2.3](https://github.com/MustardSeedNetworks/.github/compare/v3.2.2...v3.2.3) (2026-12-31)
+
+
+### Miscellaneous
+
+* **deps:** update dependency glob to v15 [security] ([#725](https://github.com/MustardSeedNetworks/.github/issues/725)) ([40d3916](https://github.com/MustardSeedNetworks/.github/commit/40d3916869402ac73045d5c2e80d985b106c5cc6))
+* **deps:** update dependency glob to v15.0.14 [security] ([#726](https://github.com/MustardSeedNetworks/.github/issues/726)) ([384ccf5](https://github.com/MustardSeedNetworks/.github/commit/384ccf54bbe02ff2f1d461287a284cbdd2431561))
+* **deps:** update mustardseednetworks/.github action to v3.2.2 ([#728](https://github.com/MustardSeedNetworks/.github/issues/728)) ([6c02f87](https://github.com/MustardSeedNetworks/.github/commit/6c02f874d1465f22e0fc045ebe6b991fe76792ff))
+
 ## [3.2.2](https://github.com/MustardSeedNetworks/.github/compare/v3.2.1...v3.2.2) (2026-12-30)
 
 
