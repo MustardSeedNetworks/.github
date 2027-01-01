@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.4](https://github.com/MustardSeedNetworks/.github/compare/v3.2.3...v3.2.4) (2027-01-01)
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v3.2.3 ([#730](https://github.com/MustardSeedNetworks/.github/issues/730)) ([f48a4fd](https://github.com/MustardSeedNetworks/.github/commit/f48a4fd447b8469189f879f32198f2578a2083b3))
+
 ## [3.2.3](https://github.com/MustardSeedNetworks/.github/compare/v3.2.2...v3.2.3) (2026-12-31)
 
 
