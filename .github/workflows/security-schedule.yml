@@ -69,7 +69,7 @@ jobs:
       # seed and niac-go bind libpcap through cgo; govulncheck has to load
       # those packages to trace reachability.
       - name: Install libpcap headers
-        uses: MustardSeedNetworks/.github/.github/actions/apt-install@55db3ad4285fa37cca42c5aaec13654b3ac5d6b0 # v3.2.2
+        uses: MustardSeedNetworks/.github/.github/actions/apt-install@e1d3ce93a82073157d7c322c4d4f44d4df3d4c84 # v3.2.3
         with:
           packages: libpcap-dev
 
