@@ -1,5 +1,12 @@
 # Changelog
 
+## [3.2.5](https://github.com/MustardSeedNetworks/.github/compare/v3.2.4...v3.2.5) (2027-01-02)
+
+
+### Miscellaneous
+
+* **deps:** update mustardseednetworks/.github action to v3.2.4 ([#732](https://github.com/MustardSeedNetworks/.github/issues/732)) ([81523e6](https://github.com/MustardSeedNetworks/.github/commit/81523e67c91df72fe658549799a6abbb49fc17de))
+
 ## [3.2.4](https://github.com/MustardSeedNetworks/.github/compare/v3.2.3...v3.2.4) (2027-01-01)
 
 
